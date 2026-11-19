@@ -47,6 +47,7 @@ import com.sonance.musicplayer.model.Track
 import com.sonance.musicplayer.ui.components.AlphabetFastScroller
 import com.sonance.musicplayer.util.MusicFilter
 import com.sonance.musicplayer.util.TrackComparators
+import kotlinx.coroutines.launch
 import java.io.File
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -164,10 +165,14 @@ fun TrackListScreen(
             )
         } else if (view == ActiveView.RECENT_ADD) {
             when (sortBy) {
+                "title" -> base.sortedWith(TrackComparators.TitleComparator)
                 "artist" -> base.sortedWith(TrackComparators.ArtistComparator)
                 "duration" -> base.sortedByDescending { it.duration }
                 "plays" -> base.sortedByDescending { it.playCount }
-                else -> base.sortedByDescending { it.dateAdded }
+                else -> base.sortedWith(
+                    compareByDescending<Track> { it.dateAdded }
+                        .thenByDescending { it.id.removePrefix("local-").removePrefix("download-").toLongOrNull() ?: 0L }
+                )
             }
         } else {
             when (sortBy) {
@@ -175,7 +180,10 @@ fun TrackListScreen(
                 "artist" -> base.sortedWith(TrackComparators.ArtistComparator)
                 "duration" -> base.sortedByDescending { it.duration }
                 "plays" -> base.sortedByDescending { it.playCount }
-                "date_added" -> base.sortedByDescending { it.dateAdded }
+                "date_added" -> base.sortedWith(
+                    compareByDescending<Track> { it.dateAdded }
+                        .thenByDescending { it.id.removePrefix("local-").removePrefix("download-").toLongOrNull() ?: 0L }
+                )
                 else -> {
                     // In Library, Playlists, and Folders, default to A to Z organized by Title
                     if (view == ActiveView.LIBRARY || view == ActiveView.PLAYLIST_DETAIL || view == ActiveView.FOLDER) {
@@ -434,7 +442,15 @@ fun TrackListScreen(
                         }
                     } else {
                         val listState = rememberLazyListState()
-                        val showAlphabetScroller = finalTracks.size >= 4 && !isSelectionMode && view != ActiveView.MOST_PLAY && view != ActiveView.RECENT_PLAY
+                        val coroutineScope = rememberCoroutineScope()
+                        val showAlphabetScroller = finalTracks.size >= 4 &&
+                            !isSelectionMode &&
+                            view != ActiveView.MOST_PLAY &&
+                            view != ActiveView.RECENT_PLAY &&
+                            !(view == ActiveView.RECENT_ADD && sortBy == "date_added")
+                        val currentTrackIndex = remember(finalTracks, currentTrackId) {
+                            if (currentTrackId == null) -1 else finalTracks.indexOfFirst { it.id == currentTrackId }
+                        }
                         val goldHighlight = Color(0xFFFFD700)
 
                         Box(modifier = Modifier.fillMaxSize()) {
@@ -711,6 +727,39 @@ fun TrackListScreen(
                                         .align(Alignment.CenterEnd)
                                         .padding(vertical = 4.dp)
                                 )
+                            }
+
+                            // Floating locate currently playing music button (bottom-right, left of fast scroller)
+                            if (currentTrackIndex >= 0 && !isSelectionMode) {
+                                Surface(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        coroutineScope.launch {
+                                            listState.animateScrollToItem(index = currentTrackIndex)
+                                        }
+                                    },
+                                    shape = CircleShape,
+                                    color = Color.Black.copy(alpha = 0.65f),
+                                    border = BorderStroke(1.2.dp, goldHighlight.copy(alpha = 0.78f)),
+                                    shadowElevation = 6.dp,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(
+                                            end = if (showAlphabetScroller) 34.dp else 16.dp,
+                                            bottom = 18.dp
+                                        )
+                                        .size(48.dp)
+                                        .testTag("btn_locate_playing_track")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Default.GpsFixed,
+                                            contentDescription = "Locate currently playing track",
+                                            tint = goldHighlight,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }

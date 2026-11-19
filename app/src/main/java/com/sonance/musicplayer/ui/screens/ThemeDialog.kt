@@ -87,11 +87,26 @@ fun ThemeDialog(
 
     val allThemes = remember {
         listOf(
-            // Free Wallpapers & Themes
+            // Top Row matching Images 2 & 3 (Album is item 0, then Dandelion Sky [Ad/Pro], Nature Flower [Free])
+            AppTheme.DANDELION_SKY,
             AppTheme.NATURE_FLOWER,
+            AppTheme.WHEAT_CYAN,
+            AppTheme.MARIGOLD_TEAL,
+            AppTheme.DAISY_TURQUOISE,
+            AppTheme.PINK_ROSES,
+            AppTheme.PEACH_BRANCH,
+            AppTheme.MISTY_LAKE,
+            AppTheme.VALLEY_RIVER,
+            AppTheme.GRASS_HEADPHONES,
+            AppTheme.MOSS_MUSHROOM,
+            AppTheme.SUNSET_PEAKS,
+            AppTheme.GRASS_PUPPY,
+            AppTheme.GOLDEN_KITTEN,
+
+            // Free Classic Theme
             AppTheme.DARK_AMOLED,
 
-            // Photographic & Visual Themes
+            // Photographic & Visual Themes (Pro or Watch Ad)
             AppTheme.ANIMAL_PETS,
             AppTheme.CRIMSON_COUNTDOWN,
             AppTheme.SKY_BLOSSOM,

@@ -819,9 +819,347 @@ object ThemeRepository {
         styleDescription = "Playful golden puppy and kitten in sunny grass field"
     )
 
+    private val dandelionSky = ThemeConfig(
+        theme = AppTheme.DANDELION_SKY,
+        isDark = true,
+        accentColor = Color(0xFF38BDF8),
+        bgCanvas = Color(0xFF0C1E2E),
+        headerBg = Color(0xFF132D44),
+        headerBorder = Color(0xFF1E4466),
+        miniPlayerBg = Color(0xFF0F2538),
+        miniPlayerBorder = Color(0xFF1E4466),
+        sidebarBg = Color(0xFF132D44),
+        textPrimary = Color(0xFFF0F9FF),
+        textSecondary = Color(0xFFBAE6FD),
+        cardBorder = Color(0x3338BDF8),
+        libraryCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0EA5E9), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF10B981), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF8B5CF6), Color.White, Color.White),
+        shuffleFabBg = Color(0xFF38BDF8),
+        coverDrawableRes = R.drawable.img_theme_dandelion_sky,
+        previewTag = "SKY",
+        styleDescription = "Crisp cerulean blue sky with floating white dandelion seeds"
+    )
+
+    private val wheatCyan = ThemeConfig(
+        theme = AppTheme.WHEAT_CYAN,
+        isDark = true,
+        accentColor = Color(0xFF22D3EE),
+        bgCanvas = Color(0xFF0F2429),
+        headerBg = Color(0xFF17353D),
+        headerBorder = Color(0xFF244E59),
+        miniPlayerBg = Color(0xFF122B31),
+        miniPlayerBorder = Color(0xFF244E59),
+        sidebarBg = Color(0xFF17353D),
+        textPrimary = Color(0xFFECFEFF),
+        textSecondary = Color(0xFFA5F3FC),
+        cardBorder = Color(0x3322D3EE),
+        libraryCard = CardTheme(Color(0xFF0891B2), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF16A34A), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFF22D3EE),
+        coverDrawableRes = R.drawable.img_theme_wheat_cyan,
+        previewTag = "NATURE",
+        styleDescription = "Golden wheat stalks swaying gently under bright cyan sky"
+    )
+
+    private val marigoldTeal = ThemeConfig(
+        theme = AppTheme.MARIGOLD_TEAL,
+        isDark = true,
+        accentColor = Color(0xFFFACC15),
+        bgCanvas = Color(0xFF07232B),
+        headerBg = Color(0xFF0B3440),
+        headerBorder = Color(0xFF134E5E),
+        miniPlayerBg = Color(0xFF092B34),
+        miniPlayerBorder = Color(0xFF134E5E),
+        sidebarBg = Color(0xFF0B3440),
+        textPrimary = Color(0xFFFEFCE8),
+        textSecondary = Color(0xFF99F6E4),
+        cardBorder = Color(0x33FACC15),
+        libraryCard = CardTheme(Color(0xFF0E7490), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFCA8A04), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF10B981), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFFACC15),
+        coverDrawableRes = R.drawable.img_theme_marigold_teal,
+        previewTag = "BOTANICAL",
+        styleDescription = "Dew-kissed golden marigold bloom set against deep ocean teal"
+    )
+
+    private val daisyTurquoise = ThemeConfig(
+        theme = AppTheme.DAISY_TURQUOISE,
+        isDark = true,
+        accentColor = Color(0xFF2DD4BF),
+        bgCanvas = Color(0xFF0B2421),
+        headerBg = Color(0xFF113632),
+        headerBorder = Color(0xFF1B524C),
+        miniPlayerBg = Color(0xFF0E2C29),
+        miniPlayerBorder = Color(0xFF1B524C),
+        sidebarBg = Color(0xFF113632),
+        textPrimary = Color(0xFFF0FDFA),
+        textSecondary = Color(0xFF99F6E4),
+        cardBorder = Color(0x332DD4BF),
+        libraryCard = CardTheme(Color(0xFF0D9488), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF16A34A), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFF2DD4BF),
+        coverDrawableRes = R.drawable.img_theme_daisy_turquoise,
+        previewTag = "MEADOW",
+        styleDescription = "Fresh white daisies nestled in dreamy turquoise meadow grass"
+    )
+
+    private val pinkRoses = ThemeConfig(
+        theme = AppTheme.PINK_ROSES,
+        isDark = true,
+        accentColor = Color(0xFFF472B6),
+        bgCanvas = Color(0xFF26121A),
+        headerBg = Color(0xFF381A26),
+        headerBorder = Color(0xFF522839),
+        miniPlayerBg = Color(0xFF2E151F),
+        miniPlayerBorder = Color(0xFF522839),
+        sidebarBg = Color(0xFF381A26),
+        textPrimary = Color(0xFFFDF2F8),
+        textSecondary = Color(0xFFFBCFE8),
+        cardBorder = Color(0x33F472B6),
+        libraryCard = CardTheme(Color(0xFF2563EB), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFDB2777), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF16A34A), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFF472B6),
+        coverDrawableRes = R.drawable.img_theme_pink_roses,
+        previewTag = "FLORAL",
+        styleDescription = "Romantic blooming pink roses bathed in warm golden bokeh"
+    )
+
+    private val peachBranch = ThemeConfig(
+        theme = AppTheme.PEACH_BRANCH,
+        isDark = true,
+        accentColor = Color(0xFFFB923C),
+        bgCanvas = Color(0xFF2B1C14),
+        headerBg = Color(0xFF3D281D),
+        headerBorder = Color(0xFF593B2B),
+        miniPlayerBg = Color(0xFF332117),
+        miniPlayerBorder = Color(0xFF593B2B),
+        sidebarBg = Color(0xFF3D281D),
+        textPrimary = Color(0xFFFFF7ED),
+        textSecondary = Color(0xFFFED7AA),
+        cardBorder = Color(0x33FB923C),
+        libraryCard = CardTheme(Color(0xFF2563EB), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFEA580C), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF16A34A), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFFB923C),
+        coverDrawableRes = R.drawable.img_theme_peach_branch,
+        previewTag = "MINIMAL",
+        styleDescription = "Warm terracotta peach canvas with delicate budding twig"
+    )
+
+    private val mistyLake = ThemeConfig(
+        theme = AppTheme.MISTY_LAKE,
+        isDark = true,
+        accentColor = Color(0xFFE879F9),
+        bgCanvas = Color(0xFF211A29),
+        headerBg = Color(0xFF31263D),
+        headerBorder = Color(0xFF473759),
+        miniPlayerBg = Color(0xFF281F33),
+        miniPlayerBorder = Color(0xFF473759),
+        sidebarBg = Color(0xFF31263D),
+        textPrimary = Color(0xFFFAF5FF),
+        textSecondary = Color(0xFFE9D5FF),
+        cardBorder = Color(0x33E879F9),
+        libraryCard = CardTheme(Color(0xFF4F46E5), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF10B981), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFFA855F7), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFE879F9),
+        coverDrawableRes = R.drawable.img_theme_misty_lake,
+        previewTag = "SERENE",
+        styleDescription = "Pastel lavender dawn over a misty alpine island chapel"
+    )
+
+    private val valleyRiver = ThemeConfig(
+        theme = AppTheme.VALLEY_RIVER,
+        isDark = true,
+        accentColor = Color(0xFF34D399),
+        bgCanvas = Color(0xFF0D2129),
+        headerBg = Color(0xFF14323D),
+        headerBorder = Color(0xFF1F4A59),
+        miniPlayerBg = Color(0xFF102831),
+        miniPlayerBorder = Color(0xFF1F4A59),
+        sidebarBg = Color(0xFF14323D),
+        textPrimary = Color(0xFFF0FDF4),
+        textSecondary = Color(0xFFA7F3D0),
+        cardBorder = Color(0x3334D399),
+        libraryCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0EA5E9), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF22C55E), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFF34D399),
+        coverDrawableRes = R.drawable.img_theme_valley_river,
+        previewTag = "ILLUSTRATION",
+        styleDescription = "Crisp illustrated alpine valley with winding river & clouds"
+    )
+
+    private val grassHeadphones = ThemeConfig(
+        theme = AppTheme.GRASS_HEADPHONES,
+        isDark = true,
+        accentColor = Color(0xFF60A5FA),
+        bgCanvas = Color(0xFF142411),
+        headerBg = Color(0xFF1D3618),
+        headerBorder = Color(0xFF2B5224),
+        miniPlayerBg = Color(0xFF182C14),
+        miniPlayerBorder = Color(0xFF2B5224),
+        sidebarBg = Color(0xFF1D3618),
+        textPrimary = Color(0xFFF7FEE7),
+        textSecondary = Color(0xFFBEF264),
+        cardBorder = Color(0x3360A5FA),
+        libraryCard = CardTheme(Color(0xFF2563EB), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF65A30D), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFF60A5FA),
+        coverDrawableRes = R.drawable.img_theme_grass_headphones,
+        previewTag = "MUSIC GEAR",
+        styleDescription = "Cobalt studio headphones resting in sunlit spring clover grass"
+    )
+
+    private val mossMushroom = ThemeConfig(
+        theme = AppTheme.MOSS_MUSHROOM,
+        isDark = true,
+        accentColor = Color(0xFF84CC16),
+        bgCanvas = Color(0xFF111F0D),
+        headerBg = Color(0xFF1A2E14),
+        headerBorder = Color(0xFF29471F),
+        miniPlayerBg = Color(0xFF142410),
+        miniPlayerBorder = Color(0xFF29471F),
+        sidebarBg = Color(0xFF1A2E14),
+        textPrimary = Color(0xFFECFCCB),
+        textSecondary = Color(0xFFBEF264),
+        cardBorder = Color(0x3384CC16),
+        libraryCard = CardTheme(Color(0xFF2563EB), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF4D7C0F), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFF84CC16),
+        coverDrawableRes = R.drawable.img_theme_moss_mushroom,
+        previewTag = "FOREST",
+        styleDescription = "Amber woodland chanterelle mushroom glowing on emerald moss"
+    )
+
+    private val sunsetPeaks = ThemeConfig(
+        theme = AppTheme.SUNSET_PEAKS,
+        isDark = true,
+        accentColor = Color(0xFFFB7185),
+        bgCanvas = Color(0xFF1D1324),
+        headerBg = Color(0xFF2C1D36),
+        headerBorder = Color(0xFF422B52),
+        miniPlayerBg = Color(0xFF23172B),
+        miniPlayerBorder = Color(0xFF422B52),
+        sidebarBg = Color(0xFF2C1D36),
+        textPrimary = Color(0xFFFFF1F2),
+        textSecondary = Color(0xFFFDA4AF),
+        cardBorder = Color(0x33FB7185),
+        libraryCard = CardTheme(Color(0xFF4F46E5), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFEA580C), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF10B981), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFFB7185),
+        coverDrawableRes = R.drawable.img_theme_sunset_peaks,
+        previewTag = "DRAMATIC",
+        styleDescription = "Fiery coral & indigo dusk blazing behind jagged snow peaks"
+    )
+
+    private val grassPuppy = ThemeConfig(
+        theme = AppTheme.GRASS_PUPPY,
+        isDark = true,
+        accentColor = Color(0xFFA3E635),
+        bgCanvas = Color(0xFF1A240E),
+        headerBg = Color(0xFF273615),
+        headerBorder = Color(0xFF3B5220),
+        miniPlayerBg = Color(0xFF1F2B11),
+        miniPlayerBorder = Color(0xFF3B5220),
+        sidebarBg = Color(0xFF273615),
+        textPrimary = Color(0xFFF7FEE7),
+        textSecondary = Color(0xFFD9F99D),
+        cardBorder = Color(0x33A3E635),
+        libraryCard = CardTheme(Color(0xFF2563EB), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF65A30D), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFA3E635),
+        coverDrawableRes = R.drawable.img_theme_grass_puppy,
+        previewTag = "PETS",
+        styleDescription = "Cheerful cream puppy relaxing in a bright green summer lawn"
+    )
+
+    private val goldenKitten = ThemeConfig(
+        theme = AppTheme.GOLDEN_KITTEN,
+        isDark = true,
+        accentColor = Color(0xFFFBBF24),
+        bgCanvas = Color(0xFF261E11),
+        headerBg = Color(0xFF382D19),
+        headerBorder = Color(0xFF544326),
+        miniPlayerBg = Color(0xFF2E2414),
+        miniPlayerBorder = Color(0xFF544326),
+        sidebarBg = Color(0xFF382D19),
+        textPrimary = Color(0xFFFFFBEB),
+        textSecondary = Color(0xFFFDE68A),
+        cardBorder = Color(0x33FBBF24),
+        libraryCard = CardTheme(Color(0xFF2563EB), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF16A34A), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFFBBF24),
+        coverDrawableRes = R.drawable.img_theme_golden_kitten,
+        previewTag = "PETS",
+        styleDescription = "Curious blue-eyed kitten peeking through warm golden grass"
+    )
+
     fun getTheme(theme: AppTheme): ThemeConfig {
         return when (theme) {
             AppTheme.NATURE_FLOWER -> natureFlower
+            AppTheme.DANDELION_SKY -> dandelionSky
+            AppTheme.WHEAT_CYAN -> wheatCyan
+            AppTheme.MARIGOLD_TEAL -> marigoldTeal
+            AppTheme.DAISY_TURQUOISE -> daisyTurquoise
+            AppTheme.PINK_ROSES -> pinkRoses
+            AppTheme.PEACH_BRANCH -> peachBranch
+            AppTheme.MISTY_LAKE -> mistyLake
+            AppTheme.VALLEY_RIVER -> valleyRiver
+            AppTheme.GRASS_HEADPHONES -> grassHeadphones
+            AppTheme.MOSS_MUSHROOM -> mossMushroom
+            AppTheme.SUNSET_PEAKS -> sunsetPeaks
+            AppTheme.GRASS_PUPPY -> grassPuppy
+            AppTheme.GOLDEN_KITTEN -> goldenKitten
             AppTheme.ANIMAL_PETS -> animalPets
             AppTheme.DARK_AMOLED -> darkAmoled
             AppTheme.DARK_SLATE -> darkSlate

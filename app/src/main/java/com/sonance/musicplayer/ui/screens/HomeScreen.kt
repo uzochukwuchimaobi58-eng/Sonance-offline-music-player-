@@ -40,10 +40,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sonance.musicplayer.model.ActiveView
+import com.sonance.musicplayer.model.EqualizerSettings
+import com.sonance.musicplayer.model.MusicBassSettings
 import com.sonance.musicplayer.model.Playlist
 import com.sonance.musicplayer.model.RemoteBackendSettings
 import com.sonance.musicplayer.model.ThemeConfig
 import com.sonance.musicplayer.model.Track
+import com.sonance.musicplayer.model.TrendingAudioEffect
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -57,6 +60,10 @@ fun HomeScreen(
     currentTrack: Track? = null,
     isPlaying: Boolean = false,
     isScanning: Boolean = false,
+    isKaraokeActive: Boolean = false,
+    musicBassSettings: MusicBassSettings = MusicBassSettings(),
+    eqSettings: EqualizerSettings = EqualizerSettings(),
+    activeAudioEffect: TrendingAudioEffect = TrendingAudioEffect.OFF,
     onSelectView: (ActiveView) -> Unit,
     onSelectPlaylist: (String) -> Unit,
     onOpenCreatePlaylist: () -> Unit,
@@ -263,24 +270,63 @@ fun HomeScreen(
             // ==========================================
             // STUDIO TOOLS SECTION
             // ==========================================
+            val isBassActive = musicBassSettings.enabled || musicBassSettings.virtualizerEnabled || musicBassSettings.soundBalanceEnabled
+            val isEqActive = eqSettings.enabled
+            val isEffectActive = activeAudioEffect != TrendingAudioEffect.OFF
+            val activeToolsCount = listOf(isKaraokeActive, isBassActive, isEqActive, isEffectActive).count { it }
+
             Row(
-                modifier = Modifier.padding(start = 2.dp, bottom = 12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 2.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(4.dp, 16.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(Color(0xFF22C55E))
-                )
-                Text(
-                    text = "STUDIO TOOLS",
-                    color = Color.White,
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 1.2.sp
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(4.dp, 16.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(Color(0xFF22C55E))
+                    )
+                    Text(
+                        text = "STUDIO TOOLS",
+                        color = Color.White,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 1.2.sp
+                    )
+                }
+
+                if (activeToolsCount > 0) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF22C55E).copy(alpha = 0.18f))
+                            .border(1.dp, Color(0xFF22C55E).copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                            .padding(horizontal = 9.dp, vertical = 3.dp)
+                            .testTag("studio_tools_active_summary")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF22C55E))
+                        )
+                        Text(
+                            text = "$activeToolsCount ON",
+                            color = Color(0xFF86EFAC),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.6.sp
+                        )
+                    }
+                }
             }
 
             // Studio Tools Grid - Clean spacing directly on top of the user selected wallpaper
@@ -294,10 +340,16 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Box(modifier = Modifier.weight(1f)) {
-                        StudioMusicTrimModule(onClick = onOpenMusicTrim)
+                        StudioMusicTrimModule(
+                            activeAudioEffect = activeAudioEffect,
+                            onClick = onOpenMusicTrim
+                        )
                     }
                     Box(modifier = Modifier.weight(1f)) {
-                        StudioKaraokeModule(onClick = onOpenKaraoke)
+                        StudioKaraokeModule(
+                            isActive = isKaraokeActive,
+                            onClick = onOpenKaraoke
+                        )
                     }
                 }
 
@@ -307,10 +359,16 @@ fun HomeScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Box(modifier = Modifier.weight(1f)) {
-                        StudioMusicBassModule(onClick = onOpenMusicBass)
+                        StudioMusicBassModule(
+                            settings = musicBassSettings,
+                            onClick = onOpenMusicBass
+                        )
                     }
                     Box(modifier = Modifier.weight(1f)) {
-                        StudioSoundEqualizerModule(onClick = onOpenEqualizer)
+                        StudioSoundEqualizerModule(
+                            eqSettings = eqSettings,
+                            onClick = onOpenEqualizer
+                        )
                     }
                 }
             }
@@ -479,19 +537,73 @@ private fun BeveledGemCard(
 }
 
 /**
+ * Compact live ON / OFF pill shown directly on Studio Tool modules
+ */
+@Composable
+private fun StudioStatusPill(
+    isActive: Boolean,
+    activeLabel: String = "ON",
+    inactiveLabel: String = "OFF",
+    activeAccent: Color,
+    tag: String
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                if (isActive) activeAccent.copy(alpha = 0.25f) else Color.Black.copy(alpha = 0.42f)
+            )
+            .border(
+                width = 1.dp,
+                color = if (isActive) activeAccent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.16f),
+                shape = RoundedCornerShape(10.dp)
+            )
+            .padding(horizontal = 6.dp, vertical = 2.dp)
+            .testTag(tag)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(5.5.dp)
+                .clip(CircleShape)
+                .background(if (isActive) Color(0xFF22C55E) else Color(0xFF64748B))
+        )
+        Text(
+            text = if (isActive) activeLabel else inactiveLabel,
+            color = if (isActive) Color.White else Color(0xFF94A3B8),
+            fontSize = 8.sp,
+            fontWeight = FontWeight.Black,
+            letterSpacing = 0.5.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+/**
  * Studio Tool 1: "Music Trim" (Matching Picture Top-Left)
  */
 @Composable
-private fun StudioMusicTrimModule(onClick: () -> Unit) {
+private fun StudioMusicTrimModule(
+    activeAudioEffect: TrendingAudioEffect = TrendingAudioEffect.OFF,
+    onClick: () -> Unit
+) {
+    val isFxActive = activeAudioEffect != TrendingAudioEffect.OFF
+    val accent = Color(0xFF22C55E)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .height(96.dp)
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
+            .border(
+                width = if (isFxActive) 1.5.dp else 1.dp,
+                color = if (isFxActive) accent.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.22f),
+                shape = RoundedCornerShape(14.dp)
+            )
             .testTag("card_music_trim"),
-        color = Color.Black.copy(alpha = 0.22f),
+        color = if (isFxActive) accent.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.22f),
         shape = RoundedCornerShape(14.dp)
     ) {
         Column(
@@ -509,13 +621,13 @@ private fun StudioMusicTrimModule(onClick: () -> Unit) {
                     modifier = Modifier
                         .size(26.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xFF22C55E).copy(alpha = 0.25f)),
+                        .background(accent.copy(alpha = 0.25f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.ContentCut,
                         contentDescription = null,
-                        tint = Color(0xFF22C55E),
+                        tint = accent,
                         modifier = Modifier.size(15.dp)
                     )
                 }
@@ -551,7 +663,7 @@ private fun StudioMusicTrimModule(onClick: () -> Unit) {
                             val barH = (h * 0.75f) * factor
                             val x = 10.dp.toPx() + i * barWidth
                             drawLine(
-                                color = Color(0xFF22C55E).copy(alpha = 0.85f),
+                                color = accent.copy(alpha = 0.85f),
                                 start = Offset(x, centerY - barH / 2),
                                 end = Offset(x, centerY + barH / 2),
                                 strokeWidth = 1.8.dp.toPx()
@@ -609,10 +721,11 @@ private fun StudioMusicTrimModule(onClick: () -> Unit) {
                 }
             }
 
-            // Title below
+            // Title below + active FX badge if an audio effect is running
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
                     text = "Music Trim",
@@ -620,6 +733,14 @@ private fun StudioMusicTrimModule(onClick: () -> Unit) {
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold
                 )
+                if (isFxActive) {
+                    StudioStatusPill(
+                        isActive = true,
+                        activeLabel = "ON",
+                        activeAccent = accent,
+                        tag = "badge_trim_fx_status"
+                    )
+                }
             }
         }
     }
@@ -629,16 +750,24 @@ private fun StudioMusicTrimModule(onClick: () -> Unit) {
  * Studio Tool 2: "Karaoke Mode" (Matching Picture Top-Right)
  */
 @Composable
-private fun StudioKaraokeModule(onClick: () -> Unit) {
+private fun StudioKaraokeModule(
+    isActive: Boolean = false,
+    onClick: () -> Unit
+) {
+    val accent = Color(0xFFFB7185)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .height(96.dp)
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
+            .border(
+                width = if (isActive) 1.5.dp else 1.dp,
+                color = if (isActive) accent.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.22f),
+                shape = RoundedCornerShape(14.dp)
+            )
             .testTag("card_karaoke_studio"),
-        color = Color.Black.copy(alpha = 0.22f),
+        color = if (isActive) Color(0xFFE11D48).copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.22f),
         shape = RoundedCornerShape(14.dp)
     ) {
         Column(
@@ -657,33 +786,27 @@ private fun StudioKaraokeModule(onClick: () -> Unit) {
                     modifier = Modifier
                         .size(26.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xFFE11D48).copy(alpha = 0.25f)),
+                        .background(
+                            if (isActive) Color(0xFFE11D48).copy(alpha = 0.45f) else Color(0xFFE11D48).copy(alpha = 0.22f)
+                        ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.Mic,
                         contentDescription = null,
-                        tint = Color(0xFFFB7185),
+                        tint = if (isActive) Color.White else accent,
                         modifier = Modifier.size(15.dp)
                     )
                 }
 
-                // "AI VOCAL" Pill Badge
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFFE11D48).copy(alpha = 0.22f))
-                        .border(1.dp, Color(0xFFE11D48).copy(alpha = 0.45f), RoundedCornerShape(10.dp))
-                        .padding(horizontal = 8.dp, vertical = 2.5.dp)
-                ) {
-                    Text(
-                        text = "AI VOCAL",
-                        color = Color(0xFFFDA4AF),
-                        fontSize = 8.5.sp,
-                        fontWeight = FontWeight.Black,
-                        letterSpacing = 0.5.sp
-                    )
-                }
+                // Live ON / OFF Status Badge
+                StudioStatusPill(
+                    isActive = isActive,
+                    activeLabel = "ON",
+                    inactiveLabel = "OFF",
+                    activeAccent = accent,
+                    tag = "badge_karaoke_status"
+                )
             }
 
             Column {
@@ -696,12 +819,15 @@ private fun StudioKaraokeModule(onClick: () -> Unit) {
                         text = "Karaoke Mode",
                         color = Color.White,
                         fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Removal Level",
-                        color = Color(0xFFCBD5E1),
-                        fontSize = 9.sp
+                        text = if (isActive) "Active" else "AI Vocal",
+                        color = if (isActive) Color(0xFFFDA4AF) else Color(0xFF94A3B8),
+                        fontSize = 9.sp,
+                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal
                     )
                 }
 
@@ -720,23 +846,29 @@ private fun StudioKaraokeModule(onClick: () -> Unit) {
                         val w = size.width
                         val h = size.height
 
-                        // Smooth gradient LED bar (Green -> Yellow -> Orange -> Red)
-                        val levelFrac = 0.72f
+                        val levelFrac = if (isActive) 0.78f else 0.25f
                         drawRoundRect(
                             brush = Brush.horizontalGradient(
-                                colors = listOf(
-                                    Color(0xFF22C55E),
-                                    Color(0xFFFACC15),
-                                    Color(0xFFFB923C),
-                                    Color(0xFFEF4444)
-                                )
+                                colors = if (isActive) {
+                                    listOf(
+                                        Color(0xFF22C55E),
+                                        Color(0xFFFACC15),
+                                        Color(0xFFFB923C),
+                                        Color(0xFFEF4444)
+                                    )
+                                } else {
+                                    listOf(
+                                        Color(0xFF475569),
+                                        Color(0xFF64748B)
+                                    )
+                                }
                             ),
                             size = Size(w * levelFrac, h),
                             cornerRadius = CornerRadius(7.dp.toPx())
                         )
 
                         // Brushed Silver Fader Knob
-                        val knobX = w * levelFrac
+                        val knobX = (w * levelFrac).coerceIn(5.dp.toPx(), w - 5.dp.toPx())
                         drawRoundRect(
                             color = Color(0xFFE2E8F0),
                             topLeft = Offset(knobX - 4.dp.toPx(), 1.dp.toPx()),
@@ -760,16 +892,44 @@ private fun StudioKaraokeModule(onClick: () -> Unit) {
  * Studio Tool 3: "Music Bass" (Matching Picture Bottom-Left)
  */
 @Composable
-private fun StudioMusicBassModule(onClick: () -> Unit) {
+private fun StudioMusicBassModule(
+    settings: MusicBassSettings = MusicBassSettings(),
+    onClick: () -> Unit
+) {
+    val isActive = settings.enabled || settings.virtualizerEnabled || settings.soundBalanceEnabled
+    val accent = Color(0xFFF59E0B)
+    val dialFraction = when {
+        settings.enabled -> (settings.bassBoost / 100f).coerceIn(0f, 1f)
+        settings.virtualizerEnabled -> (settings.virtualizerStrength / 100f).coerceIn(0f, 1f)
+        settings.soundBalanceEnabled -> 0.5f
+        else -> 0f
+    }
+    val centerValueText = when {
+        settings.enabled -> "${settings.bassBoost}%"
+        settings.virtualizerEnabled -> "${settings.virtualizerStrength}%"
+        settings.soundBalanceEnabled -> "BAL"
+        else -> "OFF"
+    }
+    val centerSubText = when {
+        settings.enabled -> "Bass"
+        settings.virtualizerEnabled -> "3D"
+        settings.soundBalanceEnabled -> "L/R"
+        else -> "Muted"
+    }
+
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .height(96.dp)
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
+            .border(
+                width = if (isActive) 1.5.dp else 1.dp,
+                color = if (isActive) accent.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.22f),
+                shape = RoundedCornerShape(14.dp)
+            )
             .testTag("card_music_bass"),
-        color = Color.Black.copy(alpha = 0.22f),
+        color = if (isActive) accent.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.22f),
         shape = RoundedCornerShape(14.dp)
     ) {
         Row(
@@ -784,34 +944,59 @@ private fun StudioMusicBassModule(onClick: () -> Unit) {
                     .fillMaxHeight(),
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
-                // Amber Sound Waves Icon Badge
-                Box(
-                    modifier = Modifier
-                        .size(26.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xFFF59E0B).copy(alpha = 0.25f)),
-                    contentAlignment = Alignment.Center
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.GraphicEq,
-                        contentDescription = null,
-                        tint = Color(0xFFFBBF24),
-                        modifier = Modifier.size(15.dp)
+                    // Amber Sound Waves Icon Badge
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (isActive) accent.copy(alpha = 0.4f) else accent.copy(alpha = 0.22f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.GraphicEq,
+                            contentDescription = null,
+                            tint = if (isActive) Color.White else Color(0xFFFBBF24),
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+
+                    StudioStatusPill(
+                        isActive = isActive,
+                        activeLabel = "ON",
+                        inactiveLabel = "OFF",
+                        activeAccent = accent,
+                        tag = "badge_music_bass_status"
                     )
                 }
 
-                Text(
-                    text = "Music Bass",
-                    color = Color.White,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold
-                )
+                Column {
+                    Text(
+                        text = "Music Bass",
+                        color = Color.White,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    if (isActive) {
+                        Text(
+                            text = settings.presetName,
+                            color = Color(0xFFFDE68A),
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
             }
 
             // Realistic Rotary Audio Potentiometer Dial Knob
             Box(
                 modifier = Modifier
-                    .size(68.dp),
+                    .size(66.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
@@ -823,6 +1008,7 @@ private fun StudioMusicBassModule(onClick: () -> Unit) {
                     val totalTicks = 24
                     val startAngle = 135f
                     val sweepAngle = 270f
+                    val activeTicks = if (isActive) (dialFraction * totalTicks).toInt() else -1
                     for (i in 0..totalTicks) {
                         val angleDeg = startAngle + (i.toFloat() / totalTicks) * sweepAngle
                         val angleRad = Math.toRadians(angleDeg.toDouble())
@@ -837,7 +1023,7 @@ private fun StudioMusicBassModule(onClick: () -> Unit) {
                             (center.y + r2 * sin(angleRad)).toFloat()
                         )
                         drawLine(
-                            color = if (i > 14) Color(0xFFF59E0B) else Color(0xFF94A3B8),
+                            color = if (i <= activeTicks) accent else Color(0xFF64748B),
                             start = p1,
                             end = p2,
                             strokeWidth = 1.2.dp.toPx()
@@ -860,14 +1046,14 @@ private fun StudioMusicBassModule(onClick: () -> Unit) {
                         center = center
                     )
                     drawCircle(
-                        color = Color.White.copy(alpha = 0.20f),
+                        color = if (isActive) accent.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.20f),
                         radius = knobRadius,
                         center = center,
                         style = Stroke(width = 1.dp.toPx())
                     )
 
-                    // Indicator Notch Line (pointing to +6dB ~ 60 degrees from start)
-                    val indicatorAngleDeg = 240f
+                    // Indicator Notch Line matching active percentage
+                    val indicatorAngleDeg = startAngle + dialFraction * sweepAngle
                     val indicatorRad = Math.toRadians(indicatorAngleDeg.toDouble())
                     val notchInner = Offset(
                         (center.x + (knobRadius * 0.45f) * cos(indicatorRad)).toFloat(),
@@ -878,7 +1064,7 @@ private fun StudioMusicBassModule(onClick: () -> Unit) {
                         (center.y + (knobRadius * 0.9f) * sin(indicatorRad)).toFloat()
                     )
                     drawLine(
-                        color = Color(0xFFF59E0B),
+                        color = if (isActive) accent else Color(0xFF94A3B8),
                         start = notchInner,
                         end = notchOuter,
                         strokeWidth = 2.dp.toPx(),
@@ -886,20 +1072,20 @@ private fun StudioMusicBassModule(onClick: () -> Unit) {
                     )
                 }
 
-                // Digital center readout: "+6 dB Boost"
+                // Digital center readout
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
                     Text(
-                        text = "+6 dB",
-                        color = Color.White,
-                        fontSize = 9.sp,
+                        text = centerValueText,
+                        color = if (isActive) Color.White else Color(0xFF94A3B8),
+                        fontSize = 8.5.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
                     Text(
-                        text = "Boost",
-                        color = Color(0xFFCBD5E1),
+                        text = centerSubText,
+                        color = if (isActive) Color(0xFFFDE68A) else Color(0xFF64748B),
                         fontSize = 6.5.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -913,16 +1099,34 @@ private fun StudioMusicBassModule(onClick: () -> Unit) {
  * Studio Tool 4: "Sound Equalizer" (Matching Picture Bottom-Right)
  */
 @Composable
-private fun StudioSoundEqualizerModule(onClick: () -> Unit) {
+private fun StudioSoundEqualizerModule(
+    eqSettings: EqualizerSettings = EqualizerSettings(),
+    onClick: () -> Unit
+) {
+    val isActive = eqSettings.enabled
+    val accent = Color(0xFFA855F7)
+    val bandValues = remember(eqSettings.bands) {
+        val sortedKeys = eqSettings.bands.keys.sorted()
+        if (sortedKeys.isEmpty()) listOf(0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f)
+        else sortedKeys.take(7).map { k ->
+            val v = eqSettings.bands[k] ?: 0
+            ((v + 12f) / 24f).coerceIn(0.08f, 0.92f)
+        }
+    }
+
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .height(96.dp)
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
-            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
+            .border(
+                width = if (isActive) 1.5.dp else 1.dp,
+                color = if (isActive) accent.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.22f),
+                shape = RoundedCornerShape(14.dp)
+            )
             .testTag("card_sound_equalizer"),
-        color = Color.Black.copy(alpha = 0.22f),
+        color = if (isActive) accent.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.22f),
         shape = RoundedCornerShape(14.dp)
     ) {
         Column(
@@ -941,47 +1145,25 @@ private fun StudioSoundEqualizerModule(onClick: () -> Unit) {
                     modifier = Modifier
                         .size(26.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(Color(0xFFA855F7).copy(alpha = 0.25f)),
+                        .background(if (isActive) accent.copy(alpha = 0.42f) else accent.copy(alpha = 0.22f)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.Tune,
                         contentDescription = null,
-                        tint = Color(0xFFC084FC),
+                        tint = if (isActive) Color.White else Color(0xFFC084FC),
                         modifier = Modifier.size(15.dp)
                     )
                 }
 
-                // Mini Spectrum Visualizer + "10-BAND EQ" Pill
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color.Black.copy(alpha = 0.35f))
-                        .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(10.dp))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                ) {
-                    // 5-bar glowing spectrum
-                    Canvas(modifier = Modifier.size(18.dp, 10.dp)) {
-                        val heights = listOf(0.4f, 0.7f, 1.0f, 0.6f, 0.8f)
-                        val barW = size.width / heights.size
-                        heights.forEachIndexed { idx, h ->
-                            drawLine(
-                                color = Color(0xFFC084FC),
-                                start = Offset(idx * barW + 1.dp.toPx(), size.height),
-                                end = Offset(idx * barW + 1.dp.toPx(), size.height * (1f - h)),
-                                strokeWidth = 1.5.dp.toPx()
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "10-BAND EQ",
-                        color = Color(0xFFE9D5FF),
-                        fontSize = 7.5.sp,
-                        fontWeight = FontWeight.Black
-                    )
-                }
+                // Live ON / OFF Status Pill
+                StudioStatusPill(
+                    isActive = isActive,
+                    activeLabel = "ON",
+                    inactiveLabel = "OFF",
+                    activeAccent = accent,
+                    tag = "badge_equalizer_status"
+                )
             }
 
             // Hardware Graphic Equalizer Faders Display
@@ -996,12 +1178,14 @@ private fun StudioSoundEqualizerModule(onClick: () -> Unit) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val w = size.width
                     val h = size.height
-                    val sliderCount = 7
+                    val sliderCount = bandValues.size.coerceAtLeast(1)
                     val spacing = w / (sliderCount + 1)
-                    val faderPositions = listOf(0.35f, 0.6f, 0.45f, 0.8f, 0.55f, 0.7f, 0.4f)
 
                     for (i in 0 until sliderCount) {
                         val x = spacing * (i + 1)
+                        val pos = if (isActive) bandValues[i] else 0.5f
+                        val knobY = 4.dp.toPx() + (h - 8.dp.toPx()) * (1f - pos)
+
                         // Vertical Groove Track
                         drawLine(
                             color = Color.White.copy(alpha = 0.20f),
@@ -1011,11 +1195,19 @@ private fun StudioSoundEqualizerModule(onClick: () -> Unit) {
                             cap = StrokeCap.Round
                         )
 
+                        if (isActive) {
+                            drawLine(
+                                color = Color(0xFFC084FC),
+                                start = Offset(x, h - 4.dp.toPx()),
+                                end = Offset(x, knobY),
+                                strokeWidth = 2.dp.toPx(),
+                                cap = StrokeCap.Round
+                            )
+                        }
+
                         // Brushed Silver Fader Cap
-                        val pos = faderPositions[i]
-                        val knobY = 4.dp.toPx() + (h - 8.dp.toPx()) * (1f - pos)
                         drawRoundRect(
-                            color = Color(0xFFE2E8F0),
+                            color = if (isActive) Color(0xFFE9D5FF) else Color(0xFF94A3B8),
                             topLeft = Offset(x - 4.5.dp.toPx(), knobY - 2.5.dp.toPx()),
                             size = Size(9.dp.toPx(), 5.dp.toPx()),
                             cornerRadius = CornerRadius(1.5.dp.toPx())
@@ -1030,17 +1222,30 @@ private fun StudioSoundEqualizerModule(onClick: () -> Unit) {
                 }
             }
 
-            // Title below
+            // Title + active preset below
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
                     text = "Sound Equalizer",
                     color = Color.White,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
+                if (isActive) {
+                    Text(
+                        text = eqSettings.preset.displayName,
+                        color = Color(0xFFE9D5FF),
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }

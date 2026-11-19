@@ -88,6 +88,7 @@ class MainActivity : ComponentActivity() {
             val playbackSpeed by playbackManager.playbackSpeed.collectAsState()
             val audioEffect by playbackManager.activeEffect.collectAsState()
             val isKaraokeMode by playbackManager.isKaraokeMode.collectAsState()
+            val musicBassSettings by playbackManager.musicBassSettings.collectAsState()
             val sleepTimerSec by playbackManager.sleepTimerSeconds.collectAsState()
             val playQueue by playbackManager.playQueue.collectAsState()
 
@@ -115,6 +116,11 @@ class MainActivity : ComponentActivity() {
                         ActiveView.RECENT_PLAY -> "recent"
                         ActiveView.RECENT_ADD -> "date_added"
                         else -> "title"
+                    }
+                    if (newView == ActiveView.RECENT_ADD || newView == ActiveView.LIBRARY) {
+                        scope.launch(Dispatchers.IO) {
+                            repository.scanMediaStore(force = true)
+                        }
                     }
                 }
             }
@@ -378,8 +384,11 @@ class MainActivity : ComponentActivity() {
                         ActiveView.FAVORITE -> musicOnlyTracks.filter { it.isFavorite }
                         ActiveView.RECENT_PLAY -> recentPlayTracks
                         ActiveView.RECENT_ADD -> {
-                            // Show tracks ordered by MediaStore DATE_ADDED (or DATE_MODIFIED fallback), newest first
-                            musicOnlyTracks.sortedByDescending { it.dateAdded }
+                            // Show newly downloaded/added/received tracks first
+                            musicOnlyTracks.sortedWith(
+                                compareByDescending<Track> { it.dateAdded }
+                                    .thenByDescending { it.id.removePrefix("local-").removePrefix("download-").toLongOrNull() ?: 0L }
+                            )
                         }
                         ActiveView.MOST_PLAY -> {
                             // Order strictly by play count descending (top played numbers first), then last played
@@ -565,6 +574,10 @@ class MainActivity : ComponentActivity() {
                                     currentTrack = currentTrack,
                                     isPlaying = isPlaying,
                                     isScanning = isScanning,
+                                    isKaraokeActive = isKaraokeMode,
+                                    musicBassSettings = musicBassSettings,
+                                    eqSettings = eqSettings,
+                                    activeAudioEffect = audioEffect,
                                     recentPlayCount = (playbackManager.store.recent().size).coerceAtLeast(musicOnlyTracks.count { it.lastPlayed > 0L || it.playCount > 0 }),
                                     mostPlayCount = musicOnlyTracks.count { it.playCount > 0 },
                                     onSelectView = { selected ->
@@ -1039,10 +1052,10 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         val now = System.currentTimeMillis()
-        if (now - lastResumeScanTime > 30_000L) {
+        if (now - lastResumeScanTime > 2_000L) {
             lastResumeScanTime = now
             lifecycleScope.launch(Dispatchers.IO) {
-                repository.scanMediaStore()
+                repository.scanMediaStore(force = true)
             }
         }
     }

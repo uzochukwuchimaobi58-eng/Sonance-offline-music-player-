@@ -26,6 +26,21 @@ enum class AppTheme(val idStr: String, val displayName: String, val isProOnly: B
     NATURE_FLOWER("nature-flower", "Nature Bellflower Meadow", false),
     DARK_AMOLED("dark-amoled", "Classic Player (AMOLED)", false),
 
+    // New Aesthetic Wallpaper Themes (Locked for Pro or Watch Ad)
+    DANDELION_SKY("dandelion-sky", "Dandelion Blue Sky", true),
+    WHEAT_CYAN("wheat-cyan", "Golden Wheat & Sky", true),
+    MARIGOLD_TEAL("marigold-teal", "Marigold Teal Glow", true),
+    DAISY_TURQUOISE("daisy-turquoise", "Daisy Meadow Mist", true),
+    PINK_ROSES("pink-roses", "Pink Rose Bokeh", true),
+    PEACH_BRANCH("peach-branch", "Minimal Peach Blossom", true),
+    MISTY_LAKE("misty-lake", "Misty Sunrise Lake", true),
+    VALLEY_RIVER("valley-river", "Green Valley River", true),
+    GRASS_HEADPHONES("grass-headphones", "Studio Grass Headphones", true),
+    MOSS_MUSHROOM("moss-mushroom", "Forest Moss Mushroom", true),
+    SUNSET_PEAKS("sunset-peaks", "Crimson Sunset Peaks", true),
+    GRASS_PUPPY("grass-puppy", "Sunny Grass Puppy", true),
+    GOLDEN_KITTEN("golden-kitten", "Golden Field Kitten", true),
+
     // Template Themes (Locked for Pro or Watch Ad)
     ANIMAL_PETS("animal-pets", "Meadow Puppy & Kitten", true),
 

@@ -57,6 +57,17 @@ class MusicRepository(private val context: Context) {
         return if (t.isNotBlank()) "$t|$a" else ""
     }
 
+    private fun normalizeTimestampToMs(rawTs: Long, nowMs: Long): Long {
+        if (rawTs <= 0L) return 0L
+        var ms = when {
+            rawTs < 10_000_000_000L -> rawTs * 1000L // Unix seconds -> ms
+            rawTs > 4_102_444_800_000L -> rawTs / 1000L // Fix ms*1000 or us -> ms
+            else -> rawTs
+        }
+        if (ms > 4_102_444_800_000L) ms /= 1000L
+        return ms.coerceAtMost(nowMs)
+    }
+
     /**
      * Cleans up common prefixes/suffixes from titles (like "01 - ", ".mp3", "(Official Audio)")
      * to accurately detect duplicate songs across different scan sources.
@@ -247,6 +258,7 @@ class MusicRepository(private val context: Context) {
                 val mergedPlays = maxOf(winner.playCount, loser.playCount)
                 val mergedFav = winner.isFavorite || loser.isFavorite
                 val mergedLastPlayed = maxOf(winner.lastPlayed, loser.lastPlayed)
+                val mergedDateAdded = maxOf(winner.dateAdded, loser.dateAdded)
 
                 val finalWinner = winner.copy(
                     duration = mergedDuration,
@@ -256,7 +268,8 @@ class MusicRepository(private val context: Context) {
                     lyrics = mergedLyrics,
                     playCount = mergedPlays,
                     isFavorite = mergedFav,
-                    lastPlayed = mergedLastPlayed
+                    lastPlayed = mergedLastPlayed,
+                    dateAdded = mergedDateAdded
                 )
 
                 result[matchIndex] = finalWinner
@@ -399,7 +412,7 @@ class MusicRepository(private val context: Context) {
         prefs.edit().putStringSet("unlocked_themes", updated).apply()
     }
     fun isThemeUnlocked(theme: AppTheme, isPro: Boolean): Boolean {
-        return true // All themes and colors unlocked as requested
+        return !theme.isProOnly || isPro || _unlockedThemeIds.value.contains(theme.idStr)
     }
     fun updateTrackDuration(trackId: String, durationSec: Long) {
         val current = _tracks.value
@@ -634,21 +647,27 @@ class MusicRepository(private val context: Context) {
             override fun onChange(selfChange: Boolean, uri: Uri?) {
                 super.onChange(selfChange, uri)
                 val now = System.currentTimeMillis()
-                if (now - lastScanTime > 500L) {
+                if (now - lastScanTime > 400L) {
                     lastScanTime = now
                     coroutineScope.launch {
-                        scanMediaStore()
+                        scanMediaStore(force = true)
                     }
                 }
             }
         }
         try {
-            // Register on MediaStore Audio only to avoid unneeded wakeups
             context.contentResolver.registerContentObserver(
                 MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
                 true,
                 mediaObserver!!
             )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                context.contentResolver.registerContentObserver(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    true,
+                    mediaObserver!!
+                )
+            }
         } catch (e: Exception) {
             Log.e("MusicRepository", "Failed to register ContentObserver", e)
         }
@@ -668,7 +687,7 @@ class MusicRepository(private val context: Context) {
 
             // Load Theme & Unlocked Themes
             val themeStr = prefs.getString("app_theme", AppTheme.DARK_AMOLED.idStr)
-            val matchingTheme = if (themeStr == null || themeStr == "nature-flower") {
+            val matchingTheme = if (themeStr == null) {
                 AppTheme.DARK_AMOLED
             } else {
                 AppTheme.entries.find { it.idStr == themeStr } ?: AppTheme.DARK_AMOLED
@@ -711,6 +730,7 @@ class MusicRepository(private val context: Context) {
             val tracksJson = prefs.getString("tracks", null)
             val savedTracks: List<Track>? = if (tracksJson != null) {
                 try {
+                    val loadNow = System.currentTimeMillis()
                     val parsed: List<Track> = json.decodeFromString(tracksJson)
                     val valid = parsed.filter { tr ->
                         tr.sourceType == "local" &&
@@ -719,6 +739,9 @@ class MusicRepository(private val context: Context) {
                         tr.url.isNotBlank() &&
                         MusicFilter.isMusicTrack(tr) &&
                         !isTrackDeleted(tr)
+                    }.map { tr ->
+                        val sanitizedDate = normalizeTimestampToMs(tr.dateAdded, loadNow)
+                        if (sanitizedDate != tr.dateAdded) tr.copy(dateAdded = sanitizedDate) else tr
                     }
                     deduplicateTracks(valid)
                 } catch (e: Exception) {
@@ -729,14 +752,14 @@ class MusicRepository(private val context: Context) {
             _tracks.value = savedTracks ?: emptyList()
 
             // Auto-scan local storage in background
-            scanMediaStore()
+            scanMediaStore(force = true)
 
             // Fetch latest backend settings from Firebase Console
             syncFirebaseSettings()
         }
     }
 
-    suspend fun scanMediaStore(): Int = withContext(Dispatchers.IO) {
+    suspend fun scanMediaStore(force: Boolean = false): Int = withContext(Dispatchers.IO) {
         val hasPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
         } else {
@@ -748,7 +771,7 @@ class MusicRepository(private val context: Context) {
         }
 
         val currentTime = System.currentTimeMillis()
-        if (currentTime - lastSuccessfulScanTime < 15_000L && _tracks.value.isNotEmpty()) {
+        if (!force && currentTime - lastSuccessfulScanTime < 1_500L && _tracks.value.isNotEmpty()) {
             return@withContext _tracks.value.size
         }
 
@@ -761,6 +784,7 @@ class MusicRepository(private val context: Context) {
                 val existingUrls = mutableSetOf<String>()
                 val existingFilePaths = mutableSetOf<String>()
 
+                val scanNow = System.currentTimeMillis()
                 val standardProjection = arrayOf(
                     MediaStore.Audio.Media._ID,
                     MediaStore.Audio.Media.TITLE,
@@ -769,6 +793,7 @@ class MusicRepository(private val context: Context) {
                     MediaStore.Audio.Media.DURATION,
                     MediaStore.Audio.Media.DATA,
                     MediaStore.Audio.Media.DATE_ADDED,
+                    MediaStore.Audio.Media.DATE_MODIFIED,
                     MediaStore.Audio.Media.IS_RINGTONE,
                     MediaStore.Audio.Media.IS_ALARM,
                     MediaStore.Audio.Media.IS_NOTIFICATION,
@@ -783,7 +808,7 @@ class MusicRepository(private val context: Context) {
                             standardProjection,
                             selection,
                             null,
-                            "${MediaStore.Audio.Media.DATE_ADDED} DESC"
+                            "${MediaStore.Audio.Media.DATE_ADDED} DESC, ${MediaStore.Audio.Media._ID} DESC"
                         )
                     } catch (e: Exception) {
                         Log.w("MusicRepository", "MediaStore query note on $contentUriBase: ${e.message}, attempting safe fallback")
@@ -795,6 +820,7 @@ class MusicRepository(private val context: Context) {
                                 MediaStore.Audio.Media.ALBUM,
                                 MediaStore.Audio.Media.DURATION,
                                 MediaStore.Audio.Media.DATE_ADDED,
+                                MediaStore.Audio.Media.DATE_MODIFIED,
                                 MediaStore.Audio.Media.IS_RINGTONE,
                                 MediaStore.Audio.Media.IS_ALARM,
                                 MediaStore.Audio.Media.IS_NOTIFICATION,
@@ -822,6 +848,7 @@ class MusicRepository(private val context: Context) {
                             val durationCol = it.getColumnIndex(MediaStore.Audio.Media.DURATION)
                             val dataCol = it.getColumnIndex(MediaStore.Audio.Media.DATA)
                             val dateAddedCol = it.getColumnIndex(MediaStore.Audio.Media.DATE_ADDED)
+                            val dateModifiedCol = it.getColumnIndex(MediaStore.Audio.Media.DATE_MODIFIED)
                             val isRingtoneCol = it.getColumnIndex(MediaStore.Audio.Media.IS_RINGTONE)
                             val isAlarmCol = it.getColumnIndex(MediaStore.Audio.Media.IS_ALARM)
                             val isNotificationCol = it.getColumnIndex(MediaStore.Audio.Media.IS_NOTIFICATION)
@@ -851,7 +878,8 @@ class MusicRepository(private val context: Context) {
                                 val rawArtist = if (artistCol >= 0) it.getString(artistCol) else null
                                 val rawAlbum = if (albumCol >= 0) it.getString(albumCol) else null
                                 val dataPath = if (dataCol >= 0) it.getString(dataCol) ?: "" else ""
-                                val dateAddedSec = if (dateAddedCol >= 0) it.getLong(dateAddedCol) else 0L
+                                val dateAddedRaw = if (dateAddedCol >= 0) it.getLong(dateAddedCol) else 0L
+                                val dateModifiedRaw = if (dateModifiedCol >= 0) it.getLong(dateModifiedCol) else 0L
                                 val sizeBytes = if (sizeCol >= 0) it.getLong(sizeCol) else 0L
 
                                 val fileName = if (dataPath.isNotEmpty()) File(dataPath).name else ""
@@ -884,13 +912,20 @@ class MusicRepository(private val context: Context) {
                                 existingMediaIds.add(mediaId)
                                 if (dataPath.isNotEmpty()) existingFilePaths.add(dataPath.lowercase(java.util.Locale.ROOT))
 
-                                val contentUri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, mediaId).toString()
+                                val contentUri = ContentUris.withAppendedId(contentUriBase, mediaId).toString()
                                 existingUrls.add(contentUri)
 
-                                val effectiveAdded = if (dateAddedSec > 0L) {
-                                    dateAddedSec * 1000L
-                                } else {
-                                    System.currentTimeMillis()
+                                val addedMs = normalizeTimestampToMs(dateAddedRaw, scanNow)
+                                val modifiedMs = normalizeTimestampToMs(dateModifiedRaw, scanNow)
+                                val fileModMs = if (dataPath.isNotEmpty()) {
+                                    try {
+                                        normalizeTimestampToMs(File(dataPath).lastModified(), scanNow)
+                                    } catch (_: Exception) {
+                                        0L
+                                    }
+                                } else 0L
+                                val effectiveAdded = maxOf(addedMs, modifiedMs, fileModMs).let {
+                                    if (it > 0L) it else scanNow
                                 }
 
                                 val folder = if (dataPath.isNotEmpty()) {
@@ -949,12 +984,102 @@ class MusicRepository(private val context: Context) {
                     }
                 }
 
+                // 4. Query MediaStore.Downloads on Android 10+ for freshly downloaded/received audio files
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    try {
+                        val dlProjection = arrayOf(
+                            MediaStore.Downloads._ID,
+                            MediaStore.Downloads.DISPLAY_NAME,
+                            MediaStore.Downloads.TITLE,
+                            MediaStore.Downloads.DATE_ADDED,
+                            MediaStore.Downloads.DATE_MODIFIED,
+                            MediaStore.Downloads.SIZE,
+                            MediaStore.Downloads.DATA
+                        )
+                        context.contentResolver.query(
+                            MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                            dlProjection,
+                            "${MediaStore.Downloads.MIME_TYPE} LIKE 'audio/%'",
+                            null,
+                            "${MediaStore.Downloads.DATE_ADDED} DESC"
+                        )?.use { cursor ->
+                            val idCol = cursor.getColumnIndex(MediaStore.Downloads._ID)
+                            val nameCol = cursor.getColumnIndex(MediaStore.Downloads.DISPLAY_NAME)
+                            val titleCol = cursor.getColumnIndex(MediaStore.Downloads.TITLE)
+                            val addedCol = cursor.getColumnIndex(MediaStore.Downloads.DATE_ADDED)
+                            val modCol = cursor.getColumnIndex(MediaStore.Downloads.DATE_MODIFIED)
+                            val sizeCol = cursor.getColumnIndex(MediaStore.Downloads.SIZE)
+                            val dataCol = cursor.getColumnIndex(MediaStore.Downloads.DATA)
+
+                            while (idCol >= 0 && cursor.moveToNext()) {
+                                val dlId = cursor.getLong(idCol)
+                                val dataPath = if (dataCol >= 0) cursor.getString(dataCol) ?: "" else ""
+                                val lowerPath = dataPath.lowercase(java.util.Locale.ROOT)
+                                if (lowerPath.isNotEmpty() && existingFilePaths.contains(lowerPath)) continue
+
+                                val displayName = if (nameCol >= 0) cursor.getString(nameCol) ?: "" else ""
+                                val rawTitle = if (titleCol >= 0) cursor.getString(titleCol) else null
+                                val cleanTitle = rawTitle?.takeIf { it.isNotBlank() }
+                                    ?: displayName.substringBeforeLast('.').takeIf { it.isNotBlank() }
+                                    ?: "Download $dlId"
+                                val sizeBytes = if (sizeCol >= 0) cursor.getLong(sizeCol) else 0L
+                                if (sizeBytes in 1..262_144L) continue // Skip tiny audio clips (< 256 KB)
+
+                                val addedMs = if (addedCol >= 0) normalizeTimestampToMs(cursor.getLong(addedCol), scanNow) else 0L
+                                val modMs = if (modCol >= 0) normalizeTimestampToMs(cursor.getLong(modCol), scanNow) else 0L
+                                val fileModMs = if (dataPath.isNotEmpty()) {
+                                    try { normalizeTimestampToMs(File(dataPath).lastModified(), scanNow) } catch (_: Exception) { 0L }
+                                } else 0L
+                                val effectiveAdded = maxOf(addedMs, modMs, fileModMs).let { if (it > 0L) it else scanNow }
+                                val dlUri = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, dlId).toString()
+                                val folder = if (dataPath.isNotEmpty()) {
+                                    try { File(dataPath).parent ?: "Download" } catch (_: Exception) { "Download" }
+                                } else "Download"
+
+                                val dlTrack = Track(
+                                    id = "download-$dlId",
+                                    title = cleanTitle,
+                                    artist = "Unknown Artist",
+                                    album = "Downloads",
+                                    duration = 0L,
+                                    url = dlUri,
+                                    coverArt = "",
+                                    folder = folder,
+                                    dateAdded = effectiveAdded,
+                                    fileSize = String.format(java.util.Locale.ROOT, "%.1f MB", sizeBytes / (1024.0 * 1024.0)),
+                                    sourceType = "local"
+                                )
+                                if (!isTrackDeleted(dlTrack) && MusicFilter.isMusicTrack(dlTrack)) {
+                                    if (lowerPath.isNotEmpty()) existingFilePaths.add(lowerPath)
+                                    deviceTracks.add(dlTrack)
+                                }
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.w("MusicRepository", "Downloads audio scan note: ${e.message}")
+                    }
+                }
+
                 val existingTracks = _tracks.value
                 val existingFavorites = existingTracks.filter { it.isFavorite }.map { it.id }.toSet()
                 val existingLyrics = existingTracks.filter { it.lyrics.isNotBlank() }.associate { it.id to it.lyrics }
 
                 val newTrackList = if (deviceTracks.isNotEmpty()) {
                     val deduplicated = deduplicateTracks(deviceTracks.filter { !isTrackDeleted(it) })
+                    val baselineSeeded = discoveryPrefs.getBoolean("discovery_baseline_seeded_v2", false)
+                    val discoveryEditor = discoveryPrefs.edit()
+                    var discoveryDirty = false
+
+                    // Identify newly discovered songs that did not exist in the previous baseline
+                    val newBatchIds = if (baselineSeeded) {
+                        deduplicated.filter { t ->
+                            val nk = getNormTrackKey(t.title, t.artist)
+                            !discoveryPrefs.contains(t.id) && (nk.isBlank() || !discoveryPrefs.contains("nk:$nk"))
+                        }.sortedBy { it.dateAdded }.mapIndexed { idx, t -> t.id to idx }.toMap()
+                    } else {
+                        emptyMap()
+                    }
+
                     val updatedDeviceTracks = deduplicated.map { t ->
                         val normKey = getNormTrackKey(t.title, t.artist)
                         val persistentPlayCount = maxOf(
@@ -972,14 +1097,47 @@ class MusicRepository(private val context: Context) {
                                 (normKey.isNotBlank() && favoritesPrefs.getBoolean(normKey, false)) ||
                                 t.isFavorite
 
+                        val effectiveDiscoveredAdded = if (!baselineSeeded) {
+                            val baselineTs = t.dateAdded.takeIf { it > 0L } ?: scanNow
+                            discoveryEditor.putLong(t.id, baselineTs)
+                            if (normKey.isNotBlank()) discoveryEditor.putLong("nk:$normKey", baselineTs)
+                            discoveryDirty = true
+                            baselineTs
+                        } else {
+                            val newIdx = newBatchIds[t.id]
+                            if (newIdx != null) {
+                                // Newly downloaded/received track picked up by the app -> always surface first!
+                                val newlyDiscoveredTs = (scanNow - (newBatchIds.size - 1 - newIdx)).coerceAtLeast(1L)
+                                discoveryEditor.putLong(t.id, newlyDiscoveredTs)
+                                if (normKey.isNotBlank()) discoveryEditor.putLong("nk:$normKey", newlyDiscoveredTs)
+                                discoveryDirty = true
+                                maxOf(t.dateAdded, newlyDiscoveredTs)
+                            } else {
+                                val knownTs = maxOf(
+                                    discoveryPrefs.getLong(t.id, 0L),
+                                    if (normKey.isNotBlank()) discoveryPrefs.getLong("nk:$normKey", 0L) else 0L
+                                )
+                                maxOf(t.dateAdded, knownTs)
+                            }
+                        }
+
                         t.copy(
                             isFavorite = isFav,
                             playCount = persistentPlayCount,
                             lastPlayed = persistentLastPlayed,
                             lyrics = existingLyrics[t.id] ?: t.lyrics,
-                            dateAdded = t.dateAdded
+                            dateAdded = effectiveDiscoveredAdded
                         )
                     }
+
+                    if (!baselineSeeded) {
+                        discoveryEditor.putBoolean("discovery_baseline_seeded_v2", true)
+                        discoveryDirty = true
+                    }
+                    if (discoveryDirty) {
+                        discoveryEditor.apply()
+                    }
+
                     updatedDeviceTracks.sortedWith(com.sonance.musicplayer.util.TrackComparators.TitleComparator)
                 } else {
                     val validExisting = existingTracks.filter { it.sourceType == "local" && MusicFilter.isMusicTrack(it) && !it.url.startsWith("content://media/internal/") && !isTrackDeleted(it) }
