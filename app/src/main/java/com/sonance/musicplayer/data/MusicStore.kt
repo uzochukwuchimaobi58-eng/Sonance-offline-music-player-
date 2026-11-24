@@ -2,9 +2,16 @@ package com.sonance.musicplayer.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.launch
 
 /**
  * Stats Store: manages play counts, recent plays, and favorites.
@@ -12,13 +19,29 @@ import kotlinx.coroutines.flow.callbackFlow
  * even when the app is swiped away from recents.
  */
 class MusicStore(private val ctx: Context) {
-    private val sp: SharedPreferences = ctx.getSharedPreferences("music_store", Context.MODE_PRIVATE)
-    private val repoPlayCountPrefs: SharedPreferences = ctx.getSharedPreferences("sonance_play_counts", Context.MODE_PRIVATE)
-    private val repoLastPlayedPrefs: SharedPreferences = ctx.getSharedPreferences("sonance_last_played", Context.MODE_PRIVATE)
+    private val appContext = ctx.applicationContext
+    private val sp: SharedPreferences by lazy { appContext.getSharedPreferences("music_store", Context.MODE_PRIVATE) }
+    private val repoPlayCountPrefs: SharedPreferences by lazy { appContext.getSharedPreferences("sonance_play_counts", Context.MODE_PRIVATE) }
+    private val repoLastPlayedPrefs: SharedPreferences by lazy { appContext.getSharedPreferences("sonance_last_played", Context.MODE_PRIVATE) }
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val _recentFlow = MutableStateFlow<List<String>>(emptyList())
+    val recentFlow: StateFlow<List<String>> = _recentFlow.asStateFlow()
+
+    @Volatile
+    private var versionChecked = false
 
     init {
-        // One-time reset: earlier versions counted each finished song multiple times.
-        // Reset saved counts once with a version flag, because the old counts are inflated.
+        ioScope.launch {
+            ensureVersionMigration()
+            _recentFlow.value = readRecentFromPrefs()
+        }
+    }
+
+    @Synchronized
+    private fun ensureVersionMigration() {
+        if (versionChecked) return
+        versionChecked = true
         if (sp.getInt("ver", 0) < 2) {
             sp.edit()
                 .remove("counts")
@@ -31,9 +54,9 @@ class MusicStore(private val ctx: Context) {
     }
 
     fun playCounts(): Map<String, Int> {
+        ensureVersionMigration()
         val map = mutableMapOf<String, Int>()
 
-        // 1. From music_store
         (sp.getString("counts", "") ?: "").split(",").forEach {
             val p = it.split(":")
             if (p.size == 2 && p[0].isNotBlank()) {
@@ -42,7 +65,6 @@ class MusicStore(private val ctx: Context) {
             }
         }
 
-        // 2. From sonance_play_counts
         repoPlayCountPrefs.all.forEach { (k, v) ->
             if (v is Int && v > 0) {
                 val existing = map[k] ?: 0
@@ -61,11 +83,11 @@ class MusicStore(private val ctx: Context) {
 
     /**
      * +1 for one finished play. If the SAME song is reported again within 5 seconds it is a
-     * duplicate event (two listeners, a repeat of the same callback...) and is ignored, so one
-     * finished song can never be counted 2 or 3 times.
+     * duplicate event and is ignored, so one finished song can never be counted multiple times.
      */
     @Synchronized
     fun incrementPlay(id: String): Map<String, Int> {
+        ensureVersionMigration()
         val now = System.currentTimeMillis()
         val m = playCounts().toMutableMap()
         val lastId = sp.getString("lastId", "") ?: ""
@@ -88,17 +110,24 @@ class MusicStore(private val ctx: Context) {
 
     fun incrementPlay(id: Long): Map<String, Int> = incrementPlay(id.toString())
 
-    fun recent(): List<String> =
+    private fun readRecentFromPrefs(): List<String> =
         (sp.getString("recent", "") ?: "").split(",").filter { it.isNotBlank() }
+
+    fun recent(): List<String> =
+        _recentFlow.value.ifEmpty { readRecentFromPrefs().also { _recentFlow.value = it } }
 
     fun recentLong(): List<Long> =
         recent().mapNotNull { it.toLongOrNull() }
 
     fun addRecent(id: String): List<String> {
-        val l = (listOf(id) + recent().filter { it != id }).take(100)
-        sp.edit().putString("recent", l.joinToString(",")).apply()
-        repoLastPlayedPrefs.edit().putLong(id, System.currentTimeMillis()).apply()
-        return l
+        val current = _recentFlow.value.ifEmpty { readRecentFromPrefs() }
+        val updated = (listOf(id) + current.filter { it != id }).take(100)
+        _recentFlow.value = updated
+        ioScope.launch {
+            sp.edit().putString("recent", updated.joinToString(",")).apply()
+            repoLastPlayedPrefs.edit().putLong(id, System.currentTimeMillis()).apply()
+        }
+        return updated
     }
 
     fun addRecent(id: Long): List<String> = addRecent(id.toString())
@@ -112,15 +141,16 @@ class MusicStore(private val ctx: Context) {
     fun toggleFavorite(id: String): Set<String> {
         val f = favorites().toMutableSet()
         if (!f.add(id)) f.remove(id)
-        sp.edit().putString("favs", f.joinToString(",")).apply()
+        ioScope.launch {
+            sp.edit().putString("favs", f.joinToString(",")).apply()
+        }
         return f
     }
 
     fun toggleFavorite(id: Long): Set<String> = toggleFavorite(id.toString())
 
     /**
-     * Emits now and whenever counts, recents, or favorites change
-     * (even if the background service made the change).
+     * Emits now and whenever counts, recents, or favorites change.
      */
     fun changes(): Flow<Unit> = callbackFlow {
         val l = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> trySend(Unit) }
@@ -134,14 +164,6 @@ class MusicStore(private val ctx: Context) {
     }
 }
 
-/**
- * Counts a play ONLY when a song plays all the way to the end:
- *  - it finishes and moves on to the next song by itself, or
- *  - it finishes and repeats, or
- *  - it is the last song in the queue and the queue ends.
- * Pressing Next/Previous or choosing another song mid-way does NOT count.
- * Also records every song that starts playing for "Recent play".
- */
 class PlayStatsTracker(private val store: MusicStore) {
     private var currentId: String? = null
     private var counted = false

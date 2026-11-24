@@ -52,33 +52,38 @@ fun RingtoneTrimmerDialog(
     var isDownloading by remember { mutableStateOf(false) }
     var isSettingRingtone by remember { mutableStateOf(false) }
 
-    val previewPlayer = remember { MediaPlayer() }
+    val previewPlayer = remember(track) { MediaPlayer() }
+    var isDisposed by remember(track) { mutableStateOf(false) }
 
     fun stopPreview() {
         try {
             if (previewPlayer.isPlaying) {
                 previewPlayer.pause()
             }
-        } catch (_: Exception) {}
+        } catch (_: Throwable) {}
         playbackManager?.pause()
         isPreviewing = false
     }
 
     DisposableEffect(track) {
+        isDisposed = false
         onDispose {
+            isDisposed = true
             try {
                 if (previewPlayer.isPlaying) {
                     previewPlayer.stop()
                 }
+            } catch (_: Throwable) {}
+            try {
                 previewPlayer.release()
-            } catch (_: Exception) {}
+            } catch (_: Throwable) {}
         }
     }
 
     // Loop or stop cleanly when reaching endTimeSec
     LaunchedEffect(isPreviewing, startTimeSec, endTimeSec) {
         if (isPreviewing) {
-            while (isPreviewing) {
+            while (isPreviewing && !isDisposed) {
                 delay(100L)
                 try {
                     if (previewPlayer.isPlaying) {
@@ -87,7 +92,7 @@ fun RingtoneTrimmerDialog(
                             previewPlayer.seekTo((startTimeSec * 1000).toInt())
                         }
                     }
-                } catch (_: Exception) {}
+                } catch (_: Throwable) {}
             }
         }
     }
@@ -151,7 +156,7 @@ fun RingtoneTrimmerDialog(
                     if (isPreviewing) {
                         try {
                             previewPlayer.seekTo((startTimeSec * 1000).toInt())
-                        } catch (_: Exception) {}
+                        } catch (_: Throwable) {}
                     }
                 },
                 valueRange = 0f..track.duration.toFloat().coerceAtLeast(10f),
@@ -200,21 +205,36 @@ fun RingtoneTrimmerDialog(
                                 }
 
                                 if (uri != null) {
+                                    previewPlayer.setOnPreparedListener { mp ->
+                                        if (isDisposed) return@setOnPreparedListener
+                                        try {
+                                            mp.seekTo((startTimeSec * 1000).toInt())
+                                            mp.start()
+                                            isPreviewing = true
+                                            Toast.makeText(
+                                                context,
+                                                "Playing preview from ${startTimeSec.toInt()}s to ${endTimeSec.toInt()}s",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        } catch (_: Throwable) {
+                                            playbackManager?.playTrack(track, startPositionMs = (startTimeSec * 1000L).toLong())
+                                            isPreviewing = true
+                                        }
+                                    }
+                                    previewPlayer.setOnErrorListener { _, _, _ ->
+                                        if (!isDisposed) {
+                                            playbackManager?.playTrack(track, startPositionMs = (startTimeSec * 1000L).toLong())
+                                            isPreviewing = true
+                                        }
+                                        true
+                                    }
                                     previewPlayer.setDataSource(context, uri)
-                                    previewPlayer.prepare()
-                                    previewPlayer.seekTo((startTimeSec * 1000).toInt())
-                                    previewPlayer.start()
-                                    isPreviewing = true
-                                    Toast.makeText(
-                                        context,
-                                        "Playing preview from ${startTimeSec.toInt()}s to ${endTimeSec.toInt()}s",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+                                    previewPlayer.prepareAsync()
                                 } else {
                                     playbackManager?.playTrack(track, startPositionMs = (startTimeSec * 1000L).toLong())
                                     isPreviewing = true
                                 }
-                            } catch (e: Exception) {
+                            } catch (_: Throwable) {
                                 playbackManager?.playTrack(track, startPositionMs = (startTimeSec * 1000L).toLong())
                                 isPreviewing = true
                             }

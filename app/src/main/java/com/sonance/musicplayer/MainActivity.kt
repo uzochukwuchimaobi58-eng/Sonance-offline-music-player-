@@ -45,17 +45,12 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
 
         repository = MusicRepository.getInstance(applicationContext)
         playbackManager = PlaybackManager.getInstance(applicationContext, repository)
-
-        lifecycleScope.launch(Dispatchers.IO) {
-            try {
-                com.google.android.gms.ads.MobileAds.initialize(applicationContext) {}
-            } catch (t: Throwable) {
-                android.util.Log.w("MainActivity", "MobileAds init safe catch: ${t.message}")
-            }
-        }
 
         setContent {
             val scope = rememberCoroutineScope()
@@ -285,10 +280,9 @@ class MainActivity : ComponentActivity() {
 
             val permissionLauncher = rememberLauncherForActivityResult(
                 ActivityResultContracts.RequestMultiplePermissions()
-            ) { perms ->
+            ) { _ ->
                 val audioGranted = checkAudioPermission()
                 hasAudioPermission = audioGranted
-                // Immediately scan so newly permitted music & video is discovered and shown without delay
                 scope.launch {
                     repository.scanMediaStore()
                     videoRepo.scanDeviceVideos()
@@ -300,17 +294,12 @@ class MainActivity : ComponentActivity() {
                 val hasPerm = checkAudioPermission()
                 hasAudioPermission = hasPerm
 
-                // Immediately initiate background music & video scan on launch so media shows right away
-                scope.launch {
-                    repository.scanMediaStore()
-                    videoRepo.scanDeviceVideos()
-                }
-
                 if (!hasPerm || !checkNotificationPermission()) {
                     permissionLauncher.launch(permissionsToRequest)
                 }
 
-                // Preload production AdMob Interstitial ad for free tier
+                // Defer ad preloading past the splash window so initial UI frame renders smoothly
+                kotlinx.coroutines.delay(1600L)
                 if (!isProEffective && remoteSettings.admobEnabled) {
                     com.sonance.musicplayer.ui.components.InterstitialAdController.loadInterstitial(
                         this@MainActivity,
@@ -323,7 +312,10 @@ class MainActivity : ComponentActivity() {
                 playbackManager.updateSettings(playerSettings)
             }
 
-            SonanceTheme(appTheme = appTheme) { theme ->
+            SonanceTheme(
+                appTheme = appTheme,
+                hasDarkWallpaperOverlay = customWallpaperUri != null
+            ) { theme ->
                 val activeViewTitle: String = remember(activeView, activePlaylistId, playlists) {
                     when (activeView) {
                         ActiveView.HOME -> "Music Player"
@@ -349,14 +341,15 @@ class MainActivity : ComponentActivity() {
                     if (filtered.isEmpty() && tracks.isNotEmpty()) tracks else filtered
                 }
 
+                val recentTrackIds by playbackManager.store.recentFlow.collectAsState()
+
                 // Compute recent play tracks ordered strictly by newest play music (most recent first)
-                val recentPlayTracks: List<Track> = remember(musicOnlyTracks, playbackManager.store.recent()) {
-                    val recentIds = playbackManager.store.recent()
+                val recentPlayTracks: List<Track> = remember(musicOnlyTracks, recentTrackIds) {
                     val trackMap = musicOnlyTracks.associateBy { it.id }
                     val withLastPlayed = musicOnlyTracks
                         .filter { it.lastPlayed > 0L }
                         .sortedByDescending { it.lastPlayed }
-                    val fromRecentStore = recentIds
+                    val fromRecentStore = recentTrackIds
                         .mapNotNull { trackMap[it] }
                         .filter { it.lastPlayed == 0L }
                     val combined = (withLastPlayed + fromRecentStore).distinctBy { it.id }
@@ -563,6 +556,8 @@ class MainActivity : ComponentActivity() {
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .padding(innerPadding)
+                                    .consumeWindowInsets(innerPadding)
+                                    .imePadding()
                             ) {
                                 if (activeView == ActiveView.HOME && searchQuery.isEmpty()) {
                                 HomeScreen(
@@ -578,7 +573,7 @@ class MainActivity : ComponentActivity() {
                                     musicBassSettings = musicBassSettings,
                                     eqSettings = eqSettings,
                                     activeAudioEffect = audioEffect,
-                                    recentPlayCount = (playbackManager.store.recent().size).coerceAtLeast(musicOnlyTracks.count { it.lastPlayed > 0L || it.playCount > 0 }),
+                                    recentPlayCount = recentTrackIds.size.coerceAtLeast(musicOnlyTracks.count { it.lastPlayed > 0L || it.playCount > 0 }),
                                     mostPlayCount = musicOnlyTracks.count { it.playCount > 0 },
                                     onSelectView = { selected ->
                                         when (selected) {
@@ -1047,12 +1042,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private var lastResumeScanTime = 0L
+    private var lastResumeScanTime = System.currentTimeMillis()
 
     override fun onResume() {
         super.onResume()
         val now = System.currentTimeMillis()
-        if (now - lastResumeScanTime > 2_000L) {
+        if (now - lastResumeScanTime > 15_000L) {
             lastResumeScanTime = now
             lifecycleScope.launch(Dispatchers.IO) {
                 repository.scanMediaStore(force = true)
@@ -1063,8 +1058,7 @@ class MainActivity : ComponentActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         try {
-            val globalVideoManager = com.sonance.musicplayer.video.GlobalVideoManager.getInstance(applicationContext)
-            globalVideoManager.enterPictureInPictureIfActive(this)
+            com.sonance.musicplayer.video.GlobalVideoManager.peekInstance()?.enterPictureInPictureIfActive(this)
         } catch (e: Exception) {
             android.util.Log.e("MainActivity", "Error entering PiP on user leave", e)
         }

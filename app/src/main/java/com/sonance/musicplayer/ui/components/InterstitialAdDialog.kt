@@ -97,6 +97,9 @@ object InterstitialAdController {
         adUnitId: String = PRODUCTION_INTERSTITIAL_UNIT_ID,
         onAdDismissed: () -> Unit
     ): Boolean {
+        if (activity.isFinishing || activity.isDestroyed) {
+            return false
+        }
         val ad = interstitialAd
         if (ad != null) {
             ad.fullScreenContentCallback = object : FullScreenContentCallback() {
@@ -119,10 +122,15 @@ object InterstitialAdController {
                     Log.d(TAG, "AdMob Interstitial showed full screen content.")
                 }
             }
-            ad.show(activity)
-            return true
+            return try {
+                ad.show(activity)
+                true
+            } catch (t: Throwable) {
+                interstitialAd = null
+                Log.w(TAG, "Safe catch during InterstitialAd.show: ${t.message}")
+                false
+            }
         } else {
-            // Not ready yet, start preload for next action
             loadInterstitial(activity, adUnitId)
             return false
         }

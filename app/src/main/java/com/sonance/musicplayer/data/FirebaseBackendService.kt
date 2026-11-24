@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -59,19 +60,48 @@ class FirebaseBackendService(private val context: Context) {
         private const val PREFS_KEY_USER_PROFILE = "cached_user_profile"
     }
 
-    private val prefs: SharedPreferences =
-        context.getSharedPreferences("sonance_firebase_prefs", Context.MODE_PRIVATE)
+    private val prefs: SharedPreferences by lazy {
+        context.applicationContext.getSharedPreferences("sonance_firebase_prefs", Context.MODE_PRIVATE)
+    }
 
     private val jsonParser = Json { ignoreUnknownKeys = true; isLenient = true }
 
-    private val _remoteSettings = MutableStateFlow(loadCachedSettings())
+    @Volatile
+    private var remoteSettingsOverridden = false
+    @Volatile
+    private var subscriptionOverridden = false
+    @Volatile
+    private var profileOverridden = false
+
+    private val _remoteSettings = MutableStateFlow(RemoteBackendSettings())
     val remoteSettings: StateFlow<RemoteBackendSettings> = _remoteSettings.asStateFlow()
 
-    private val _userSubscription = MutableStateFlow(loadCachedSubscription())
+    private val _userSubscription = MutableStateFlow(UserSubscription())
     val userSubscription: StateFlow<UserSubscription> = _userSubscription.asStateFlow()
 
-    private val _userProfile = MutableStateFlow(loadCachedProfile())
+    private val _userProfile = MutableStateFlow(UserProfile())
     val userProfile: StateFlow<UserProfile> = _userProfile.asStateFlow()
+
+    private val cacheScope = kotlinx.coroutines.CoroutineScope(
+        kotlinx.coroutines.SupervisorJob() + Dispatchers.IO
+    )
+
+    init {
+        cacheScope.launch {
+            val cachedSettings = loadCachedSettings()
+            if (!remoteSettingsOverridden) {
+                _remoteSettings.value = cachedSettings
+            }
+            val cachedSub = loadCachedSubscription()
+            if (!subscriptionOverridden) {
+                _userSubscription.value = cachedSub
+            }
+            val cachedProf = loadCachedProfile()
+            if (!profileOverridden) {
+                _userProfile.value = cachedProf
+            }
+        }
+    }
 
     private fun loadCachedProfile(): UserProfile {
         val cached = prefs.getString(PREFS_KEY_USER_PROFILE, null)
@@ -86,6 +116,7 @@ class FirebaseBackendService(private val context: Context) {
     }
 
     private fun persistProfile(profile: UserProfile) {
+        profileOverridden = true
         _userProfile.value = profile
         try {
             val encoded = jsonParser.encodeToString(profile)
@@ -144,6 +175,7 @@ class FirebaseBackendService(private val context: Context) {
     }
 
     private fun persistSubscription(subscription: UserSubscription) {
+        subscriptionOverridden = true
         _userSubscription.value = subscription
         try {
             val encoded = jsonParser.encodeToString(subscription)
@@ -737,6 +769,7 @@ class FirebaseBackendService(private val context: Context) {
     }
 
     private fun persistSettings(settings: RemoteBackendSettings) {
+        remoteSettingsOverridden = true
         _remoteSettings.value = settings
         try {
             val encoded = jsonParser.encodeToString(settings)

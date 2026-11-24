@@ -122,6 +122,7 @@ fun SettingsDialog(
                 .background(theme.bgCanvas)
                 .statusBarsPadding()
                 .navigationBarsPadding()
+                .imePadding()
                 .testTag("settings_screen")
         ) {
             // Live background wallpaper / theme artwork shining through settings

@@ -37,10 +37,6 @@ class GlobalVideoManager private constructor(context: Context) {
     private val _isFloatingVisible = MutableStateFlow(false)
     val isFloatingVisible: StateFlow<Boolean> = _isFloatingVisible.asStateFlow()
 
-    init {
-        initPlayer()
-    }
-
     private fun initPlayer() {
         if (exoPlayer == null) {
             exoPlayer = ExoPlayer.Builder(appContext).build().apply {
@@ -181,6 +177,8 @@ class GlobalVideoManager private constructor(context: Context) {
     companion object {
         @Volatile
         private var instance: GlobalVideoManager? = null
+
+        fun peekInstance(): GlobalVideoManager? = instance
 
         fun getInstance(context: Context): GlobalVideoManager {
             return instance ?: synchronized(this) {

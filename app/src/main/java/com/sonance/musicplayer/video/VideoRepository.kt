@@ -30,8 +30,9 @@ import org.json.JSONObject
 
 class VideoRepository(private val context: Context) {
 
-    private val prefs: SharedPreferences =
-        context.getSharedPreferences("sonance_video_prefs", Context.MODE_PRIVATE)
+    private val prefs: SharedPreferences by lazy {
+        context.applicationContext.getSharedPreferences("sonance_video_prefs", Context.MODE_PRIVATE)
+    }
 
     private val coroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
@@ -44,32 +45,28 @@ class VideoRepository(private val context: Context) {
     private var videoContentObserver: ContentObserver? = null
 
     init {
-        // Purge any residual demo videos
-        purgeDemoVideos()
-        // Load initially saved custom user videos
-        loadCustomVideos()
+        coroutineScope.launch {
+            purgeDemoVideos()
+            loadCustomVideos()
 
-        // Register ContentObserver to detect newly downloaded / recorded offline videos
-        try {
-            videoContentObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
-                override fun onChange(selfChange: Boolean, uri: Uri?) {
-                    super.onChange(selfChange, uri)
-                    coroutineScope.launch {
-                        scanDeviceVideos()
+            try {
+                videoContentObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
+                    override fun onChange(selfChange: Boolean, uri: Uri?) {
+                        super.onChange(selfChange, uri)
+                        coroutineScope.launch {
+                            scanDeviceVideos()
+                        }
                     }
                 }
+                context.contentResolver.registerContentObserver(
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                    true,
+                    videoContentObserver!!
+                )
+            } catch (e: Exception) {
+                Log.w("VideoRepository", "Could not register video content observer", e)
             }
-            context.contentResolver.registerContentObserver(
-                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
-                true,
-                videoContentObserver!!
-            )
-        } catch (e: Exception) {
-            Log.w("VideoRepository", "Could not register video content observer", e)
-        }
 
-        // Trigger scan immediately on start
-        coroutineScope.launch {
             scanDeviceVideos()
         }
     }

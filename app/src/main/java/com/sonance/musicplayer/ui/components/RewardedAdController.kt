@@ -56,6 +56,10 @@ object RewardedAdController {
         onUserEarnedReward: () -> Unit,
         onAdUnavailable: () -> Unit
     ) {
+        if (activity.isFinishing || activity.isDestroyed) {
+            onAdUnavailable()
+            return
+        }
         val ad = rewardedAd
         if (ad == null) {
             Log.w(TAG, "RewardedAd not ready yet. Initiating preload.")
@@ -68,7 +72,6 @@ object RewardedAdController {
         ad.fullScreenContentCallback = object : FullScreenContentCallback() {
             override fun onAdDismissedFullScreenContent() {
                 rewardedAd = null
-                // Preload the next rewarded ad immediately
                 loadRewardedAd(activity, adUnitId)
                 if (rewardGranted) {
                     onUserEarnedReward()
@@ -87,9 +90,15 @@ object RewardedAdController {
             }
         }
 
-        ad.show(activity) { rewardItem ->
-            rewardGranted = true
-            Log.d(TAG, "User earned reward: ${rewardItem.amount} ${rewardItem.type}")
+        try {
+            ad.show(activity) { rewardItem ->
+                rewardGranted = true
+                Log.d(TAG, "User earned reward: ${rewardItem.amount} ${rewardItem.type}")
+            }
+        } catch (t: Throwable) {
+            rewardedAd = null
+            Log.w(TAG, "Safe catch during RewardedAd.show: ${t.message}")
+            onAdUnavailable()
         }
     }
 }

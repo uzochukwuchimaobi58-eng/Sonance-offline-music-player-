@@ -28,9 +28,12 @@ import com.sonance.musicplayer.model.PlayerSettings
 import com.sonance.musicplayer.model.RepeatMode
 import com.sonance.musicplayer.model.Track
 import com.sonance.musicplayer.model.TrendingAudioEffect
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,21 +44,33 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class PlaybackManager(
     private val context: Context,
     private val onTrackCompletedCallback: ((Track) -> Unit)? = null
 ) {
     private val tag = "PlaybackManager"
 
+    @Volatile
     private var mediaPlayer: MediaPlayer? = null
+    @Volatile
     private var equalizer: Equalizer? = null
+    @Volatile
     private var bassBoost: BassBoost? = null
+    @Volatile
     private var virtualizer: Virtualizer? = null
+    @Volatile
     private var visualizer: Visualizer? = null
 
-    private val scope = CoroutineScope(Dispatchers.Main)
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e(tag, "Playback coroutine error safely caught: ${throwable.message}", throwable)
+    }
+    private val playerDispatcher = Dispatchers.IO.limitedParallelism(1)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main + exceptionHandler)
+    private val playerScope = CoroutineScope(SupervisorJob() + playerDispatcher + exceptionHandler)
     private var progressJob: Job? = null
     private var sleepTimerJob: Job? = null
+    private var eqCollectorJob: Job? = null
 
     private val _currentTrack = MutableStateFlow<Track?>(null)
     val currentTrack: StateFlow<Track?> = _currentTrack.asStateFlow()
@@ -120,21 +135,22 @@ class PlaybackManager(
     var repository: com.sonance.musicplayer.data.MusicRepository? = null
         set(value) {
             field = value
+            eqCollectorJob?.cancel()
             value?.let { repo ->
                 currentEqSettings = repo.equalizerSettings.value
-                scope.launch {
+                eqCollectorJob = playerScope.launch {
                     repo.equalizerSettings.collect { eq ->
                         currentEqSettings = eq
-                        applyEffectiveAudioEffects()
+                        applyEffectiveAudioEffectsInternal()
                     }
                 }
             }
         }
-    val store = com.sonance.musicplayer.data.MusicStore(context.applicationContext)
-    val statsTracker = com.sonance.musicplayer.data.PlayStatsTracker(store)
+    val store by lazy { com.sonance.musicplayer.data.MusicStore(context.applicationContext) }
+    val statsTracker by lazy { com.sonance.musicplayer.data.PlayStatsTracker(store) }
     private var currentStatsTrackId: String? = null
-    private val audioPrefs = context.getSharedPreferences("sonance_audio_effects", Context.MODE_PRIVATE)
-    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    private val audioPrefs by lazy { context.getSharedPreferences("sonance_audio_effects", Context.MODE_PRIVATE) }
+    private val audioManager by lazy { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     private var audioFocusRequest: AudioFocusRequest? = null
     private var pausedDueToTransientLoss = false
 
@@ -216,53 +232,59 @@ class PlaybackManager(
     }
 
     init {
-        val musicPrefs = context.getSharedPreferences("sonance_music_prefs", Context.MODE_PRIVATE)
-        val savedEqJson = musicPrefs.getString("equalizer_settings", null)
-        if (!savedEqJson.isNullOrBlank()) {
-            try {
-                currentEqSettings = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }.decodeFromString(savedEqJson)
-            } catch (e: Exception) {
-                currentEqSettings = EqualizerSettings(enabled = false)
-            }
-        } else {
-            currentEqSettings = EqualizerSettings(enabled = false)
-        }
-
-        val savedBassEnabled = audioPrefs.getBoolean("bass_enabled", false)
-        val savedBassBoost = audioPrefs.getInt("bass_boost", 85)
-        val savedSubRumble = audioPrefs.getInt("bass_sub_rumble", 80)
-        val savedPunchKick = audioPrefs.getInt("bass_punch_kick", 75)
-        val savedClarity = audioPrefs.getInt("bass_clarity", 50)
-        val savedPreset = audioPrefs.getString("bass_preset", "Deep Bass") ?: "Deep Bass"
-        val savedVirtEnabled = audioPrefs.getBoolean("bass_virt_enabled", false)
-        val savedVirtStrength = audioPrefs.getInt("bass_virt_strength", 75)
-        val savedBalEnabled = audioPrefs.getBoolean("bass_bal_enabled", false)
-        val savedBalLeft = audioPrefs.getFloat("bass_bal_left", 100f)
-        val savedBalRight = audioPrefs.getFloat("bass_bal_right", 100f)
-        _musicBassSettings.value = MusicBassSettings(
-            enabled = savedBassEnabled,
-            bassBoost = savedBassBoost,
-            subBassRumble = savedSubRumble,
-            punchKick = savedPunchKick,
-            clarityHighs = savedClarity,
-            presetName = savedPreset,
-            virtualizerEnabled = savedVirtEnabled,
-            virtualizerStrength = savedVirtStrength,
-            soundBalanceEnabled = savedBalEnabled,
-            soundBalanceLeft = savedBalLeft,
-            soundBalanceRight = savedBalRight
-        )
-
-        val savedKaraokeEnabled = audioPrefs.getBoolean("karaoke_enabled", false)
-        val savedVocalReduction = audioPrefs.getFloat("karaoke_reduction", 69f)
-        val savedHighAir = audioPrefs.getFloat("karaoke_high_air", 69f)
-        _isKaraokeMode.value = savedKaraokeEnabled
-        karaokeVocalReduction = savedVocalReduction
-        karaokeHighAir = savedHighAir
-
-        startProgressTracker()
-        setupHeadsetReceiver()
         startNotificationTracker()
+        startProgressTracker()
+        playerScope.launch {
+            try {
+                val musicPrefs = context.getSharedPreferences("sonance_music_prefs", Context.MODE_PRIVATE)
+                val savedEqJson = musicPrefs.getString("equalizer_settings", null)
+                if (!savedEqJson.isNullOrBlank()) {
+                    try {
+                        currentEqSettings = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }.decodeFromString(savedEqJson)
+                    } catch (_: Exception) {
+                        currentEqSettings = EqualizerSettings(enabled = false)
+                    }
+                } else {
+                    currentEqSettings = EqualizerSettings(enabled = false)
+                }
+
+                val savedBassEnabled = audioPrefs.getBoolean("bass_enabled", false)
+                val savedBassBoost = audioPrefs.getInt("bass_boost", 85)
+                val savedSubRumble = audioPrefs.getInt("bass_sub_rumble", 80)
+                val savedPunchKick = audioPrefs.getInt("bass_punch_kick", 75)
+                val savedClarity = audioPrefs.getInt("bass_clarity", 50)
+                val savedPreset = audioPrefs.getString("bass_preset", "Deep Bass") ?: "Deep Bass"
+                val savedVirtEnabled = audioPrefs.getBoolean("bass_virt_enabled", false)
+                val savedVirtStrength = audioPrefs.getInt("bass_virt_strength", 75)
+                val savedBalEnabled = audioPrefs.getBoolean("bass_bal_enabled", false)
+                val savedBalLeft = audioPrefs.getFloat("bass_bal_left", 100f)
+                val savedBalRight = audioPrefs.getFloat("bass_bal_right", 100f)
+                _musicBassSettings.value = MusicBassSettings(
+                    enabled = savedBassEnabled,
+                    bassBoost = savedBassBoost,
+                    subBassRumble = savedSubRumble,
+                    punchKick = savedPunchKick,
+                    clarityHighs = savedClarity,
+                    presetName = savedPreset,
+                    virtualizerEnabled = savedVirtEnabled,
+                    virtualizerStrength = savedVirtStrength,
+                    soundBalanceEnabled = savedBalEnabled,
+                    soundBalanceLeft = savedBalLeft,
+                    soundBalanceRight = savedBalRight
+                )
+
+                val savedKaraokeEnabled = audioPrefs.getBoolean("karaoke_enabled", false)
+                val savedVocalReduction = audioPrefs.getFloat("karaoke_reduction", 69f)
+                val savedHighAir = audioPrefs.getFloat("karaoke_high_air", 69f)
+                _isKaraokeMode.value = savedKaraokeEnabled
+                karaokeVocalReduction = savedVocalReduction
+                karaokeHighAir = savedHighAir
+
+                setupHeadsetReceiver()
+            } catch (t: Throwable) {
+                Log.w(tag, "Init warning: ${t.message}")
+            }
+        }
     }
 
     private fun startNotificationTracker() {
@@ -456,19 +478,17 @@ class PlaybackManager(
 
     private fun loadAndPlay(track: Track, startPositionMs: Long = 0L) {
         playJob?.cancel()
-        releasePlayer()
-
-        statsTracker.onTrackStarted(track.id)
-        repository?.recordRecentPlay(track.id, track.title, track.artist)
 
         val initialDuration = if (track.duration > 0L) track.duration * 1000L else 0L
         _durationMs.value = initialDuration
         _currentPositionMs.value = startPositionMs
+        currentStatsTrackId = track.id
 
         if (initialDuration <= 0L && track.url.isNotEmpty()) {
             scope.launch(Dispatchers.IO) {
+                var retriever: android.media.MediaMetadataRetriever? = null
                 try {
-                    val retriever = android.media.MediaMetadataRetriever()
+                    retriever = android.media.MediaMetadataRetriever()
                     if (track.url.startsWith("content://")) {
                         retriever.setDataSource(context, Uri.parse(track.url))
                     } else if (track.url.startsWith("/") || track.url.startsWith("file://")) {
@@ -477,20 +497,21 @@ class PlaybackManager(
                     }
                     val dStr = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
                     val pDur = dStr?.toLongOrNull() ?: 0L
-                    retriever.release()
-                    if (pDur > 0L) {
-                        withContext(Dispatchers.Main) {
-                            if (_durationMs.value <= 0L) {
-                                _durationMs.value = pDur
-                                notificationManager.updateNotification(track, _isPlaying.value, _currentPositionMs.value, pDur)
-                            }
-                        }
+                    if (pDur > 0L && _currentTrack.value?.id == track.id && _durationMs.value <= 0L) {
+                        _durationMs.value = pDur
+                        notificationManager.updateNotification(track, _isPlaying.value, _currentPositionMs.value, pDur)
                     }
-                } catch (_: Exception) {}
+                } catch (_: Throwable) {
+                } finally {
+                    try {
+                        retriever?.release()
+                    } catch (_: Throwable) {}
+                }
             }
         }
 
-        playJob = scope.launch(Dispatchers.IO) {
+        playJob = playerScope.launch {
+            releasePlayerSync()
             try {
                 val mp = MediaPlayer()
                 mp.setAudioAttributes(
@@ -500,7 +521,7 @@ class PlaybackManager(
                         .build()
                 )
 
-                // High compatibility data source resolution for all devices (Redmi, Tecno, Samsung, etc.)
+                // High compatibility data source resolution across Android OEMs
                 when {
                     track.url.startsWith("content://") -> {
                         val uri = Uri.parse(track.url)
@@ -543,64 +564,71 @@ class PlaybackManager(
                     }
                 }
 
-                withContext(Dispatchers.Main) {
-                    mp.setOnPreparedListener { player ->
-                        val pDur = try { player.duration.toLong() } catch (_: Exception) { 0L }
-                        val safeDuration = when {
-                            pDur > 0L -> pDur
-                            track.duration > 0L -> track.duration * 1000L
-                            _durationMs.value > 0L -> _durationMs.value
-                            else -> 0L
+                mp.setOnPreparedListener { preparedPlayer ->
+                    playerScope.launch {
+                        if (mediaPlayer !== preparedPlayer) {
+                            try { preparedPlayer.release() } catch (_: Throwable) {}
+                            return@launch
                         }
-                        _durationMs.value = safeDuration
-                        if (pDur > 0L && track.duration <= 0L) {
-                            val durSec = pDur / 1000L
-                            repository?.updateTrackDuration(track.id, durSec)
-                        }
-                        applySpeedInternal(player, _playbackSpeed.value)
-                        applyVolumeInternal(player, _volume.value)
-                        if (startPositionMs > 0L) {
-                            player.seekTo(startPositionMs.toInt())
-                            _currentPositionMs.value = startPositionMs
-                        }
-                        requestAudioFocus()
-                        player.start()
-                        _isPlaying.value = true
-                        currentStatsTrackId = track.id
-                        statsTracker.onTrackStarted(track.id)
-                        repository?.recordRecentPlay(track.id, track.title, track.artist)
-                        val updatedTrack = track.copy(
-                            duration = if (safeDuration > 0L) safeDuration / 1000L else track.duration,
-                            lastPlayed = System.currentTimeMillis()
-                        )
-                        _currentTrack.value = updatedTrack
-                        notificationManager.updateNotification(updatedTrack, true, if (startPositionMs > 0L) startPositionMs else 0L, safeDuration)
+                        try {
+                            val pDur = try { preparedPlayer.duration.toLong() } catch (_: Throwable) { 0L }
+                            val safeDuration = when {
+                                pDur > 0L -> pDur
+                                track.duration > 0L -> track.duration * 1000L
+                                _durationMs.value > 0L -> _durationMs.value
+                                else -> 0L
+                            }
+                            _durationMs.value = safeDuration
+                            if (pDur > 0L && track.duration <= 0L) {
+                                repository?.updateTrackDuration(track.id, pDur / 1000L)
+                            }
+                            applySpeedInternal(preparedPlayer, _playbackSpeed.value)
+                            applyVolumeInternal(preparedPlayer, _volume.value)
+                            if (startPositionMs > 0L) {
+                                try {
+                                    preparedPlayer.seekTo(startPositionMs.toInt())
+                                    _currentPositionMs.value = startPositionMs
+                                } catch (_: Throwable) {}
+                            }
+                            requestAudioFocus()
+                            preparedPlayer.start()
+                            _isPlaying.value = true
+                            val updatedTrack = track.copy(
+                                duration = if (safeDuration > 0L) safeDuration / 1000L else track.duration,
+                                lastPlayed = System.currentTimeMillis()
+                            )
+                            _currentTrack.value = updatedTrack
+                            notificationManager.updateNotification(updatedTrack, true, if (startPositionMs > 0L) startPositionMs else 0L, safeDuration)
 
-                        // Attach audio effects asynchronously so audio HAL never freezes the UI thread
-                        scope.launch(Dispatchers.IO) {
                             repository?.let { currentEqSettings = it.equalizerSettings.value }
-                            attachAudioEffects(player.audioSessionId)
+                            val sessionId = try { preparedPlayer.audioSessionId } catch (_: Throwable) { 0 }
+                            attachAudioEffects(sessionId)
+                        } catch (t: Throwable) {
+                            Log.e(tag, "Error starting prepared player for ${track.title}", t)
+                            _isPlaying.value = false
                         }
                     }
+                }
 
-                    mp.setOnCompletionListener {
-                        handleTrackCompletion()
+                mp.setOnCompletionListener { completedPlayer ->
+                    if (mediaPlayer === completedPlayer) {
+                        scope.launch { handleTrackCompletion() }
                     }
+                }
 
-                    mp.setOnErrorListener { _, what, extra ->
-                        Log.e(tag, "MediaPlayer error: what=$what extra=$extra")
+                mp.setOnErrorListener { erroredPlayer, what, extra ->
+                    Log.e(tag, "MediaPlayer error: what=$what extra=$extra")
+                    if (mediaPlayer === erroredPlayer) {
                         _isPlaying.value = false
-                        true
                     }
+                    true
+                }
 
-                    mediaPlayer = mp
-                    mp.prepareAsync()
-                }
-            } catch (e: Exception) {
-                Log.e(tag, "Error loading track ${track.title}", e)
-                withContext(Dispatchers.Main) {
-                    _isPlaying.value = false
-                }
+                mediaPlayer = mp
+                mp.prepareAsync()
+            } catch (t: Throwable) {
+                Log.e(tag, "Error loading track ${track.title}", t)
+                _isPlaying.value = false
             }
         }
     }
@@ -609,8 +637,6 @@ class PlaybackManager(
         val completedTrack = _currentTrack.value
         val trackId = completedTrack?.id ?: currentStatsTrackId
         if (trackId != null) {
-            // Count exactly +1 when song plays to the end.
-            // Duplicate events within 5s are ignored inside MusicStore.
             statsTracker.onTrackFinished(trackId)
             repository?.syncTrackPlayCount(trackId)
             if (completedTrack != null) {
@@ -638,35 +664,38 @@ class PlaybackManager(
     }
 
     fun togglePlayPause() {
-        val mp = mediaPlayer
-        if (mp != null) {
-            val isPlaying = try { mp.isPlaying } catch (_: Throwable) { false }
-            if (isPlaying) {
-                pausedDueToTransientLoss = false
-                try {
-                    mp.pause()
-                } catch (_: Throwable) {}
-                _isPlaying.value = false
-                _currentTrack.value?.let { track ->
-                    repository?.saveLastPlaybackState(
-                        track.id,
-                        _currentPositionMs.value,
-                        _queue.value.map { it.id },
-                        _queueIndex.value
-                    )
-                }
-            } else {
-                requestAudioFocus()
-                try {
-                    mp.start()
-                    _isPlaying.value = true
-                } catch (t: Throwable) {
-                    Log.w(tag, "Failed to start player: ${t.message}")
-                    _currentTrack.value?.let { loadAndPlay(it, _currentPositionMs.value) }
+        val current = _currentTrack.value
+        if (mediaPlayer != null) {
+            playerScope.launch {
+                val mp = mediaPlayer ?: return@launch
+                val playing = try { mp.isPlaying } catch (_: Throwable) { false }
+                if (playing) {
+                    pausedDueToTransientLoss = false
+                    try {
+                        mp.pause()
+                    } catch (_: Throwable) {}
+                    _isPlaying.value = false
+                    _currentTrack.value?.let { track ->
+                        repository?.saveLastPlaybackState(
+                            track.id,
+                            _currentPositionMs.value,
+                            _queue.value.map { it.id },
+                            _queueIndex.value
+                        )
+                    }
+                } else {
+                    requestAudioFocus()
+                    try {
+                        mp.start()
+                        _isPlaying.value = true
+                    } catch (t: Throwable) {
+                        Log.w(tag, "Failed to start player: ${t.message}")
+                        _currentTrack.value?.let { loadAndPlay(it, _currentPositionMs.value) }
+                    }
                 }
             }
         } else {
-            val track = _currentTrack.value ?: _queue.value.firstOrNull() ?: repository?.tracks?.value?.firstOrNull()
+            val track = current ?: _queue.value.firstOrNull() ?: repository?.tracks?.value?.firstOrNull()
             if (track != null) {
                 if (_queue.value.isEmpty()) {
                     val lib = repository?.tracks?.value ?: listOf(track)
@@ -674,6 +703,7 @@ class PlaybackManager(
                     val idx = lib.indexOfFirst { it.id == track.id }
                     _queueIndex.value = if (idx >= 0) idx else 0
                 }
+                _currentTrack.value = track
                 loadAndPlay(track, _currentPositionMs.value)
             }
         }
@@ -683,18 +713,21 @@ class PlaybackManager(
         if (!fromTransientLoss) {
             pausedDueToTransientLoss = false
         }
-        mediaPlayer?.let { mp ->
-            val isPlaying = try { mp.isPlaying } catch (_: Throwable) { false }
-            if (isPlaying) {
+        playerScope.launch {
+            val mp = mediaPlayer ?: return@launch
+            val playing = try { mp.isPlaying } catch (_: Throwable) { false }
+            if (playing) {
                 if (playerSettings.playPauseFade && !fromTransientLoss) {
                     fadeVolume(1f, 0f, 250L) {
-                        try {
-                            mp.pause()
-                        } catch (_: Throwable) {}
-                        _isPlaying.value = false
-                        try {
-                            mp.setVolume(1f, 1f)
-                        } catch (_: Throwable) {}
+                        playerScope.launch {
+                            try {
+                                mp.pause()
+                            } catch (_: Throwable) {}
+                            _isPlaying.value = false
+                            try {
+                                mp.setVolume(1f, 1f)
+                            } catch (_: Throwable) {}
+                        }
                     }
                 } else {
                     try {
@@ -707,9 +740,14 @@ class PlaybackManager(
     }
 
     fun resume() {
-        mediaPlayer?.let { mp ->
-            val isPlaying = try { mp.isPlaying } catch (_: Throwable) { false }
-            if (!isPlaying) {
+        playerScope.launch {
+            val mp = mediaPlayer
+            if (mp == null) {
+                _currentTrack.value?.let { loadAndPlay(it, _currentPositionMs.value) }
+                return@launch
+            }
+            val playing = try { mp.isPlaying } catch (_: Throwable) { false }
+            if (!playing) {
                 requestAudioFocus()
                 if (playerSettings.playPauseFade) {
                     try {
@@ -736,14 +774,17 @@ class PlaybackManager(
 
     fun stop() {
         pausedDueToTransientLoss = false
-        abandonAudioFocus()
-        releasePlayer()
+        playJob?.cancel()
         _isPlaying.value = false
         _currentTrack.value = null
         _durationMs.value = 0L
         _currentPositionMs.value = 0L
         progressJob?.cancel()
         notificationManager.cancelNotification()
+        playerScope.launch {
+            abandonAudioFocus()
+            releasePlayerSync()
+        }
     }
 
     private fun fadeVolume(from: Float, to: Float, durationMs: Long = 250L, onComplete: (() -> Unit)? = null) {
@@ -819,8 +860,7 @@ class PlaybackManager(
         if (q.isEmpty()) return
 
         // If played more than 3 seconds and actively playing, restart current track
-        val isActivelyPlaying = try { mediaPlayer?.isPlaying == true } catch (_: Throwable) { false }
-        if (_currentPositionMs.value > 3000L && isActivelyPlaying) {
+        if (_currentPositionMs.value > 3000L && _isPlaying.value) {
             seekTo(0L)
             return
         }
@@ -834,13 +874,15 @@ class PlaybackManager(
 
     fun seekTo(positionMs: Long) {
         val clamped = positionMs.coerceIn(0L, _durationMs.value.coerceAtLeast(1000L))
-        try {
-            mediaPlayer?.seekTo(clamped.toInt())
-        } catch (t: Throwable) {
-            Log.w(tag, "seekTo safe catch: ${t.message}")
-        }
         _currentPositionMs.value = clamped
         notificationManager.updateNotification(_currentTrack.value, _isPlaying.value, clamped, _durationMs.value)
+        playerScope.launch {
+            try {
+                mediaPlayer?.seekTo(clamped.toInt())
+            } catch (t: Throwable) {
+                Log.w(tag, "seekTo safe catch: ${t.message}")
+            }
+        }
         _currentTrack.value?.let { track ->
             repository?.saveLastPlaybackState(
                 track.id,
@@ -870,13 +912,17 @@ class PlaybackManager(
     fun setVolume(vol: Float) {
         val clamped = vol.coerceIn(0f, 1f)
         _volume.value = clamped
-        mediaPlayer?.let { applyVolumeInternal(it, clamped) }
+        playerScope.launch {
+            mediaPlayer?.let { applyVolumeInternal(it, clamped) }
+        }
     }
 
     fun setSpeed(speed: Float) {
         val clamped = speed.coerceIn(0.5f, 2.0f)
         _playbackSpeed.value = clamped
-        mediaPlayer?.let { applySpeedInternal(it, clamped) }
+        playerScope.launch {
+            mediaPlayer?.let { applySpeedInternal(it, clamped) }
+        }
     }
 
     private fun safeSetBassStrength(strength: Short) {
@@ -971,6 +1017,12 @@ class PlaybackManager(
     }
 
     fun applyEffectiveAudioEffects() {
+        playerScope.launch {
+            applyEffectiveAudioEffectsInternal()
+        }
+    }
+
+    private fun applyEffectiveAudioEffectsInternal() {
         val bassSettings = _musicBassSettings.value
         val karaokeActive = _isKaraokeMode.value
         val eqEnabled = currentEqSettings.enabled
@@ -993,8 +1045,8 @@ class PlaybackManager(
                 } else {
                     bb.enabled = false
                 }
-            } catch (e: Exception) {
-                Log.w(tag, "Failed to apply bass boost: ${e.message}")
+            } catch (t: Throwable) {
+                Log.w(tag, "Failed to apply bass boost: ${t.message}")
             }
         }
 
@@ -1015,16 +1067,15 @@ class PlaybackManager(
                 } else {
                     vz.enabled = false
                 }
-            } catch (e: Exception) {
-                Log.w(tag, "Failed to apply virtualizer: ${e.message}")
+            } catch (t: Throwable) {
+                Log.w(tag, "Failed to apply virtualizer: ${t.message}")
             }
         }
 
         // 3. Stereo Channel Sound Balance
         mediaPlayer?.let { applyVolumeInternal(it, _volume.value) }
 
-        // 4. Hardware Equalizer bands:
-        // Hardware Equalizer is enabled ONLY when Equalizer toggle is ON, or Karaoke is active
+        // 4. Hardware Equalizer bands
         equalizer?.let { eq ->
             try {
                 if (!eqEnabled && !karaokeActive) {
@@ -1033,7 +1084,7 @@ class PlaybackManager(
                     for (i in 0 until numBands) {
                         try {
                             eq.setBandLevel(i.toShort(), 0)
-                        } catch (_: Exception) {}
+                        } catch (_: Throwable) {}
                     }
                     return@let
                 }
@@ -1041,11 +1092,10 @@ class PlaybackManager(
                 eq.enabled = true
                 val numBands = eq.numberOfBands
                 val levelRange = eq.bandLevelRange
-                val minLevel = levelRange[0] // e.g. -1500 millibels (-15 dB)
-                val maxLevel = levelRange[1] // e.g. +1500 millibels (+15 dB)
+                val minLevel = levelRange[0]
+                val maxLevel = levelRange[1]
 
                 if (eqEnabled) {
-                    // Equalizer toggle is explicitly ON: apply user's 10-band equalizer settings cleanly
                     for (i in 0 until numBands) {
                         val centerFreqHz = eq.getCenterFreq(i.toShort()) / 1000
                         val targetGain = currentEqSettings.bands.minByOrNull { Math.abs(it.key - centerFreqHz) }?.value ?: 0
@@ -1053,11 +1103,9 @@ class PlaybackManager(
                         eq.setBandLevel(i.toShort(), scaledLevel.toShort())
                     }
                 } else if (karaokeActive) {
-                    // MID AIR knob: Turn music to Bass Instruments (deep vocal and mid frequency attenuation)
                     val cutRatio = (karaokeVocalReduction / 100f).coerceIn(0.2f, 1.0f)
                     val vocalCutLevel = (minLevel * cutRatio).toInt().coerceIn(minLevel.toInt(), maxLevel.toInt()).toShort()
 
-                    // HIGH AIR knob: Bass Volume (0% to 100% volume for sub-bass and bass instruments)
                     val bassVolRatio = (karaokeHighAir / 100f).coerceIn(0f, 1f)
                     val bassLevel = (minLevel + (maxLevel - minLevel) * bassVolRatio).toInt().coerceIn(minLevel.toInt(), maxLevel.toInt()).toShort()
 
@@ -1066,16 +1114,13 @@ class PlaybackManager(
                         val bandLevel: Short = when {
                             centerFreqHz < 250 -> bassLevel
                             centerFreqHz in 250..4500 -> vocalCutLevel
-                            else -> {
-                                // Keep highs subdued so bass instruments dominate
-                                (minLevel * 0.4f).toInt().coerceIn(minLevel.toInt(), maxLevel.toInt()).toShort()
-                            }
+                            else -> (minLevel * 0.4f).toInt().coerceIn(minLevel.toInt(), maxLevel.toInt()).toShort()
                         }
                         eq.setBandLevel(i.toShort(), bandLevel)
                     }
                 }
-            } catch (e: Exception) {
-                Log.w(tag, "Failed to apply combined audio effects: ${e.message}")
+            } catch (t: Throwable) {
+                Log.w(tag, "Failed to apply combined audio effects: ${t.message}")
             }
         }
     }
@@ -1130,22 +1175,24 @@ class PlaybackManager(
 
     fun applyEqualizerSettings(settings: EqualizerSettings) {
         currentEqSettings = settings
-        try {
-            val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
-            context.getSharedPreferences("sonance_music_prefs", Context.MODE_PRIVATE)
-                .edit()
-                .putString("equalizer_settings", json.encodeToString(EqualizerSettings.serializer(), settings))
-                .apply()
-        } catch (_: Exception) {}
+        playerScope.launch {
+            try {
+                val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+                context.getSharedPreferences("sonance_music_prefs", Context.MODE_PRIVATE)
+                    .edit()
+                    .putString("equalizer_settings", json.encodeToString(EqualizerSettings.serializer(), settings))
+                    .apply()
+            } catch (_: Throwable) {}
 
-        if (equalizer == null) {
-            val sid = mediaPlayer?.audioSessionId ?: 0
-            if (sid != 0) {
-                attachAudioEffects(sid)
-                return
+            if (equalizer == null) {
+                val sid = try { mediaPlayer?.audioSessionId ?: 0 } catch (_: Throwable) { 0 }
+                if (sid != 0) {
+                    attachAudioEffects(sid)
+                    return@launch
+                }
             }
+            applyEffectiveAudioEffectsInternal()
         }
-        applyEffectiveAudioEffects()
     }
 
     private fun attachAudioEffects(audioSessionId: Int) {
@@ -1198,11 +1245,8 @@ class PlaybackManager(
             Log.w(tag, "Virtualizer effect not supported: ${e.message}")
         }
 
-        applyEffectiveAudioEffects()
+        applyEffectiveAudioEffectsInternal()
 
-        // Visualizer requires android.permission.RECORD_AUDIO.
-        // Attempting to instantiate Visualizer without RECORD_AUDIO permission
-        // causes AudioFlinger to fail with status -1 / initCheck -3 in Android's native layer.
         val hasRecordAudioPermission = androidx.core.content.ContextCompat.checkSelfPermission(
             context,
             android.Manifest.permission.RECORD_AUDIO
@@ -1228,13 +1272,17 @@ class PlaybackManager(
     }
 
     private fun applyVolumeInternal(player: MediaPlayer, vol: Float) {
-        val bassSettings = _musicBassSettings.value
-        if (bassSettings.soundBalanceEnabled) {
-            val left = (vol * (bassSettings.soundBalanceLeft / 100f)).coerceIn(0f, 1f)
-            val right = (vol * (bassSettings.soundBalanceRight / 100f)).coerceIn(0f, 1f)
-            player.setVolume(left, right)
-        } else {
-            player.setVolume(vol, vol)
+        try {
+            val bassSettings = _musicBassSettings.value
+            if (bassSettings.soundBalanceEnabled) {
+                val left = (vol * (bassSettings.soundBalanceLeft / 100f)).coerceIn(0f, 1f)
+                val right = (vol * (bassSettings.soundBalanceRight / 100f)).coerceIn(0f, 1f)
+                player.setVolume(left, right)
+            } else {
+                player.setVolume(vol, vol)
+            }
+        } catch (t: Throwable) {
+            Log.w(tag, "Volume update safe catch: ${t.message}")
         }
     }
 
@@ -1243,8 +1291,8 @@ class PlaybackManager(
             val params = player.playbackParams
             params.speed = speed
             player.playbackParams = params
-        } catch (e: Exception) {
-            Log.w(tag, "Speed change not supported on this device/file", e)
+        } catch (t: Throwable) {
+            Log.w(tag, "Speed change not supported on this device/file: ${t.message}")
         }
     }
 
@@ -1252,12 +1300,13 @@ class PlaybackManager(
 
     private fun startProgressTracker() {
         progressJob?.cancel()
-        progressJob = scope.launch {
+        progressJob = playerScope.launch {
             while (isActive) {
                 try {
-                    mediaPlayer?.let { mp ->
+                    val mp = mediaPlayer
+                    if (mp != null && _isPlaying.value) {
                         val isPlaying = try { mp.isPlaying } catch (_: Throwable) { false }
-                        if (_isPlaying.value && isPlaying) {
+                        if (isPlaying) {
                             val pos = try { mp.currentPosition.toLong() } catch (_: Throwable) { 0L }
                             _currentPositionMs.value = pos
                             val dur = try { mp.duration.toLong() } catch (_: Throwable) { 0L }
@@ -1281,7 +1330,7 @@ class PlaybackManager(
                 } catch (t: Throwable) {
                     Log.w(tag, "Progress tracker safe catch: ${t.message}")
                 }
-                delay(200L)
+                delay(250L)
             }
         }
     }
@@ -1346,10 +1395,6 @@ class PlaybackManager(
     }
 
     fun stopPlaybackAndDismiss() {
-        try {
-            mediaPlayer?.pause()
-            mediaPlayer?.stop()
-        } catch (_: Exception) {}
         _isPlaying.value = false
         _currentTrack.value?.let { track ->
             repository?.saveLastPlaybackState(
@@ -1360,9 +1405,15 @@ class PlaybackManager(
             )
         }
         notificationManager.cancelNotification()
+        playerScope.launch {
+            try {
+                mediaPlayer?.pause()
+                mediaPlayer?.stop()
+            } catch (_: Throwable) {}
+        }
     }
 
-    private fun releasePlayer() {
+    private fun releasePlayerSync() {
         val oldPlayer = mediaPlayer
         mediaPlayer = null
         val oldEq = equalizer
@@ -1374,29 +1425,17 @@ class PlaybackManager(
         val oldVis = visualizer
         visualizer = null
 
-        scope.launch(Dispatchers.IO) {
-            try {
-                oldVis?.release()
-            } catch (_: Throwable) {}
-            try {
-                oldEq?.release()
-            } catch (_: Throwable) {}
-            try {
-                oldBb?.release()
-            } catch (_: Throwable) {}
-            try {
-                oldVz?.release()
-            } catch (_: Throwable) {}
-            try {
-                oldPlayer?.stop()
-                oldPlayer?.release()
-            } catch (_: Throwable) {}
-        }
+        try { oldVis?.release() } catch (_: Throwable) {}
+        try { oldEq?.release() } catch (_: Throwable) {}
+        try { oldBb?.release() } catch (_: Throwable) {}
+        try { oldVz?.release() } catch (_: Throwable) {}
+        try { oldPlayer?.stop() } catch (_: Throwable) {}
+        try { oldPlayer?.release() } catch (_: Throwable) {}
     }
 
     fun release() {
         pausedDueToTransientLoss = false
-        abandonAudioFocus()
+        playJob?.cancel()
         progressJob?.cancel()
         sleepTimerJob?.cancel()
         notificationManager.cancelNotification()
@@ -1405,13 +1444,18 @@ class PlaybackManager(
             shakeListener = null
             headsetReceiver?.let { context.unregisterReceiver(it) }
             headsetReceiver = null
-        } catch (_: Exception) {}
-        releasePlayer()
+        } catch (_: Throwable) {}
+        playerScope.launch {
+            abandonAudioFocus()
+            releasePlayerSync()
+        }
     }
 
     companion object {
         @Volatile
         private var instance: PlaybackManager? = null
+
+        fun peekInstance(): PlaybackManager? = instance
 
         fun getInstance(
             context: Context,
@@ -1419,10 +1463,9 @@ class PlaybackManager(
         ): PlaybackManager {
             val inst = instance ?: synchronized(this) {
                 instance ?: PlaybackManager(context.applicationContext) { _ ->
-                    // Completion handling is managed strictly once by statsTracker inside handleTrackCompletion()
                 }.also { instance = it }
             }
-            if (repository != null) {
+            if (repository != null && inst.repository !== repository) {
                 inst.repository = repository
             }
             return inst

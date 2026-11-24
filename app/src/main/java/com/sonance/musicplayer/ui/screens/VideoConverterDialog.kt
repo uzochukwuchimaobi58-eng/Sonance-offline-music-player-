@@ -76,10 +76,15 @@ fun VideoConverterDialog(
 
     Dialog(
         onDismissRequest = { if (!isConverting) onClose() },
-        properties = DialogProperties(usePlatformDefaultWidth = false)
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
     ) {
         Surface(
             modifier = Modifier
+                .safeDrawingPadding()
+                .widthIn(max = 600.dp)
                 .fillMaxWidth(0.94f)
                 .fillMaxHeight(0.85f)
                 .clip(RoundedCornerShape(20.dp))

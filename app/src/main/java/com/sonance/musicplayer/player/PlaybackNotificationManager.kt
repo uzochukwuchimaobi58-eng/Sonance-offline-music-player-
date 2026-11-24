@@ -5,104 +5,215 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.content.ContentUris
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.drawable.BitmapDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.support.v4.media.MediaMetadataCompat
 import android.support.v4.media.session.MediaSessionCompat
 import android.support.v4.media.session.PlaybackStateCompat
+import android.util.Log
 import android.util.Size
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import coil.imageLoader
+import coil.request.ImageRequest
+import coil.request.SuccessResult
 import com.sonance.musicplayer.MainActivity
 import com.sonance.musicplayer.R
 import com.sonance.musicplayer.model.Track
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class PlaybackNotificationManager(private val context: Context) {
 
     companion object {
+        private const val TAG = "PlaybackNotification"
         const val CHANNEL_ID = "sonance_music_playback"
         const val NOTIFICATION_ID = 1001
+        private const val ART_MAX_SIZE_PX = 192
+
         @Volatile
         var cachedNotification: Notification? = null
             private set
-    }
 
-    private val notificationManager =
-        context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        @Volatile
+        private var channelInitialized = false
 
-    private val scope = CoroutineScope(Dispatchers.IO)
-    private var mediaSession: MediaSessionCompat? = null
-
-    init {
-        createChannel()
-        initMediaSession()
-    }
-
-    private fun createChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                "Sonance Music Playback",
-                NotificationManager.IMPORTANCE_LOW
-            ).apply {
-                description = "Active music playback controls and media notification"
-                setShowBadge(false)
-                lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+        fun ensureChannel(context: Context) {
+            if (channelInitialized) return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                try {
+                    val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+                    val channel = NotificationChannel(
+                        CHANNEL_ID,
+                        "Sonance Music Playback",
+                        NotificationManager.IMPORTANCE_LOW
+                    ).apply {
+                        description = "Active music playback controls and media notification"
+                        setShowBadge(false)
+                        lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+                    }
+                    nm.createNotificationChannel(channel)
+                    channelInitialized = true
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Channel creation warning: ${t.message}")
+                }
+            } else {
+                channelInitialized = true
             }
-            notificationManager.createNotificationChannel(channel)
+        }
+
+        fun buildFallbackNotification(context: Context): Notification {
+            ensureChannel(context)
+            return NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification_play)
+                .setContentTitle("Playing Music")
+                .setContentText("Sonance Music Player")
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .build()
         }
     }
 
-    private fun initMediaSession() {
-        try {
-            mediaSession = MediaSessionCompat(context, "SonanceMediaSession").apply {
-                isActive = true
-                setCallback(object : MediaSessionCompat.Callback() {
-                    override fun onPlay() {
-                        PlaybackManager.getInstance(context).resume()
-                    }
+    private val appContext = context.applicationContext
+    private val notificationManager: NotificationManager? =
+        appContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
 
-                    override fun onPause() {
-                        PlaybackManager.getInstance(context).pause()
-                    }
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e(TAG, "Notification coroutine error caught safely: ${throwable.message}", throwable)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
+    private var notifyJob: Job? = null
 
-                    override fun onSkipToNext() {
-                        PlaybackManager.getInstance(context).skipToNext()
-                    }
+    @Volatile
+    private var mediaSession: MediaSessionCompat? = null
 
-                    override fun onSkipToPrevious() {
-                        PlaybackManager.getInstance(context).skipToPrevious()
-                    }
+    @Volatile
+    private var cachedArtTrackId: String? = null
+    @Volatile
+    private var cachedArtBitmap: Bitmap? = null
 
-                    override fun onSeekTo(pos: Long) {
-                        PlaybackManager.getInstance(context).seekTo(pos)
-                    }
+    private val openAppPendingIntent: PendingIntent by lazy {
+        val openAppIntent = Intent(appContext, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        PendingIntent.getActivity(
+            appContext,
+            0,
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
 
-                    override fun onStop() {
-                        PlaybackManager.getInstance(context).stopPlaybackAndDismiss()
-                    }
+    private val favoritePendingIntent: PendingIntent by lazy {
+        PendingIntent.getBroadcast(
+            appContext,
+            10,
+            Intent(appContext, MediaNotificationReceiver::class.java).apply {
+                action = MediaNotificationReceiver.ACTION_FAVORITE
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
 
-                    override fun onCustomAction(action: String?, extras: Bundle?) {
-                        if (action == MediaNotificationReceiver.ACTION_FAVORITE) {
-                            PlaybackManager.getInstance(context).toggleFavoriteCurrent()
+    private val prevPendingIntent: PendingIntent by lazy {
+        PendingIntent.getBroadcast(
+            appContext,
+            1,
+            Intent(appContext, MediaNotificationReceiver::class.java).apply {
+                action = MediaNotificationReceiver.ACTION_PREV
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private val playPausePendingIntent: PendingIntent by lazy {
+        PendingIntent.getBroadcast(
+            appContext,
+            2,
+            Intent(appContext, MediaNotificationReceiver::class.java).apply {
+                action = MediaNotificationReceiver.ACTION_TOGGLE_PLAY
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private val nextPendingIntent: PendingIntent by lazy {
+        PendingIntent.getBroadcast(
+            appContext,
+            3,
+            Intent(appContext, MediaNotificationReceiver::class.java).apply {
+                action = MediaNotificationReceiver.ACTION_NEXT
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private val closePendingIntent: PendingIntent by lazy {
+        PendingIntent.getBroadcast(
+            appContext,
+            4,
+            Intent(appContext, MediaNotificationReceiver::class.java).apply {
+                action = MediaNotificationReceiver.ACTION_CLOSE
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun getOrInitMediaSession(): MediaSessionCompat? {
+        mediaSession?.let { return it }
+        return synchronized(this) {
+            mediaSession ?: try {
+                MediaSessionCompat(appContext, "SonanceMediaSession").apply {
+                    isActive = true
+                    setCallback(object : MediaSessionCompat.Callback() {
+                        override fun onPlay() {
+                            PlaybackManager.getInstance(appContext).resume()
                         }
-                    }
-                })
+
+                        override fun onPause() {
+                            PlaybackManager.getInstance(appContext).pause()
+                        }
+
+                        override fun onSkipToNext() {
+                            PlaybackManager.getInstance(appContext).skipToNext()
+                        }
+
+                        override fun onSkipToPrevious() {
+                            PlaybackManager.getInstance(appContext).skipToPrevious()
+                        }
+
+                        override fun onSeekTo(pos: Long) {
+                            PlaybackManager.getInstance(appContext).seekTo(pos)
+                        }
+
+                        override fun onStop() {
+                            PlaybackManager.getInstance(appContext).stopPlaybackAndDismiss()
+                        }
+
+                        override fun onCustomAction(action: String?, extras: Bundle?) {
+                            if (action == MediaNotificationReceiver.ACTION_FAVORITE) {
+                                PlaybackManager.getInstance(appContext).toggleFavoriteCurrent()
+                            }
+                        }
+                    })
+                }.also { mediaSession = it }
+            } catch (t: Throwable) {
+                Log.e(TAG, "Error initializing MediaSession", t)
+                null
             }
-        } catch (e: Exception) {
-            android.util.Log.e("PlaybackNotification", "Error initializing MediaSession", e)
         }
     }
 
@@ -119,21 +230,23 @@ class PlaybackNotificationManager(private val context: Context) {
 
         val hasNotificationPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(
-                context,
+                appContext,
                 Manifest.permission.POST_NOTIFICATIONS
             ) == PackageManager.PERMISSION_GRANTED
         } else {
             true
         }
 
-        scope.launch {
+        notifyJob?.cancel()
+        notifyJob = scope.launch {
+            ensureChannel(appContext)
             val artBitmap = loadAlbumArtBitmap(track)
 
             withContext(Dispatchers.Main) {
                 try {
                     buildAndPostNotification(track, isPlaying, currentPosMs, durationMs, artBitmap, hasNotificationPermission)
-                } catch (e: Exception) {
-                    android.util.Log.e("PlaybackNotification", "Error posting notification", e)
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Error posting notification", t)
                 }
             }
         }
@@ -147,7 +260,8 @@ class PlaybackNotificationManager(private val context: Context) {
         artBitmap: Bitmap?,
         hasNotificationPermission: Boolean
     ) {
-        val session = mediaSession ?: return
+        ensureChannel(appContext)
+        val session = getOrInitMediaSession() ?: return
 
         val safeDuration = when {
             durationMs > 0L -> durationMs
@@ -165,11 +279,15 @@ class PlaybackNotificationManager(private val context: Context) {
             metadataBuilder.putLong(MediaMetadataCompat.METADATA_KEY_DURATION, safeDuration)
         }
 
-        if (artBitmap != null) {
+        if (artBitmap != null && !artBitmap.isRecycled) {
             metadataBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, artBitmap)
             metadataBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ART, artBitmap)
         }
-        session.setMetadata(metadataBuilder.build())
+        try {
+            session.setMetadata(metadataBuilder.build())
+        } catch (t: Throwable) {
+            Log.w(TAG, "Metadata update warning: ${t.message}")
+        }
 
         // 2. Update PlaybackStateCompat with actions including SEEK_TO and STOP
         val stateActions = PlaybackStateCompat.ACTION_PLAY or
@@ -186,7 +304,6 @@ class PlaybackNotificationManager(private val context: Context) {
             .setActions(stateActions)
             .setState(state, safePos, effectiveSpeed, android.os.SystemClock.elapsedRealtime())
 
-        // Add custom action for favorite
         val favIconRes = if (track.isFavorite) R.drawable.ic_notification_heart else R.drawable.ic_notification_heart_outline
         val customFavAction = PlaybackStateCompat.CustomAction.Builder(
             MediaNotificationReceiver.ACTION_FAVORITE,
@@ -195,178 +312,143 @@ class PlaybackNotificationManager(private val context: Context) {
         ).build()
         stateBuilder.addCustomAction(customFavAction)
 
-        session.setPlaybackState(stateBuilder.build())
-
-        // 3. Pending Intents
-        val openAppIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        try {
+            session.setPlaybackState(stateBuilder.build())
+        } catch (t: Throwable) {
+            Log.w(TAG, "PlaybackState update warning: ${t.message}")
         }
-        val openAppPendingIntent = PendingIntent.getActivity(
-            context,
-            0,
-            openAppIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
 
-        val favoriteIntent = Intent(context, MediaNotificationReceiver::class.java).apply {
-            action = MediaNotificationReceiver.ACTION_FAVORITE
-        }
-        val favoritePending = PendingIntent.getBroadcast(
-            context,
-            10,
-            favoriteIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val prevIntent = Intent(context, MediaNotificationReceiver::class.java).apply {
-            action = MediaNotificationReceiver.ACTION_PREV
-        }
-        val prevPending = PendingIntent.getBroadcast(
-            context,
-            1,
-            prevIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val playPauseIntent = Intent(context, MediaNotificationReceiver::class.java).apply {
-            action = MediaNotificationReceiver.ACTION_TOGGLE_PLAY
-        }
-        val playPausePending = PendingIntent.getBroadcast(
-            context,
-            2,
-            playPauseIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val nextIntent = Intent(context, MediaNotificationReceiver::class.java).apply {
-            action = MediaNotificationReceiver.ACTION_NEXT
-        }
-        val nextPending = PendingIntent.getBroadcast(
-            context,
-            3,
-            nextIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val closeIntent = Intent(context, MediaNotificationReceiver::class.java).apply {
-            action = MediaNotificationReceiver.ACTION_CLOSE
-        }
-        val closePending = PendingIntent.getBroadcast(
-            context,
-            4,
-            closeIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        // 4. MediaStyle layout
+        // 3. MediaStyle layout with cached PendingIntents
         val mediaStyle = androidx.media.app.NotificationCompat.MediaStyle()
             .setMediaSession(session.sessionToken)
-            .setShowActionsInCompactView(1, 2, 3) // Previous, Play/Pause, Next in compact view
+            .setShowActionsInCompactView(1, 2, 3)
             .setShowCancelButton(true)
-            .setCancelButtonIntent(closePending)
+            .setCancelButtonIntent(closePendingIntent)
 
         val artistText = if (track.artist.isBlank() || track.artist == "<unknown>") "Unknown Artist" else track.artist
         val playPauseIcon = if (isPlaying) R.drawable.ic_notification_pause else R.drawable.ic_notification_play
         val playPauseTitle = if (isPlaying) "Pause" else "Play"
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val notification = NotificationCompat.Builder(appContext, CHANNEL_ID)
             .setStyle(mediaStyle)
             .setSmallIcon(R.drawable.ic_notification_play)
             .setContentTitle(track.title)
             .setContentText(artistText)
             .setSubText(track.album.ifBlank { "Sonance" })
             .setContentIntent(openAppPendingIntent)
-            .setDeleteIntent(closePending)
+            .setDeleteIntent(closePendingIntent)
             .setOngoing(isPlaying)
             .setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .apply {
-                if (artBitmap != null) {
+                if (artBitmap != null && !artBitmap.isRecycled) {
                     setLargeIcon(artBitmap)
                 }
             }
-            // Action 0: Favorite (Heart)
-            .addAction(favIconRes, "Favorite", favoritePending)
-            // Action 1: Previous
-            .addAction(R.drawable.ic_notification_prev, "Previous", prevPending)
-            // Action 2: Play/Pause
-            .addAction(playPauseIcon, playPauseTitle, playPausePending)
-            // Action 3: Next
-            .addAction(R.drawable.ic_notification_next, "Next", nextPending)
-            // Action 4: Close (X)
-            .addAction(R.drawable.ic_notification_close, "Close", closePending)
+            .addAction(favIconRes, "Favorite", favoritePendingIntent)
+            .addAction(R.drawable.ic_notification_prev, "Previous", prevPendingIntent)
+            .addAction(playPauseIcon, playPauseTitle, playPausePendingIntent)
+            .addAction(R.drawable.ic_notification_next, "Next", nextPendingIntent)
+            .addAction(R.drawable.ic_notification_close, "Close", closePendingIntent)
             .build()
 
         cachedNotification = notification
 
-        if (isPlaying) {
+        if (isPlaying && !MusicPlaybackService.isForegroundRunning) {
             try {
-                val serviceIntent = Intent(context, MusicPlaybackService::class.java).apply {
+                val serviceIntent = Intent(appContext, MusicPlaybackService::class.java).apply {
                     action = MusicPlaybackService.ACTION_START_SERVICE
                 }
-                ContextCompat.startForegroundService(context, serviceIntent)
-            } catch (e: Exception) {
-                android.util.Log.w("PlaybackNotification", "Could not start foreground service", e)
+                ContextCompat.startForegroundService(appContext, serviceIntent)
+            } catch (t: Throwable) {
+                Log.w(TAG, "Could not start foreground service cleanly: ${t.message}")
             }
         }
 
         if (hasNotificationPermission) {
             try {
-                notificationManager.notify(NOTIFICATION_ID, notification)
-            } catch (e: Exception) {
-                android.util.Log.w("PlaybackNotification", "Could not post notification", e)
+                notificationManager?.notify(NOTIFICATION_ID, notification)
+            } catch (t: Throwable) {
+                Log.w(TAG, "Could not post notification: ${t.message}")
             }
         }
     }
 
-    private fun loadAlbumArtBitmap(track: Track): Bitmap? {
+    private suspend fun loadAlbumArtBitmap(track: Track): Bitmap? {
+        if (cachedArtTrackId == track.id && cachedArtBitmap?.isRecycled == false) {
+            return cachedArtBitmap
+        }
         return try {
-            // 1. Try content uri from MediaStore
-            if (track.url.startsWith("content://")) {
-                val uri = Uri.parse(track.url)
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    try {
-                        return context.contentResolver.loadThumbnail(uri, Size(300, 300), null)
-                    } catch (_: Exception) {}
-                }
-            }
+            var resolved: Bitmap? = null
 
-            // 2. Try album art URI
-            if (track.coverArt.startsWith("content://") || track.coverArt.startsWith("file://")) {
+            // 1. Try MediaStore track thumbnail on Android Q+ (automatically downsampled to 192x192)
+            if (track.url.startsWith("content://") && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 try {
-                    val stream = context.contentResolver.openInputStream(Uri.parse(track.coverArt))
-                    if (stream != null) {
-                        val bmp = BitmapFactory.decodeStream(stream)
-                        stream.close()
-                        if (bmp != null) return bmp
-                    }
-                } catch (_: Exception) {}
+                    val bmp = appContext.contentResolver.loadThumbnail(
+                        Uri.parse(track.url),
+                        Size(ART_MAX_SIZE_PX, ART_MAX_SIZE_PX),
+                        null
+                    )
+                    resolved = downscaleIfLarge(bmp)
+                } catch (_: Throwable) {}
             }
 
-            // 3. Fallback: Generate a clean stylish music disc icon bitmap
-            generatePlaceholderArt(track.title)
-        } catch (_: Exception) {
+            // 2. Try coverArt / URI via Coil ImageLoader (handles downsampling & caching safely without BitmapFactory)
+            val artUri = track.coverArt.trim()
+            if (resolved == null && artUri.isNotEmpty() && artUri != "null") {
+                try {
+                    val request = ImageRequest.Builder(appContext)
+                        .data(artUri)
+                        .size(ART_MAX_SIZE_PX, ART_MAX_SIZE_PX)
+                        .allowHardware(false)
+                        .build()
+                    val result = appContext.imageLoader.execute(request)
+                    val drawable = (result as? SuccessResult)?.drawable
+                    val bmp = (drawable as? BitmapDrawable)?.bitmap
+                    if (bmp != null && !bmp.isRecycled) {
+                        resolved = downscaleIfLarge(bmp)
+                    }
+                } catch (_: Throwable) {}
+            }
+
+            // 3. Fallback lightweight placeholder art
+            val finalArt = resolved ?: generatePlaceholderArt(track.title)
+            cachedArtTrackId = track.id
+            cachedArtBitmap = finalArt
+            finalArt
+        } catch (_: Throwable) {
             null
         }
     }
 
+    private fun downscaleIfLarge(source: Bitmap): Bitmap {
+        if (source.width <= ART_MAX_SIZE_PX && source.height <= ART_MAX_SIZE_PX) {
+            return source
+        }
+        val ratio = minOf(
+            ART_MAX_SIZE_PX.toFloat() / source.width.coerceAtLeast(1),
+            ART_MAX_SIZE_PX.toFloat() / source.height.coerceAtLeast(1)
+        )
+        val w = (source.width * ratio).toInt().coerceAtLeast(1)
+        val h = (source.height * ratio).toInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(source, w, h, true)
+    }
+
     private fun generatePlaceholderArt(title: String): Bitmap {
-        val size = 256
-        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val size = ART_MAX_SIZE_PX
+        val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.RGB_565)
         val canvas = Canvas(bitmap)
 
-        // Gradient or deep solid disc background
         val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             color = android.graphics.Color.parseColor("#26262b")
         }
-        canvas.drawRoundRect(0f, 0f, size.toFloat(), size.toFloat(), 32f, 32f, paint)
+        canvas.drawRect(0f, 0f, size.toFloat(), size.toFloat(), paint)
 
-        // Inner circle
         paint.color = android.graphics.Color.parseColor("#38bdf8")
-        canvas.drawCircle(size / 2f, size / 2f, 70f, paint)
+        canvas.drawCircle(size / 2f, size / 2f, size * 0.28f, paint)
 
         paint.color = android.graphics.Color.WHITE
-        paint.textSize = 56f
+        paint.textSize = size * 0.22f
         paint.textAlign = android.graphics.Paint.Align.CENTER
         paint.typeface = android.graphics.Typeface.DEFAULT_BOLD
         val initial = title.firstOrNull()?.uppercase() ?: "♪"
@@ -377,17 +459,20 @@ class PlaybackNotificationManager(private val context: Context) {
     }
 
     fun cancelNotification() {
+        notifyJob?.cancel()
         cachedNotification = null
         try {
-            notificationManager.cancel(NOTIFICATION_ID)
-        } catch (_: Exception) {}
+            notificationManager?.cancel(NOTIFICATION_ID)
+        } catch (_: Throwable) {}
 
-        try {
-            val stopIntent = Intent(context, MusicPlaybackService::class.java).apply {
-                action = MusicPlaybackService.ACTION_STOP_SERVICE
-            }
-            context.startService(stopIntent)
-        } catch (_: Exception) {}
+        if (MusicPlaybackService.isForegroundRunning) {
+            try {
+                val stopIntent = Intent(appContext, MusicPlaybackService::class.java).apply {
+                    action = MusicPlaybackService.ACTION_STOP_SERVICE
+                }
+                appContext.startService(stopIntent)
+            } catch (_: Throwable) {}
+        }
     }
 
     fun release() {
@@ -396,6 +481,6 @@ class PlaybackNotificationManager(private val context: Context) {
             mediaSession?.isActive = false
             mediaSession?.release()
             mediaSession = null
-        } catch (_: Exception) {}
+        } catch (_: Throwable) {}
     }
 }

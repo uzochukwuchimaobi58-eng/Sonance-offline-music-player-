@@ -14,12 +14,8 @@ import com.google.android.play.core.review.ReviewManagerFactory
  */
 class InAppRatingManager private constructor(private val context: Context) {
 
-    private val reviewManager: ReviewManager = ReviewManagerFactory.create(context)
+    private val reviewManager: ReviewManager by lazy { ReviewManagerFactory.create(context.applicationContext) }
     private var preloadedReviewInfo: ReviewInfo? = null
-
-    init {
-        preloadReviewInfo()
-    }
 
     fun preloadReviewInfo() {
         try {
@@ -31,8 +27,8 @@ class InAppRatingManager private constructor(private val context: Context) {
                     Log.w(TAG, "Failed to preload Google ReviewInfo: ${task.exception?.message}")
                 }
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "Error initiating review flow preload", e)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Error initiating review flow preload", t)
         }
     }
 
@@ -40,6 +36,10 @@ class InAppRatingManager private constructor(private val context: Context) {
      * Launch the Google Play In-App Review flow if available, or fall back to the Play Store listing.
      */
     fun launchReviewFlow(activity: Activity, onCompleted: (() -> Unit)? = null) {
+        if (activity.isFinishing || activity.isDestroyed) {
+            onCompleted?.invoke()
+            return
+        }
         val reviewInfo = preloadedReviewInfo
         if (reviewInfo != null) {
             try {
@@ -49,18 +49,24 @@ class InAppRatingManager private constructor(private val context: Context) {
                     preloadReviewInfo()
                     onCompleted?.invoke()
                 }
-            } catch (e: Exception) {
-                Log.w(TAG, "Error launching cached review flow, opening Play Store directly", e)
+            } catch (t: Throwable) {
+                Log.w(TAG, "Error launching cached review flow, opening Play Store directly", t)
                 openPlayStoreListing(activity)
                 onCompleted?.invoke()
             }
         } else {
             try {
                 reviewManager.requestReviewFlow().addOnCompleteListener { task ->
-                    if (task.isSuccessful) {
+                    if (task.isSuccessful && !activity.isFinishing && !activity.isDestroyed) {
                         val info = task.result
-                        val flow = reviewManager.launchReviewFlow(activity, info)
-                        flow.addOnCompleteListener {
+                        try {
+                            val flow = reviewManager.launchReviewFlow(activity, info)
+                            flow.addOnCompleteListener {
+                                onCompleted?.invoke()
+                            }
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "launchReviewFlow exception", t)
+                            openPlayStoreListing(activity)
                             onCompleted?.invoke()
                         }
                     } else {
@@ -69,7 +75,7 @@ class InAppRatingManager private constructor(private val context: Context) {
                         onCompleted?.invoke()
                     }
                 }
-            } catch (e: Exception) {
+            } catch (t: Throwable) {
                 openPlayStoreListing(activity)
                 onCompleted?.invoke()
             }

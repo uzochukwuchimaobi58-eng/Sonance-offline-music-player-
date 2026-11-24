@@ -12,9 +12,10 @@ import android.os.Build
 import android.util.Log
 import androidx.core.content.ContextCompat
 import android.view.ViewGroup
-import android.view.WindowInsets
-import android.view.WindowInsetsController
 import android.widget.FrameLayout
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -48,6 +49,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -93,6 +95,7 @@ fun VideoPlayerScreen(
     onOpenProUpgrade: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val activity = context as? Activity
     val scope = rememberCoroutineScope()
     val videoRepo = remember { VideoRepository.getInstance(context) }
@@ -134,7 +137,7 @@ fun VideoPlayerScreen(
 
     // Fullscreen & Auto-rotate states
     var isFullscreen by remember { mutableStateOf(false) }
-    // 0 = Auto-Rotate Sensor (rotates with device tilt), 1 = Force Landscape, 2 = Force Portrait
+    // 0 = Auto-Rotate Sensor (rotates with device tilt), 1 = System / User Preference
     var autoRotateMode by remember { mutableIntStateOf(0) }
     var showFullscreenQueue by remember { mutableStateOf(false) }
 
@@ -250,35 +253,30 @@ fun VideoPlayerScreen(
             exoPlayer.removeListener(listener)
             exoPlayer.stop()
             exoPlayer.release()
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                activity?.window?.insetsController?.show(
-                    WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars()
-                )
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            activity?.window?.let { window ->
+                WindowCompat.getInsetsController(window, view).show(WindowInsetsCompat.Type.systemBars())
             }
         }
     }
 
-    // Fullscreen Orientation & System Insets handling
+    // Fullscreen Orientation & System Insets handling (no orientation restrictions for large screen / Android 16 compatibility)
     LaunchedEffect(isFullscreen, autoRotateMode) {
+        val window = activity?.window
         if (isFullscreen) {
-            when (autoRotateMode) {
-                0 -> activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR // Auto-rotate with phone sensor
-                1 -> activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE // Force Landscape
-                2 -> activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT // Force Portrait
+            activity?.requestedOrientation = when (autoRotateMode) {
+                0 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR // Auto-rotate with phone sensor
+                else -> ActivityInfo.SCREEN_ORIENTATION_FULL_USER // Respect user / system rotation
             }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                activity?.window?.insetsController?.let { controller ->
-                    controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
-                    controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                }
+            if (window != null) {
+                val controller = WindowCompat.getInsetsController(window, view)
+                controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                controller.hide(WindowInsetsCompat.Type.systemBars())
             }
         } else {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                activity?.window?.insetsController?.show(
-                    WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars()
-                )
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            if (window != null) {
+                WindowCompat.getInsetsController(window, view).show(WindowInsetsCompat.Type.systemBars())
             }
         }
     }
@@ -510,11 +508,11 @@ fun VideoPlayerScreen(
                             // Auto Rotate Button
                             IconButton(
                                 onClick = {
-                                    autoRotateMode = (autoRotateMode + 1) % 3
-                                    val modeText = when (autoRotateMode) {
-                                        0 -> "Auto-Rotate: Sensor (Dynamic)"
-                                        1 -> "Orientation: Force Landscape"
-                                        else -> "Orientation: Force Portrait"
+                                    autoRotateMode = (autoRotateMode + 1) % 2
+                                    val modeText = if (autoRotateMode == 0) {
+                                        "Auto-Rotate: Sensor (Dynamic)"
+                                    } else {
+                                        "Auto-Rotate: System Preference"
                                     }
                                     showToastBadge(modeText)
                                 },
@@ -915,7 +913,7 @@ fun VideoPlayerScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
+                    .imePadding()
             ) {
                 // Top Screen Navigation Bar
                 Row(
@@ -1292,9 +1290,12 @@ fun VideoPlayerScreen(
                                     // Auto Rotate Toggle
                                     IconButton(
                                         onClick = {
-                                            autoRotateMode = (autoRotateMode + 1) % 3
+                                            autoRotateMode = (autoRotateMode + 1) % 2
                                             isFullscreen = true
-                                            showToastBadge(if (autoRotateMode == 0) "Auto-Rotate: ON (Sensor)" else "Orientation: Landscape")
+                                            showToastBadge(
+                                                if (autoRotateMode == 0) "Auto-Rotate: Sensor (Dynamic)"
+                                                else "Auto-Rotate: System Preference"
+                                            )
                                         },
                                         modifier = Modifier
                                             .size(32.dp)

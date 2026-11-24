@@ -3,40 +3,40 @@ package com.sonance.musicplayer
 import android.app.Application
 import android.content.Context
 import android.util.Log
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
-class MusicApplication : Application() {
+class MusicApplication : Application(), ImageLoaderFactory {
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun newImageLoader(): ImageLoader {
+        return ImageLoader.Builder(this)
+            .memoryCache {
+                MemoryCache.Builder(this)
+                    .maxSizePercent(0.15)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(cacheDir.resolve("coil_image_cache"))
+                    .maxSizeBytes(32L * 1024L * 1024L)
+                    .build()
+            }
+            .crossfade(true)
+            .build()
+    }
 
     override fun onCreate() {
         super.onCreate()
         instance = this
-
-        // Clean up any corrupted Chromium Simple Cache directory structure from previous runs
-        try {
-            val httpCacheDir = java.io.File(cacheDir, "WebView/Default/HTTP Cache")
-            val corruptedSubdir = java.io.File(httpCacheDir, "Code Cache")
-            if (corruptedSubdir.exists()) {
-                httpCacheDir.deleteRecursively()
-            }
-        } catch (_: Throwable) {}
-
-
-        // Initialize and connect official Google Play Billing Library on app start
-        try {
-            com.sonance.musicplayer.billing.BillingManager.getInstance(this).startConnection()
-        } catch (t: Throwable) {
-            Log.w("BillingManager", "BillingManager startup connection error: ${t.message}")
-        }
-
-        // Initialize Google Mobile Ads SDK for production ad serving
-        Thread {
-            try {
-                com.google.android.gms.ads.MobileAds.initialize(this) { initStatus ->
-                    Log.d("AdMob", "Google Mobile Ads initialized successfully: $initStatus")
-                }
-            } catch (t: Throwable) {
-                Log.w("AdMob", "Safe catch during MobileAds initialization: ${t.message}")
-            }
-        }.start()
 
         // Global uncaught exception handler to prevent silent native crashes and log detailed diagnostic traces
         val defaultHandler = Thread.getDefaultUncaughtExceptionHandler()
@@ -51,6 +51,34 @@ class MusicApplication : Application() {
                     .commit()
             } catch (_: Throwable) {}
             defaultHandler?.uncaughtException(thread, throwable)
+        }
+
+        // Run cache cleanup, AdMob initialization, and Play Billing connection off the main thread
+        appScope.launch {
+            try {
+                val httpCacheDir = java.io.File(cacheDir, "WebView/Default/HTTP Cache")
+                val corruptedSubdir = java.io.File(httpCacheDir, "Code Cache")
+                if (corruptedSubdir.exists()) {
+                    httpCacheDir.deleteRecursively()
+                }
+            } catch (_: Throwable) {}
+
+            try {
+                com.google.android.gms.ads.MobileAds.initialize(this@MusicApplication) { initStatus ->
+                    Log.d("AdMob", "Google Mobile Ads initialized successfully: $initStatus")
+                }
+            } catch (t: Throwable) {
+                Log.w("AdMob", "Safe catch during MobileAds initialization: ${t.message}")
+            }
+
+            delay(400L)
+            try {
+                com.sonance.musicplayer.billing.GooglePlayBillingManager
+                    .getInstance(this@MusicApplication)
+                    .startConnection()
+            } catch (t: Throwable) {
+                Log.w("BillingManager", "Billing startup connection error: ${t.message}")
+            }
         }
     }
 

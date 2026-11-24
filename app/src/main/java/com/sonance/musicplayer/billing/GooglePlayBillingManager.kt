@@ -8,21 +8,21 @@ import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * Manages Google Play In-App Billing for Sonance Music Player.
  * Supports:
- * - One-time In-App Purchase: "sonance_pro_lifetime" ($2.00)
- * - Auto-renewing Subscription: "sonance_pro_yearly" ($1.00/year)
+ * - One-time In-App Purchase: "sonance_lifetime" / legacy aliases
+ * - Auto-renewing Subscription: "sonance_yearly" / "sonance_monthly"
  *
- * Implements Google Play Billing Library 7.x with connection retries,
- * product detail querying, purchase flow launching, purchase acknowledgment,
- * and purchase restoration.
+ * Implements Google Play Billing Library 7.x/8.x with synchronized single-flight
+ * connections, product detail querying, UI-safe purchase flow launching,
+ * purchase acknowledgment, and purchase restoration.
  */
 class GooglePlayBillingManager private constructor(private val context: Context) : PurchasesUpdatedListener {
 
@@ -35,7 +35,7 @@ class GooglePlayBillingManager private constructor(private val context: Context)
         const val BASE_PLAN_YEARLY = "sonance-yearly-access"
         const val PRODUCT_MONTHLY = "sonance_monthly"
 
-        // Candidate IDs to match whatever the developer named their products in Google Play Console (sonance, sonance_pro, gee_music, etc.)
+        // Candidate IDs to match whatever the developer named their products in Google Play Console
         val INAPP_CANDIDATE_IDS = listOf(
             PRODUCT_LIFETIME,
             "sonance_pro_lifetime",
@@ -74,9 +74,19 @@ class GooglePlayBillingManager private constructor(private val context: Context)
     private val coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + coroutineExceptionHandler)
 
     private var billingClient: BillingClient? = null
+    private val connectionLock = Any()
+    @Volatile
+    private var isConnecting = false
+    private val pendingConnectionCallbacks = mutableListOf<() -> Unit>()
 
     private val _isConnected = MutableStateFlow(false)
     val isConnected: StateFlow<Boolean> = _isConnected.asStateFlow()
+
+    private val _isPremium = MutableStateFlow(false)
+    val isPremium: StateFlow<Boolean> = _isPremium.asStateFlow()
+
+    private val _activePlan = MutableStateFlow<String?>("free")
+    val activePlan: StateFlow<String?> = _activePlan.asStateFlow()
 
     private val _products = MutableStateFlow<Map<String, ProductDetails>>(emptyMap())
     val products: StateFlow<Map<String, ProductDetails>> = _products.asStateFlow()
@@ -88,6 +98,7 @@ class GooglePlayBillingManager private constructor(private val context: Context)
     var onPurchaseCompleted: ((plan: String, price: String, orderId: String, purchaseToken: String) -> Unit)? = null
     var onPurchaseFailed: ((reason: String) -> Unit)? = null
     var onNoPurchasesFound: (() -> Unit)? = null
+    var onPurchasesRestored: ((success: Boolean, message: String) -> Unit)? = null
 
     init {
         initBillingClient()
@@ -105,67 +116,100 @@ class GooglePlayBillingManager private constructor(private val context: Context)
                 .enableAutoServiceReconnection()
                 .build()
 
-            // Automatically attempt connection whenever an active network (Wi-Fi or Mobile Data) is available
+            // Defer network observation slightly off startup to keep cold launch fast
             coroutineScope.launch {
-                com.sonance.musicplayer.util.NetworkHelper.observeNetwork(context).collect { isOnline ->
-                    if (isOnline) {
-                        Log.i(TAG, "Network connection detected. Connecting to Google Play Billing...")
-                        startConnection()
-                    } else {
-                        Log.i(TAG, "Device is offline. Google Play Billing postponed.")
-                        _isConnected.value = false
-                        _statusMessage.value = "Offline: Connect to Wi-Fi or mobile data for Google Play"
+                delay(350L)
+                try {
+                    com.sonance.musicplayer.util.NetworkHelper.observeNetwork(context).collect { isOnline ->
+                        if (isOnline) {
+                            Log.i(TAG, "Network connection detected. Connecting to Google Play Billing...")
+                            startConnection()
+                        } else {
+                            Log.i(TAG, "Device is offline. Google Play Billing postponed.")
+                            _isConnected.value = false
+                            _statusMessage.value = "Offline: Connect to Wi-Fi or mobile data for Google Play"
+                        }
                     }
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Network observer stopped safely: ${t.message}")
                 }
             }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error creating BillingClient", e)
-            _statusMessage.value = "Billing Init Error: ${e.message}"
+        } catch (t: Throwable) {
+            Log.e(TAG, "Error creating BillingClient", t)
+            _statusMessage.value = "Billing Init Error: ${t.message}"
         }
     }
 
-    fun startConnection() {
-        val client = billingClient ?: return
-        if (client.isReady) {
-            _isConnected.value = true
-            queryProducts()
-            return
-        }
+    fun startConnection(onConnected: (() -> Unit)? = null) {
+        synchronized(connectionLock) {
+            val client = billingClient ?: return
+            if (client.isReady) {
+                _isConnected.value = true
+                onConnected?.let { cb -> runCatching { cb.invoke() } }
+                queryProducts()
+                return
+            }
 
-        // Check network connection before connecting to Google Play
-        if (!com.sonance.musicplayer.util.NetworkHelper.isNetworkAvailable(context)) {
-            Log.i(TAG, "Cannot start Google Play connection: No internet connection.")
-            _isConnected.value = false
-            _statusMessage.value = "Offline: Waiting for internet connection"
-            return
-        }
+            if (onConnected != null) {
+                pendingConnectionCallbacks.add(onConnected)
+            }
 
-        try {
-            client.startConnection(object : BillingClientStateListener {
-                override fun onBillingSetupFinished(billingResult: BillingResult) {
-                    if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
-                        Log.d(TAG, "BillingClient connected successfully")
-                        _isConnected.value = true
-                        _statusMessage.value = "Connected to Google Play Billing"
-                        queryProducts()
-                        queryExistingPurchases()
-                    } else {
-                        Log.w(TAG, "BillingClient setup failed with code: ${billingResult.responseCode}, ${billingResult.debugMessage}")
-                        _isConnected.value = false
-                        _statusMessage.value = "Google Play setup: ${billingResult.debugMessage.ifBlank { "Code ${billingResult.responseCode}" }}"
+            if (isConnecting || client.connectionState == BillingClient.ConnectionState.CONNECTING) {
+                Log.d(TAG, "BillingClient connection already in progress")
+                return
+            }
+
+            // Check network connection before connecting to Google Play
+            if (!com.sonance.musicplayer.util.NetworkHelper.isNetworkAvailable(context)) {
+                Log.i(TAG, "Cannot start Google Play connection: No internet connection.")
+                _isConnected.value = false
+                _statusMessage.value = "Offline: Waiting for internet connection"
+                pendingConnectionCallbacks.clear()
+                return
+            }
+
+            isConnecting = true
+            try {
+                client.startConnection(object : BillingClientStateListener {
+                    override fun onBillingSetupFinished(billingResult: BillingResult) {
+                        val callbacksToRun: List<() -> Unit>
+                        synchronized(connectionLock) {
+                            isConnecting = false
+                            callbacksToRun = ArrayList(pendingConnectionCallbacks)
+                            pendingConnectionCallbacks.clear()
+                        }
+                        if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
+                            Log.d(TAG, "BillingClient connected successfully")
+                            _isConnected.value = true
+                            _statusMessage.value = "Connected to Google Play Billing"
+                            queryProducts()
+                            queryExistingPurchases()
+                            callbacksToRun.forEach { cb -> runCatching { cb.invoke() } }
+                        } else {
+                            Log.w(TAG, "BillingClient setup failed with code: ${billingResult.responseCode}, ${billingResult.debugMessage}")
+                            _isConnected.value = false
+                            _statusMessage.value = "Google Play setup: ${billingResult.debugMessage.ifBlank { "Code ${billingResult.responseCode}" }}"
+                        }
                     }
-                }
 
-                override fun onBillingServiceDisconnected() {
-                    Log.w(TAG, "Billing service disconnected")
-                    _isConnected.value = false
-                    _statusMessage.value = "Google Play Billing disconnected"
+                    override fun onBillingServiceDisconnected() {
+                        synchronized(connectionLock) {
+                            isConnecting = false
+                        }
+                        Log.w(TAG, "Billing service disconnected")
+                        _isConnected.value = false
+                        _statusMessage.value = "Google Play Billing disconnected"
+                    }
+                })
+            } catch (t: Throwable) {
+                synchronized(connectionLock) {
+                    isConnecting = false
+                    pendingConnectionCallbacks.clear()
                 }
-            })
-        } catch (t: Throwable) {
-            Log.e(TAG, "Error initiating BillingClient connection", t)
-            _isConnected.value = false
-            _statusMessage.value = "Billing connection error: ${t.message}"
+                Log.e(TAG, "Error initiating BillingClient connection", t)
+                _isConnected.value = false
+                _statusMessage.value = "Billing connection error: ${t.message}"
+            }
         }
     }
 
@@ -181,7 +225,8 @@ class GooglePlayBillingManager private constructor(private val context: Context)
 
         coroutineScope.launch {
             try {
-                // In Google Play Billing, all products in a single QueryProductDetailsParams MUST be of the same type
+                if (!client.isReady) return@launch
+
                 // 1. Query lifetime (INAPP) candidates
                 val inAppProductList = INAPP_CANDIDATE_IDS.distinct().map { id ->
                     QueryProductDetailsParams.Product.newBuilder()
@@ -193,15 +238,17 @@ class GooglePlayBillingManager private constructor(private val context: Context)
                     .setProductList(inAppProductList)
                     .build()
 
-                client.queryProductDetailsAsync(inAppParams) { billingResult, queryProductDetailsResult ->
-                    if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
-                        val list = queryProductDetailsResult.productDetailsList ?: emptyList()
-                        val current = _products.value.toMutableMap()
-                        list.forEach { current[it.productId] = it }
-                        _products.value = current
-                        Log.d(TAG, "INAPP products queried successfully: ${list.map { it.productId }}")
-                    } else {
-                        Log.w(TAG, "queryProductDetailsAsync (INAPP) code: ${billingResult.responseCode}, msg: ${billingResult.debugMessage}")
+                runCatching {
+                    client.queryProductDetailsAsync(inAppParams) { billingResult, queryProductDetailsResult ->
+                        if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
+                            val list = queryProductDetailsResult.productDetailsList ?: emptyList()
+                            val current = _products.value.toMutableMap()
+                            list.forEach { current[it.productId] = it }
+                            _products.value = current
+                            Log.d(TAG, "INAPP products queried successfully: ${list.map { it.productId }}")
+                        } else {
+                            Log.w(TAG, "queryProductDetailsAsync (INAPP) code: ${billingResult.responseCode}, msg: ${billingResult.debugMessage}")
+                        }
                     }
                 }
 
@@ -216,15 +263,17 @@ class GooglePlayBillingManager private constructor(private val context: Context)
                     .setProductList(subsProductList)
                     .build()
 
-                client.queryProductDetailsAsync(subsParams) { billingResult, queryProductDetailsResult ->
-                    if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
-                        val list = queryProductDetailsResult.productDetailsList ?: emptyList()
-                        val current = _products.value.toMutableMap()
-                        list.forEach { current[it.productId] = it }
-                        _products.value = current
-                        Log.d(TAG, "SUBS products queried successfully: ${list.map { it.productId }}")
-                    } else {
-                        Log.w(TAG, "queryProductDetailsAsync (SUBS) code: ${billingResult.responseCode}, msg: ${billingResult.debugMessage}")
+                runCatching {
+                    client.queryProductDetailsAsync(subsParams) { billingResult, queryProductDetailsResult ->
+                        if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
+                            val list = queryProductDetailsResult.productDetailsList ?: emptyList()
+                            val current = _products.value.toMutableMap()
+                            list.forEach { current[it.productId] = it }
+                            _products.value = current
+                            Log.d(TAG, "SUBS products queried successfully: ${list.map { it.productId }}")
+                        } else {
+                            Log.w(TAG, "queryProductDetailsAsync (SUBS) code: ${billingResult.responseCode}, msg: ${billingResult.debugMessage}")
+                        }
                     }
                 }
             } catch (t: Throwable) {
@@ -241,6 +290,8 @@ class GooglePlayBillingManager private constructor(private val context: Context)
         plan: String = "yearly",
         onFallbackSimulation: (() -> Unit)? = null
     ) {
+        if (activity.isFinishing || activity.isDestroyed) return
+
         // 1. Verify user network connectivity (Wi-Fi or Mobile Data) before calling Google Billing
         if (!com.sonance.musicplayer.util.NetworkHelper.isNetworkAvailable(context)) {
             Log.w(TAG, "Cannot initiate payment: No network connection.")
@@ -251,10 +302,14 @@ class GooglePlayBillingManager private constructor(private val context: Context)
         }
 
         val client = billingClient
-        val isSubscription = plan.lowercase() == "monthly" || plan.lowercase() == "yearly"
-        val targetProductId = when (plan.lowercase()) {
-            "monthly" -> PRODUCT_MONTHLY
-            "yearly" -> PRODUCT_YEARLY
+        val normalizedPlan = plan.lowercase()
+        val isSubscription = normalizedPlan == "monthly" ||
+            normalizedPlan == "yearly" ||
+            normalizedPlan == PRODUCT_YEARLY ||
+            normalizedPlan == "sonance_pro_yearly"
+        val targetProductId = when (normalizedPlan) {
+            "monthly", PRODUCT_MONTHLY -> PRODUCT_MONTHLY
+            "yearly", PRODUCT_YEARLY -> PRODUCT_YEARLY
             else -> PRODUCT_LIFETIME
         }
 
@@ -267,17 +322,79 @@ class GooglePlayBillingManager private constructor(private val context: Context)
             }
 
         if (client != null && client.isReady && productDetails != null) {
+            launchBillingFlowWithProduct(activity, client, productDetails)
+        } else if (client != null && client.isReady) {
+            // Client is ready but product was not in cache - perform immediate on-demand query to Google Play
+            coroutineScope.launch {
+                try {
+                    val candidateIds = if (isSubscription) SUBS_CANDIDATE_IDS else INAPP_CANDIDATE_IDS
+                    val prodType = if (isSubscription) BillingClient.ProductType.SUBS else BillingClient.ProductType.INAPP
+                    val queryList = candidateIds.distinct().map { id ->
+                        QueryProductDetailsParams.Product.newBuilder()
+                            .setProductId(id)
+                            .setProductType(prodType)
+                            .build()
+                    }
+                    val queryParams = QueryProductDetailsParams.newBuilder().setProductList(queryList).build()
+                    client.queryProductDetailsAsync(queryParams) { res, resultList ->
+                        val prod = resultList.productDetailsList?.firstOrNull()
+                        if (res.responseCode == BillingClient.BillingResponseCode.OK && prod != null) {
+                            val current = _products.value.toMutableMap()
+                            resultList.productDetailsList?.forEach { current[it.productId] = it }
+                            _products.value = current
+                            launchBillingFlowWithProduct(activity, client, prod)
+                        } else {
+                            Log.w(TAG, "Google Play product not found in console on-demand (${res.debugMessage})")
+                            activity.runOnUiThread {
+                                if (!activity.isFinishing && !activity.isDestroyed) {
+                                    onPurchaseFailed?.invoke("Product unavailable on Google Play Console (${res.debugMessage.ifBlank { "code ${res.responseCode}" }}). Please check Play Store configuration.")
+                                }
+                            }
+                        }
+                    }
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Error querying on-demand product details", t)
+                    activity.runOnUiThread {
+                        if (!activity.isFinishing && !activity.isDestroyed) {
+                            onPurchaseFailed?.invoke("Payment preparation error: ${t.message}")
+                        }
+                    }
+                }
+            }
+        } else {
+            // Billing client reconnecting
+            startConnection()
+            activity.runOnUiThread {
+                if (!activity.isFinishing && !activity.isDestroyed) {
+                    onPurchaseFailed?.invoke("Connecting to Google Play. Please ensure internet is active and try again.")
+                }
+            }
+        }
+    }
+
+    private fun launchBillingFlowWithProduct(
+        activity: Activity,
+        client: BillingClient,
+        productDetails: ProductDetails
+    ) {
+        activity.runOnUiThread {
+            if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+            if (!client.isReady) {
+                startConnection()
+                onPurchaseFailed?.invoke("Connecting to Google Play. Please try again.")
+                return@runOnUiThread
+            }
             try {
                 val productDetailsParamsBuilder = BillingFlowParams.ProductDetailsParams.newBuilder()
                     .setProductDetails(productDetails)
 
                 // For subscriptions, select the offer token matching basePlanId "sonance-yearly-access"
-                if (isSubscription) {
+                if (productDetails.productType == BillingClient.ProductType.SUBS) {
                     val matchingOffer = productDetails.subscriptionOfferDetails?.find {
                         it.basePlanId == BASE_PLAN_YEARLY
                     } ?: productDetails.subscriptionOfferDetails?.firstOrNull()
                     val offerToken = matchingOffer?.offerToken
-                    if (offerToken != null) {
+                    if (!offerToken.isNullOrBlank()) {
                         productDetailsParamsBuilder.setOfferToken(offerToken)
                     }
                 }
@@ -289,50 +406,11 @@ class GooglePlayBillingManager private constructor(private val context: Context)
                 val result = client.launchBillingFlow(activity, flowParams)
                 if (result.responseCode != BillingClient.BillingResponseCode.OK) {
                     Log.w(TAG, "launchBillingFlow returned code: ${result.responseCode}, ${result.debugMessage}")
-                    activity.runOnUiThread {
-                        onPurchaseFailed?.invoke("Google Play error: ${result.debugMessage.ifBlank { "Code ${result.responseCode}" }}")
-                    }
+                    onPurchaseFailed?.invoke("Google Play error: ${result.debugMessage.ifBlank { "Code ${result.responseCode}" }}")
                 }
-            } catch (e: Exception) {
-                Log.e(TAG, "Exception launching billing flow", e)
-                activity.runOnUiThread {
-                    onPurchaseFailed?.invoke("Payment error: ${e.message}")
-                }
-            }
-        } else if (client != null && client.isReady) {
-            // Client is ready but product was not in cache - perform immediate on-demand query to Google Play
-            coroutineScope.launch {
-                val candidateIds = if (isSubscription) SUBS_CANDIDATE_IDS else INAPP_CANDIDATE_IDS
-                val prodType = if (isSubscription) BillingClient.ProductType.SUBS else BillingClient.ProductType.INAPP
-                val queryList = candidateIds.map { id ->
-                    QueryProductDetailsParams.Product.newBuilder()
-                        .setProductId(id)
-                        .setProductType(prodType)
-                        .build()
-                }
-                val queryParams = QueryProductDetailsParams.newBuilder().setProductList(queryList).build()
-                client.queryProductDetailsAsync(queryParams) { res, resultList ->
-                    val prod = resultList.productDetailsList?.firstOrNull()
-                    if (res.responseCode == BillingClient.BillingResponseCode.OK && prod != null) {
-                        val current = _products.value.toMutableMap()
-                        resultList.productDetailsList?.forEach { current[it.productId] = it }
-                        _products.value = current
-                        activity.runOnUiThread {
-                            launchPurchaseFlow(activity, plan, onFallbackSimulation)
-                        }
-                    } else {
-                        Log.w(TAG, "Google Play product not found in console on-demand (${res.debugMessage})")
-                        activity.runOnUiThread {
-                            onPurchaseFailed?.invoke("Product unavailable on Google Play Console (${res.debugMessage.ifBlank { "code ${res.responseCode}" }}). Please check Play Store configuration.")
-                        }
-                    }
-                }
-            }
-        } else {
-            // Billing client reconnecting
-            startConnection()
-            activity.runOnUiThread {
-                onPurchaseFailed?.invoke("Connecting to Google Play. Please ensure internet is active and try again.")
+            } catch (t: Throwable) {
+                Log.e(TAG, "Exception launching billing flow", t)
+                onPurchaseFailed?.invoke("Payment error: ${t.message}")
             }
         }
     }
@@ -391,6 +469,9 @@ class GooglePlayBillingManager private constructor(private val context: Context)
             val orderId = purchase.orderId ?: "GPA.${System.currentTimeMillis()}"
             val token = purchase.purchaseToken
 
+            _isPremium.value = true
+            _activePlan.value = plan
+
             // Acknowledge the purchase if not already acknowledged
             if (!purchase.isAcknowledged) {
                 val acknowledgePurchaseParams = AcknowledgePurchaseParams.newBuilder()
@@ -398,16 +479,21 @@ class GooglePlayBillingManager private constructor(private val context: Context)
                     .build()
 
                 coroutineScope.launch {
-                    val client = billingClient ?: return@launch
-                    client.acknowledgePurchase(acknowledgePurchaseParams) { ackResult ->
-                        if (ackResult.responseCode == BillingClient.BillingResponseCode.OK) {
-                            Log.d(TAG, "Purchase acknowledged successfully")
-                            coroutineScope.launch(Dispatchers.Main) {
-                                onPurchaseCompleted?.invoke(plan, price, orderId, token)
+                    try {
+                        val client = billingClient ?: return@launch
+                        if (!client.isReady) return@launch
+                        client.acknowledgePurchase(acknowledgePurchaseParams) { ackResult ->
+                            if (ackResult.responseCode == BillingClient.BillingResponseCode.OK) {
+                                Log.d(TAG, "Purchase successfully acknowledged: ${purchase.orderId}")
+                                coroutineScope.launch(Dispatchers.Main) {
+                                    onPurchaseCompleted?.invoke(plan, price, orderId, token)
+                                }
+                            } else {
+                                Log.w(TAG, "Acknowledge failed: ${ackResult.debugMessage}")
                             }
-                        } else {
-                            Log.w(TAG, "Acknowledge failed: ${ackResult.debugMessage}")
                         }
+                    } catch (t: Throwable) {
+                        Log.e(TAG, "Error acknowledging purchase", t)
                     }
                 }
             } else {
@@ -422,15 +508,32 @@ class GooglePlayBillingManager private constructor(private val context: Context)
      * Restores existing purchases for user
      */
     fun queryExistingPurchases(onResult: ((Boolean, String) -> Unit)? = null) {
-        val client = billingClient ?: return
+        val client = billingClient ?: run {
+            onResult?.invoke(false, "Billing not initialized")
+            return
+        }
         if (!client.isReady) {
-            onResult?.invoke(false, "Google Play Billing not connected")
+            if (!com.sonance.musicplayer.util.NetworkHelper.isNetworkAvailable(context)) {
+                onResult?.invoke(false, "No internet connection. Please connect and try again.")
+                return
+            }
+            startConnection {
+                queryExistingPurchases(onResult)
+            }
             return
         }
 
         coroutineScope.launch {
             try {
+                if (!client.isReady) {
+                    coroutineScope.launch(Dispatchers.Main) {
+                        onResult?.invoke(false, "Google Play Billing not connected")
+                    }
+                    return@launch
+                }
+
                 var foundPro = false
+                var detectedPlan = "free"
                 var details = "No active Google Play purchases found"
 
                 // Check In-App (Lifetime)
@@ -450,6 +553,7 @@ class GooglePlayBillingManager private constructor(private val context: Context)
                         }
                         if (lifetime != null) {
                             foundPro = true
+                            detectedPlan = "lifetime"
                             details = "Restored Lifetime Pro license"
                             handlePurchase(lifetime)
                         }
@@ -460,28 +564,46 @@ class GooglePlayBillingManager private constructor(private val context: Context)
                         .setProductType(BillingClient.ProductType.SUBS)
                         .build()
 
-                    client.queryPurchasesAsync(subsParams) { subRes, subPurchases ->
-                        if (subRes.responseCode == BillingClient.BillingResponseCode.OK) {
-                            val validSubs = subPurchases.filter { it.purchaseState == Purchase.PurchaseState.PURCHASED }
-                            val subItem = validSubs.find { p ->
-                                p.products.any { prodId ->
-                                    prodId.contains("year", ignoreCase = true) ||
-                                            prodId.contains("month", ignoreCase = true) ||
-                                            SUBS_CANDIDATE_IDS.contains(prodId)
+                    runCatching {
+                        client.queryPurchasesAsync(subsParams) { subRes, subPurchases ->
+                            if (subRes.responseCode == BillingClient.BillingResponseCode.OK) {
+                                val validSubs = subPurchases.filter { it.purchaseState == Purchase.PurchaseState.PURCHASED }
+                                val subItem = validSubs.find { p ->
+                                    p.products.any { prodId ->
+                                        prodId.contains("year", ignoreCase = true) ||
+                                                prodId.contains("month", ignoreCase = true) ||
+                                                SUBS_CANDIDATE_IDS.contains(prodId)
+                                    }
+                                }
+                                if (subItem != null) {
+                                    foundPro = true
+                                    val isMonthly = subItem.products.any { it.contains("month", ignoreCase = true) }
+                                    detectedPlan = if (isMonthly) "monthly" else "yearly"
+                                    details = "Restored Pro subscription"
+                                    handlePurchase(subItem)
                                 }
                             }
-                            if (subItem != null) {
-                                foundPro = true
-                                details = "Restored Pro subscription"
-                                handlePurchase(subItem)
+
+                            if (foundPro) {
+                                _isPremium.value = true
+                                _activePlan.value = detectedPlan
+                                _statusMessage.value = "Active Google Play Premium: $detectedPlan"
+                            } else {
+                                _statusMessage.value = "No active Google Play purchases found"
+                            }
+
+                            coroutineScope.launch(Dispatchers.Main) {
+                                if (!foundPro) {
+                                    onNoPurchasesFound?.invoke()
+                                }
+                                onResult?.invoke(foundPro, details)
+                                onPurchasesRestored?.invoke(foundPro, details)
                             }
                         }
-
+                    }.onFailure { t ->
+                        Log.e(TAG, "Error querying SUBS purchases", t)
                         coroutineScope.launch(Dispatchers.Main) {
-                            if (!foundPro) {
-                                onNoPurchasesFound?.invoke()
-                            }
-                            onResult?.invoke(foundPro, details)
+                            onResult?.invoke(foundPro, if (foundPro) details else "Error querying subscriptions")
                         }
                     }
                 }

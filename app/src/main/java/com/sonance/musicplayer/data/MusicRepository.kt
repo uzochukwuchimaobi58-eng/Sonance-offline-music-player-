@@ -42,14 +42,27 @@ import java.util.UUID
 
 class MusicRepository(private val context: Context) {
 
-    private val prefs: SharedPreferences =
-        context.getSharedPreferences("sonance_music_prefs", Context.MODE_PRIVATE)
+    private val appContext = context.applicationContext
 
-    private val playCountPrefs = context.getSharedPreferences("sonance_play_counts", Context.MODE_PRIVATE)
-    private val lastPlayedPrefs = context.getSharedPreferences("sonance_last_played", Context.MODE_PRIVATE)
-    private val favoritesPrefs = context.getSharedPreferences("sonance_favorites", Context.MODE_PRIVATE)
-    private val discoveryPrefs = context.getSharedPreferences("sonance_discovered", Context.MODE_PRIVATE)
-    private val deletedPrefs = context.getSharedPreferences("sonance_deleted_tracks", Context.MODE_PRIVATE)
+    private val prefs: SharedPreferences by lazy {
+        appContext.getSharedPreferences("sonance_music_prefs", Context.MODE_PRIVATE)
+    }
+
+    private val playCountPrefs: SharedPreferences by lazy {
+        appContext.getSharedPreferences("sonance_play_counts", Context.MODE_PRIVATE)
+    }
+    private val lastPlayedPrefs: SharedPreferences by lazy {
+        appContext.getSharedPreferences("sonance_last_played", Context.MODE_PRIVATE)
+    }
+    private val favoritesPrefs: SharedPreferences by lazy {
+        appContext.getSharedPreferences("sonance_favorites", Context.MODE_PRIVATE)
+    }
+    private val discoveryPrefs: SharedPreferences by lazy {
+        appContext.getSharedPreferences("sonance_discovered", Context.MODE_PRIVATE)
+    }
+    private val deletedPrefs: SharedPreferences by lazy {
+        appContext.getSharedPreferences("sonance_deleted_tracks", Context.MODE_PRIVATE)
+    }
 
     fun getNormTrackKey(title: String, artist: String): String {
         val t = title.trim().lowercase()
@@ -339,13 +352,6 @@ class MusicRepository(private val context: Context) {
     val userProfile: StateFlow<UserProfile> = firebaseService.userProfile
 
     init {
-
-        // Purge any unverified PRO state on app update/start
-        val curSub = userSubscription.value
-        if (curSub.isPro && curSub.purchaseToken.isBlank()) {
-            firebaseService.updateSubscriptionLocal(com.sonance.musicplayer.model.UserSubscription())
-        }
-
         billingManager.onPurchaseCompleted = { plan, price, orderId, purchaseToken ->
             val email = userProfile.value.email.ifBlank {
                 userSubscription.value.userEmail.ifBlank { "subscriber@sonance.app" }
@@ -360,24 +366,7 @@ class MusicRepository(private val context: Context) {
             )
         }
 
-        // Also connect the official BillingManager instance
-        val officialBilling = com.sonance.musicplayer.billing.BillingManager.getInstance(context)
-        officialBilling.onPurchaseCompleted = { plan, price, orderId, purchaseToken ->
-            val email = userProfile.value.email.ifBlank {
-                userSubscription.value.userEmail.ifBlank { "subscriber@sonance.app" }
-            }
-            subscribePro(
-                plan = plan,
-                price = price,
-                email = email,
-                provider = "google_play",
-                orderId = orderId,
-                purchaseToken = purchaseToken
-            )
-        }
-
         billingManager.onNoPurchasesFound = {
-            // No real active purchases in Google Play - reset to free tier
             val current = userSubscription.value
             if (current.isPro && current.purchaseToken.isBlank()) {
                 val freeSub = com.sonance.musicplayer.model.UserSubscription(
@@ -558,18 +547,21 @@ class MusicRepository(private val context: Context) {
     }
 
     fun restorePurchases(onResult: (Boolean, String) -> Unit) {
-        val playBilling = com.sonance.musicplayer.billing.BillingManager.getInstance(context)
-        playBilling.restorePurchases { success, message ->
+        billingManager.queryExistingPurchases { success, message ->
             if (success) {
                 val email = userProfile.value.email.ifBlank {
                     userSubscription.value.userEmail.ifBlank { "subscriber@sonance.app" }
                 }
-                subscribePro(
-                    plan = playBilling.activePlan.value ?: "yearly",
-                    price = "",
-                    email = email,
-                    provider = "google_play"
-                )
+                val currentToken = userSubscription.value.purchaseToken
+                if (currentToken.isBlank()) {
+                    subscribePro(
+                        plan = billingManager.activePlan.value ?: "yearly",
+                        price = "",
+                        email = email,
+                        provider = "google_play",
+                        purchaseToken = "restored_${System.currentTimeMillis()}"
+                    )
+                }
                 onResult(true, message)
             } else {
                 onResult(false, message.ifBlank { "No active Google Play subscription or lifetime purchase found." })
@@ -633,10 +625,10 @@ class MusicRepository(private val context: Context) {
     }
     private val coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + coroutineExceptionHandler)
     private var mediaObserver: ContentObserver? = null
+    private var persistTracksJob: kotlinx.coroutines.Job? = null
 
     init {
         loadPersistedData()
-        startMediaStoreObserver()
     }
 
     private fun startMediaStoreObserver() {
@@ -750,6 +742,13 @@ class MusicRepository(private val context: Context) {
             } else null
 
             _tracks.value = savedTracks ?: emptyList()
+
+            val curSub = userSubscription.value
+            if (curSub.isPro && curSub.purchaseToken.isBlank()) {
+                firebaseService.updateSubscriptionLocal(com.sonance.musicplayer.model.UserSubscription())
+            }
+
+            startMediaStoreObserver()
 
             // Auto-scan local storage in background
             scanMediaStore(force = true)
@@ -1145,7 +1144,7 @@ class MusicRepository(private val context: Context) {
                 }
 
                 _tracks.value = newTrackList
-                persistTracks(newTrackList)
+                persistTracks(newTrackList, immediate = true)
                 _scanStatus.value = "Found ${newTrackList.size} songs"
                 lastSuccessfulScanTime = System.currentTimeMillis()
                 newTrackList.size
@@ -1166,17 +1165,19 @@ class MusicRepository(private val context: Context) {
     fun toggleFavorite(trackId: String) {
         val target = _tracks.value.find { it.id == trackId }
         val newFav = !(target?.isFavorite ?: false)
-        favoritesPrefs.edit().putBoolean(trackId, newFav).apply()
-        if (target != null) {
-            val normKey = getNormTrackKey(target.title, target.artist)
-            if (normKey.isNotBlank()) {
-                favoritesPrefs.edit().putBoolean(normKey, newFav).apply()
-            }
-        }
         val updated = _tracks.value.map {
             if (it.id == trackId) it.copy(isFavorite = newFav) else it
         }
         _tracks.value = updated
+        coroutineScope.launch {
+            favoritesPrefs.edit().putBoolean(trackId, newFav).apply()
+            if (target != null) {
+                val normKey = getNormTrackKey(target.title, target.artist)
+                if (normKey.isNotBlank()) {
+                    favoritesPrefs.edit().putBoolean(normKey, newFav).apply()
+                }
+            }
+        }
         persistTracks(updated)
     }
 
@@ -1187,11 +1188,6 @@ class MusicRepository(private val context: Context) {
         val effectiveArtist = artist.ifBlank { targetTrack?.artist ?: "" }
         val normKey = getNormTrackKey(effectiveTitle, effectiveArtist)
 
-        lastPlayedPrefs.edit().putLong(trackId, now).apply()
-        if (normKey.isNotBlank()) {
-            lastPlayedPrefs.edit().putLong(normKey, now).apply()
-        }
-
         val updated = _tracks.value.map {
             val matches = it.id == trackId || (normKey.isNotBlank() && getNormTrackKey(it.title, it.artist) == normKey)
             if (matches) {
@@ -1199,6 +1195,12 @@ class MusicRepository(private val context: Context) {
             } else it
         }
         _tracks.value = updated
+        coroutineScope.launch {
+            lastPlayedPrefs.edit().putLong(trackId, now).apply()
+            if (normKey.isNotBlank()) {
+                lastPlayedPrefs.edit().putLong(normKey, now).apply()
+            }
+        }
         persistTracks(updated)
     }
 
@@ -1216,16 +1218,6 @@ class MusicRepository(private val context: Context) {
         )
         val newCount = currentCount + 1
 
-        playCountPrefs.edit().putInt(trackId, newCount).apply()
-        if (normKey.isNotBlank()) {
-            playCountPrefs.edit().putInt(normKey, newCount).apply()
-        }
-
-        lastPlayedPrefs.edit().putLong(trackId, now).apply()
-        if (normKey.isNotBlank()) {
-            lastPlayedPrefs.edit().putLong(normKey, now).apply()
-        }
-
         val updated = _tracks.value.map {
             val matches = it.id == trackId || (normKey.isNotBlank() && getNormTrackKey(it.title, it.artist) == normKey)
             if (matches) {
@@ -1236,34 +1228,48 @@ class MusicRepository(private val context: Context) {
             } else it
         }
         _tracks.value = updated
+        coroutineScope.launch {
+            playCountPrefs.edit().apply {
+                putInt(trackId, newCount)
+                if (normKey.isNotBlank()) putInt(normKey, newCount)
+                apply()
+            }
+            lastPlayedPrefs.edit().apply {
+                putLong(trackId, now)
+                if (normKey.isNotBlank()) putLong(normKey, now)
+                apply()
+            }
+        }
         persistTracks(updated)
         Log.i("MusicRepository", "Play recorded for '$effectiveTitle' (id=$trackId), new count=$newCount")
     }
 
     fun syncTrackPlayCount(trackId: String) {
-        val targetTrack = _tracks.value.find { it.id == trackId }
-        val normKey = if (targetTrack != null) getNormTrackKey(targetTrack.title, targetTrack.artist) else ""
-        val count = maxOf(
-            playCountPrefs.getInt(trackId, 0),
-            if (normKey.isNotBlank()) playCountPrefs.getInt(normKey, 0) else 0,
-            targetTrack?.playCount ?: 0
-        )
-        val now = maxOf(
-            lastPlayedPrefs.getLong(trackId, 0L),
-            if (normKey.isNotBlank()) lastPlayedPrefs.getLong(normKey, 0L) else 0L,
-            targetTrack?.lastPlayed ?: 0L
-        )
-        val updated = _tracks.value.map {
-            val matches = it.id == trackId || (normKey.isNotBlank() && getNormTrackKey(it.title, it.artist) == normKey)
-            if (matches) {
-                it.copy(
-                    playCount = count,
-                    lastPlayed = if (now > 0L) now else it.lastPlayed
-                )
-            } else it
+        coroutineScope.launch {
+            val targetTrack = _tracks.value.find { it.id == trackId }
+            val normKey = if (targetTrack != null) getNormTrackKey(targetTrack.title, targetTrack.artist) else ""
+            val count = maxOf(
+                playCountPrefs.getInt(trackId, 0),
+                if (normKey.isNotBlank()) playCountPrefs.getInt(normKey, 0) else 0,
+                targetTrack?.playCount ?: 0
+            )
+            val now = maxOf(
+                lastPlayedPrefs.getLong(trackId, 0L),
+                if (normKey.isNotBlank()) lastPlayedPrefs.getLong(normKey, 0L) else 0L,
+                targetTrack?.lastPlayed ?: 0L
+            )
+            val updated = _tracks.value.map {
+                val matches = it.id == trackId || (normKey.isNotBlank() && getNormTrackKey(it.title, it.artist) == normKey)
+                if (matches) {
+                    it.copy(
+                        playCount = count,
+                        lastPlayed = if (now > 0L) now else it.lastPlayed
+                    )
+                } else it
+            }
+            _tracks.value = updated
+            persistTracks(updated)
         }
-        _tracks.value = updated
-        persistTracks(updated)
     }
 
     fun incrementPlayCount(trackId: String, title: String = "", artist: String = "") {
@@ -1380,7 +1386,7 @@ class MusicRepository(private val context: Context) {
 
         val updated = _tracks.value.filter { it.id !in allIdsToDelete }
         _tracks.value = updated
-        persistTracks(updated)
+        persistTracks(updated, immediate = true)
 
         // Remove from playlists
         val updatedPlaylists = _playlists.value.map { pl ->
@@ -1475,8 +1481,12 @@ class MusicRepository(private val context: Context) {
         }
     }
 
-    private fun persistTracks(list: List<Track>) {
-        coroutineScope.launch {
+    private fun persistTracks(list: List<Track>, immediate: Boolean = false) {
+        persistTracksJob?.cancel()
+        persistTracksJob = coroutineScope.launch {
+            if (!immediate) {
+                kotlinx.coroutines.delay(1200L)
+            }
             try {
                 prefs.edit().putString("tracks", json.encodeToString(list)).apply()
             } catch (e: Exception) {

@@ -124,6 +124,7 @@ fun ProUpgradeDialog(
         onDismissRequest = onClose,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false,
             dismissOnBackPress = true,
             dismissOnClickOutside = false
         )
@@ -156,7 +157,10 @@ fun ProUpgradeDialog(
                 // Scrollable main content
                 Column(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .fillMaxHeight()
+                        .widthIn(max = 640.dp)
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
                         .statusBarsPadding()
                         .navigationBarsPadding()
                         .verticalScroll(rememberScrollState())

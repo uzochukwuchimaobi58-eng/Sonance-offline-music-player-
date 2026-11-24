@@ -1,48 +1,35 @@
 # ===================================================================
-# Sonance Music Player - Production Security & Obfuscation Proguard Rules
-# Protects against decompilation, reverse engineering, and tampering
+# Sonance Music Player - R8 Full-Mode Optimization Rules
+# Allows R8 to shrink, obfuscate, and optimize app & library code
+# while preserving runtime serialization and crash stack traces.
 # ===================================================================
 
-# --- General Optimization & Shrinking ---
--repackageclasses 'com.sonance.musicplayer.internal'
--allowaccessmodification
--dontusemixedcaseclassnames
--dontskipnonpubliclibraryclasses
--verbose
-
-# --- Strip Sensitive Log Calls in Production ---
+# --- Strip Debug & Verbose Log Calls in Release ---
 -assumenosideeffects class android.util.Log {
     public static boolean isLoggable(java.lang.String, int);
     public static int v(...);
     public static int d(...);
 }
 
-# --- Preserve Kotlin Serialization Models ---
--keepattributes *Annotation*, InnerClasses, Signature, EnclosingMethod
--keepclassmembers class * {
-    @kotlinx.serialization.Serializable <fields>;
-}
--keep class com.sonance.musicplayer.model.** { *; }
-
-# --- Preserve Android Jetpack Compose & ViewModel ---
--keep class androidx.compose.** { *; }
--keep class androidx.lifecycle.** { *; }
-
-# --- Preserve Media3 ExoPlayer Audio Engine ---
--keep class androidx.media3.exoplayer.** { *; }
--keep class androidx.media3.session.** { *; }
--keep class androidx.media3.common.** { *; }
-
-# --- Preserve Google Play Billing & AdMob Models ---
--keep class com.google.android.gms.ads.** { *; }
--keep class com.android.billingclient.** { *; }
-
-# --- Preserve AndroidX Fragment ---
--keep class androidx.fragment.app.** { *; }
--keepclassmembers class * extends androidx.fragment.app.Fragment {
-    <init>(...);
-}
-
-# --- Preserve Firebase & Play Console Source File mapping ---
--keepattributes SourceFile,LineNumberTable
+# --- Preserve Kotlinx Serialization Generated Serializers ---
+-keepattributes *Annotation*, SourceFile, LineNumberTable
 -renamesourcefileattribute SourceFile
+
+-if @kotlinx.serialization.Serializable class **
+-keepclassmembers class <1> {
+    static <1>$Companion Companion;
+}
+
+-if @kotlinx.serialization.Serializable class **
+-keepclassmembers class <1>$Companion {
+    kotlinx.serialization.KSerializer serializer(...);
+}
+
+# --- Preserve Service & BroadcastReceiver entry points referenced by Manifest ---
+-keepclassmembers class * extends android.app.Service {
+    public <init>();
+}
+-keepclassmembers class * extends android.content.BroadcastReceiver {
+    public <init>();
+}
+

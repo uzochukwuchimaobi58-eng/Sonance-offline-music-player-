@@ -13,9 +13,9 @@ import kotlinx.coroutines.withContext
 
 object VideoThumbnailCache {
     private val maxMemoryKb = (Runtime.getRuntime().maxMemory() / 1024).toInt()
-    private val cacheSizeKb = maxMemoryKb / 8 // Use 1/8th of available runtime memory
+    private val cacheSizeKb = (maxMemoryKb / 12).coerceIn(1024, 16384) // Cap at 16 MB max
 
-    private val memoryCache: LruCache<Long, Bitmap> = object : LruCache<Long, Bitmap>(cacheSizeKb.coerceAtLeast(1024)) {
+    private val memoryCache: LruCache<Long, Bitmap> = object : LruCache<Long, Bitmap>(cacheSizeKb) {
         override fun sizeOf(key: Long, value: Bitmap): Int {
             return (value.byteCount / 1024).coerceAtLeast(1)
         }
@@ -25,6 +25,24 @@ object VideoThumbnailCache {
 
     fun put(id: Long, bitmap: Bitmap) {
         memoryCache.put(id, bitmap)
+    }
+
+    private fun downsampleIfNeeded(source: Bitmap, maxWidth: Int = 360, maxHeight: Int = 240): Bitmap {
+        val w = source.width
+        val h = source.height
+        if (w <= maxWidth && h <= maxHeight) return source
+        val scale = minOf(maxWidth.toFloat() / w, maxHeight.toFloat() / h)
+        val targetW = (w * scale).toInt().coerceAtLeast(1)
+        val targetH = (h * scale).toInt().coerceAtLeast(1)
+        return try {
+            val scaled = Bitmap.createScaledBitmap(source, targetW, targetH, true)
+            if (scaled !== source && !source.isRecycled) {
+                source.recycle()
+            }
+            scaled
+        } catch (_: Throwable) {
+            source
+        }
     }
 
     suspend fun loadThumbnail(context: Context, video: VideoItem): Bitmap? = withContext(Dispatchers.IO) {
@@ -37,7 +55,7 @@ object VideoThumbnailCache {
             try {
                 bmp = context.contentResolver.loadThumbnail(
                     video.uri,
-                    Size(480, 320),
+                    Size(360, 240),
                     null
                 )
             } catch (_: Throwable) {}
@@ -46,6 +64,7 @@ object VideoThumbnailCache {
         // Strategy 2: Pre-Q MediaStore query
         if (bmp == null) {
             try {
+                @Suppress("DEPRECATION")
                 bmp = MediaStore.Video.Thumbnails.getThumbnail(
                     context.contentResolver,
                     video.id,
@@ -57,8 +76,9 @@ object VideoThumbnailCache {
 
         // Strategy 3: MediaMetadataRetriever
         if (bmp == null) {
+            var retriever: MediaMetadataRetriever? = null
             try {
-                val retriever = MediaMetadataRetriever()
+                retriever = MediaMetadataRetriever()
                 if (video.path.startsWith("/") || video.path.startsWith("file://")) {
                     val cleanPath = video.path.removePrefix("file://")
                     retriever.setDataSource(cleanPath)
@@ -67,13 +87,16 @@ object VideoThumbnailCache {
                     retriever.setDataSource(context, video.uri)
                     bmp = retriever.getFrameAtTime(1_000_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
                 }
-                retriever.release()
-            } catch (_: Throwable) {}
+            } catch (_: Throwable) {
+            } finally {
+                try { retriever?.release() } catch (_: Throwable) {}
+            }
         }
 
         // Strategy 4: Legacy ThumbnailUtils
         if (bmp == null && video.path.isNotBlank() && video.path.startsWith("/")) {
             try {
+                @Suppress("DEPRECATION")
                 bmp = ThumbnailUtils.createVideoThumbnail(
                     video.path,
                     MediaStore.Images.Thumbnails.MINI_KIND
@@ -81,10 +104,11 @@ object VideoThumbnailCache {
             } catch (_: Throwable) {}
         }
 
-        if (bmp != null) {
-            put(video.id, bmp)
+        val bounded = bmp?.let { downsampleIfNeeded(it) }
+        if (bounded != null) {
+            put(video.id, bounded)
         }
 
-        bmp
+        bounded
     }
 }

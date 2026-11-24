@@ -65,7 +65,6 @@ fun AdMobBanner(
             modifier = Modifier.wrapContentSize(),
             factory = { ctx ->
                 AdView(ctx).apply {
-                    setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null)
                     setAdSize(AdSize.BANNER)
                     this.adUnitId = effectiveUnitId
                     this.adListener = object : AdListener() {
@@ -145,7 +144,6 @@ fun InlineTrackAdCard(
             modifier = Modifier.wrapContentSize(),
             factory = { ctx ->
                 AdView(ctx).apply {
-                    setLayerType(android.view.View.LAYER_TYPE_SOFTWARE, null)
                     setAdSize(AdSize.BANNER)
                     this.adUnitId = effectiveUnitId
                     this.adListener = object : AdListener() {

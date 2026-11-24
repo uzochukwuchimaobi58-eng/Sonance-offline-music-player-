@@ -64,6 +64,7 @@ fun SplashScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
             modifier = Modifier
+                .safeDrawingPadding()
                 .alpha(entryAlpha)
                 .scale(entryScale)
         ) {
