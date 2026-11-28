@@ -54,7 +54,9 @@ fun SidebarDrawer(
     customWallpaperUri: String? = null,
     theme: ThemeConfig,
     onOpenVideos: () -> Unit = {},
-    onOpenFavorites: () -> Unit = {}
+    onOpenFavorites: () -> Unit = {},
+    onRescanStorage: () -> Unit = {},
+    onPickAudioFile: () -> Unit = {}
 ) {
     if (!isOpen) return
 
@@ -235,6 +237,26 @@ fun SidebarDrawer(
                         theme = theme
                     )
 
+                    // Rescan Storage (moved cleanly from Home into side menu)
+                    SidebarItem(
+                        icon = Icons.Default.Refresh,
+                        title = "Rescan Storage",
+                        iconColor = Color(0xFF22C55E),
+                        onClick = { onClose(); onRescanStorage() },
+                        tag = "menu_rescan_storage",
+                        theme = theme
+                    )
+
+                    // Open Audio File (moved cleanly from Home into side menu)
+                    SidebarItem(
+                        icon = Icons.Default.FolderOpen,
+                        title = "Open Audio File",
+                        iconColor = Color(0xFFF59E0B),
+                        onClick = { onClose(); onPickAudioFile() },
+                        tag = "menu_open_audio_file",
+                        theme = theme
+                    )
+
                     // Playlists Section
                     Column(
                         modifier = Modifier
@@ -392,10 +414,10 @@ fun SidebarDrawer(
                         theme = theme
                     )
 
-                    // Themes
+                    // App Wallpapers
                     SidebarItem(
-                        icon = Icons.Default.Palette,
-                        title = "Themes",
+                        icon = Icons.Default.ColorLens,
+                        title = "App Wallpapers",
                         badge = theme.theme.displayName,
                         onClick = { onClose(); onOpenThemes() },
                         tag = "menu_themes",

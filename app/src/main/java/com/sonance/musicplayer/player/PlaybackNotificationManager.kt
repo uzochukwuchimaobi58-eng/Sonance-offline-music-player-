@@ -27,6 +27,7 @@ import coil.request.SuccessResult
 import com.sonance.musicplayer.MainActivity
 import com.sonance.musicplayer.R
 import com.sonance.musicplayer.model.Track
+import com.sonance.musicplayer.widget.SonanceMusicWidgetProvider
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -372,6 +373,12 @@ class PlaybackNotificationManager(private val context: Context) {
                 Log.w(TAG, "Could not post notification: ${t.message}")
             }
         }
+        SonanceMusicWidgetProvider.updateWidgets(
+            appContext,
+            track.title,
+            track.artist,
+            isPlaying
+        )
     }
 
     private suspend fun loadAlbumArtBitmap(track: Track): Bitmap? {
@@ -473,6 +480,12 @@ class PlaybackNotificationManager(private val context: Context) {
                 appContext.startService(stopIntent)
             } catch (_: Throwable) {}
         }
+        SonanceMusicWidgetProvider.updateWidgets(
+            appContext,
+            PlaybackManager.peekInstance()?.currentTrack?.value?.title,
+            PlaybackManager.peekInstance()?.currentTrack?.value?.artist,
+            false
+        )
     }
 
     fun release() {

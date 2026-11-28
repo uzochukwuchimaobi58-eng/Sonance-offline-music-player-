@@ -1,5 +1,10 @@
 package com.sonance.musicplayer.ui.screens
 
+import android.net.http.SslError
+import android.webkit.SslErrorHandler
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
@@ -21,17 +26,22 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.sonance.musicplayer.model.ThemeConfig
+import com.sonance.musicplayer.ui.components.AdMobBanner
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun WebBrowserDialog(
     isOpen: Boolean,
     onClose: () -> Unit,
-    theme: ThemeConfig
+    theme: ThemeConfig,
+    isPro: Boolean = false,
+    admobEnabled: Boolean = true,
+    onOpenProUpgrade: () -> Unit = {}
 ) {
     if (!isOpen) return
 
     var webViewInstance by remember { mutableStateOf<WebView?>(null) }
+    var sslWarningMessage by remember { mutableStateOf<String?>(null) }
 
     ModalBottomSheet(
         onDismissRequest = onClose,
@@ -73,6 +83,7 @@ fun WebBrowserDialog(
                 Row {
                     IconButton(onClick = {
                         if (webViewInstance?.canGoBack() == true) {
+                            sslWarningMessage = null
                             webViewInstance?.goBack()
                         }
                     }) {
@@ -93,20 +104,80 @@ fun WebBrowserDialog(
                 }
             }
 
+            sslWarningMessage?.let { msg ->
+                Surface(
+                    color = Color(0xFF7F1D1D).copy(alpha = 0.85f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                ) {
+                    Text(
+                        text = msg,
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            }
+
             // Webview
             AndroidView(
                 factory = { ctx ->
                     WebView(ctx).apply {
                         settings.javaScriptEnabled = true
                         settings.domStorageEnabled = true
-                        webViewClient = WebViewClient()
+                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                        webViewClient = object : WebViewClient() {
+                            override fun onReceivedSslError(
+                                view: WebView?,
+                                handler: SslErrorHandler?,
+                                error: SslError?
+                            ) {
+                                // Enforce strict TLS validation per Play security standards
+                                handler?.cancel()
+                                sslWarningMessage = "Secure HTTPS connection could not be verified. Check device date/time or network."
+                            }
+
+                            override fun onReceivedError(
+                                view: WebView?,
+                                request: WebResourceRequest?,
+                                error: WebResourceError?
+                            ) {
+                                if (request?.isForMainFrame == true) {
+                                    sslWarningMessage = "Unable to load page (${error?.description ?: "Network error"})."
+                                }
+                            }
+
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                super.onPageFinished(view, url)
+                                if (url != null && url.startsWith("https://")) {
+                                    sslWarningMessage = null
+                                }
+                            }
+                        }
                         loadUrl("https://duckduckgo.com/?q=royalty+free+music")
                         webViewInstance = this
                     }
                 },
+                onRelease = { webView ->
+                    webViewInstance = null
+                    try {
+                        webView.stopLoading()
+                        webView.removeAllViews()
+                        webView.destroy()
+                    } catch (_: Throwable) {}
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
+            )
+
+            AdMobBanner(
+                isPro = isPro,
+                admobEnabled = admobEnabled,
+                onOpenProUpgrade = onOpenProUpgrade,
+                theme = theme
             )
         }
     }

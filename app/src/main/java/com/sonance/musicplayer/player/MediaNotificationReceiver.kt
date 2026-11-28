@@ -3,6 +3,7 @@ package com.sonance.musicplayer.player
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import com.sonance.musicplayer.data.MusicRepository
 
 class MediaNotificationReceiver : BroadcastReceiver() {
 
@@ -16,7 +17,11 @@ class MediaNotificationReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context?, intent: Intent?) {
         if (context == null || intent == null) return
-        val playbackManager = PlaybackManager.getInstance(context)
+        val repo = MusicRepository.getInstance(context.applicationContext)
+        val playbackManager = PlaybackManager.getInstance(context.applicationContext, repo)
+        if (playbackManager.currentTrack.value == null && repo.tracks.value.isNotEmpty()) {
+            playbackManager.restoreLastPlaybackState(repo.tracks.value)
+        }
         when (intent.action) {
             ACTION_PREV -> playbackManager.skipToPrevious()
             ACTION_TOGGLE_PLAY -> playbackManager.togglePlayPause()

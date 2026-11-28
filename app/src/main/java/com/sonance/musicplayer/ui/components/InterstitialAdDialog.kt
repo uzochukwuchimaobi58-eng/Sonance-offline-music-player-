@@ -41,13 +41,45 @@ const val TEST_INTERSTITIAL_UNIT_ID = "ca-app-pub-3940256099942544/1033173712"
 
 object InterstitialAdController {
     private const val TAG = "InterstitialAd"
+    private const val RETENTION_PREFS = "sonance_retention_prefs"
+    private const val KEY_SESSION_COUNT = "session_count"
+    private const val KEY_SONGS_PLAYED = "songs_played_count"
+
     private var lastAdShownTimestamp: Long = 0L
-    // 35 seconds cooldown between interstitials to respect user experience
-    private const val COOLDOWN_INTERVAL_MS = 35_000L
+    private var sessionLaunchTimestamp: Long = System.currentTimeMillis()
+    private var hasMarkedSessionThisProcess: Boolean = false
+    private var cachedSessionCount: Int = 1
+    private var cachedSongsPlayedCount: Int = 0
+
+    // Respect user experience: 60s warmup after opening app + 150s (2.5m) cooldown between interstitials
+    private const val WARMUP_INTERVAL_MS = 60_000L
+    private const val COOLDOWN_INTERVAL_MS = 150_000L
 
     var interstitialAd: InterstitialAd? = null
         private set
     private var isLoading = false
+
+    fun markSessionStarted(context: Context) {
+        if (hasMarkedSessionThisProcess) return
+        hasMarkedSessionThisProcess = true
+        sessionLaunchTimestamp = System.currentTimeMillis()
+        try {
+            val prefs = context.applicationContext.getSharedPreferences(RETENTION_PREFS, Context.MODE_PRIVATE)
+            val newSessions = prefs.getInt(KEY_SESSION_COUNT, 0) + 1
+            cachedSessionCount = newSessions
+            cachedSongsPlayedCount = prefs.getInt(KEY_SONGS_PLAYED, 0)
+            prefs.edit().putInt(KEY_SESSION_COUNT, newSessions).apply()
+        } catch (_: Throwable) {}
+    }
+
+    fun recordSongPlayed(context: Context) {
+        try {
+            val prefs = context.applicationContext.getSharedPreferences(RETENTION_PREFS, Context.MODE_PRIVATE)
+            val updated = prefs.getInt(KEY_SONGS_PLAYED, 0) + 1
+            cachedSongsPlayedCount = updated
+            prefs.edit().putInt(KEY_SONGS_PLAYED, updated).apply()
+        } catch (_: Throwable) {}
+    }
 
     fun loadInterstitial(context: Context, adUnitId: String = PRODUCTION_INTERSTITIAL_UNIT_ID) {
         if (interstitialAd != null || isLoading) return
@@ -81,11 +113,16 @@ object InterstitialAdController {
 
     fun shouldTriggerInterstitial(isPro: Boolean, admobEnabled: Boolean): Boolean {
         if (isPro || !admobEnabled) return false
+        if (interstitialAd == null) return false
         val now = System.currentTimeMillis()
-        if (now - lastAdShownTimestamp >= COOLDOWN_INTERVAL_MS) {
-            return true
+        // Never interrupt during first 60s of opening app
+        if (now - sessionLaunchTimestamp < WARMUP_INTERVAL_MS) return false
+        // Give brand-new users an interruption-free first session until they have played >= 2 songs
+        if (cachedSessionCount <= 1 && cachedSongsPlayedCount < 2) return false
+        if (lastAdShownTimestamp > 0L && now - lastAdShownTimestamp < COOLDOWN_INTERVAL_MS) {
+            return false
         }
-        return false
+        return true
     }
 
     fun recordAdImpression() {

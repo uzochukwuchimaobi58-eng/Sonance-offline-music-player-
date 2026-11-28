@@ -32,7 +32,10 @@ fun QueueBottomSheet(
     queue: List<Track>,
     currentTrackId: String?,
     onSelectTrack: (Track) -> Unit,
-    theme: ThemeConfig
+    theme: ThemeConfig,
+    isPro: Boolean = false,
+    admobEnabled: Boolean = true,
+    onOpenProUpgrade: () -> Unit = {}
 ) {
     if (!isOpen) return
 
@@ -158,6 +161,13 @@ fun QueueBottomSheet(
                     }
                 }
             }
+
+            AdMobBanner(
+                isPro = isPro,
+                admobEnabled = admobEnabled,
+                onOpenProUpgrade = onOpenProUpgrade,
+                theme = theme
+            )
         }
     }
 }

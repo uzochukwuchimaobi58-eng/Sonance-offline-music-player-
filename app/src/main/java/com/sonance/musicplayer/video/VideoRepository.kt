@@ -226,7 +226,7 @@ class VideoRepository(private val context: Context) {
                         val width = if (widthCol != -1) cursor.getInt(widthCol).coerceAtLeast(0) else 1920
                         val height = if (heightCol != -1) cursor.getInt(heightCol).coerceAtLeast(0) else 1080
 
-                        val contentUri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id)
+                        val contentUri = ContentUris.withAppendedId(collectionUri, id)
 
                         mediaStoreVideos.add(
                             VideoItem(
@@ -276,30 +276,52 @@ class VideoRepository(private val context: Context) {
         // Then merge MediaStore videos
         mediaStoreVideos.forEach { allMap[it.uri.toString()] = it }
 
-        // Direct storage folder scanning for newly downloaded / copied offline videos
+        // Direct storage folder scanning (bounded recursive) for accessible offline videos in subfolders
         val directDirs = listOfNotNull(
             context.getExternalFilesDir(Environment.DIRECTORY_MOVIES),
             File(context.filesDir, "videos"),
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DCIM),
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES),
             File("/sdcard/Movies"),
             File("/sdcard/Download"),
             File("/sdcard/DCIM"),
+            File("/sdcard/Pictures"),
+            File("/sdcard/Videos"),
+            File("/sdcard/Video"),
+            File("/sdcard/WhatsApp/Media/WhatsApp Video"),
+            File("/sdcard/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Video"),
             File("/storage/emulated/0/Movies"),
             File("/storage/emulated/0/Download"),
-            File("/storage/emulated/0/DCIM")
-        )
+            File("/storage/emulated/0/DCIM"),
+            File("/storage/emulated/0/Pictures"),
+            File("/storage/emulated/0/Videos"),
+            File("/storage/emulated/0/Video"),
+            File("/storage/emulated/0/WhatsApp/Media/WhatsApp Video"),
+            File("/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Video")
+        ).distinctBy { runCatching { it.canonicalPath }.getOrDefault(it.absolutePath) }
 
-        for (dir in directDirs) {
+        val visitedDirs = mutableSetOf<String>()
+        fun scanDirectoryRecursive(dir: File, depth: Int) {
+            if (depth > 4) return
             try {
-                if (dir.exists() && dir.isDirectory) {
-                    val files = dir.listFiles() ?: continue
-                    for (file in files) {
-                        if (file.isFile && isVideoExtension(file.extension)) {
-                            val uri = Uri.fromFile(file)
-                            if (!allMap.containsKey(uri.toString()) && !allMap.containsKey(file.absolutePath)) {
-                                val item = extractVideoMetadata(uri, file.nameWithoutExtension, file)
+                if (!dir.exists() || !dir.isDirectory) return
+                val dirName = dir.name
+                if (dirName.startsWith(".")) return
+                if (depth > 0 && (dirName.equals("data", ignoreCase = true) || dirName.equals("obb", ignoreCase = true))) return
+                val canonical = runCatching { dir.canonicalPath }.getOrDefault(dir.absolutePath)
+                if (!visitedDirs.add(canonical)) return
+
+                val files = dir.listFiles() ?: return
+                for (file in files) {
+                    if (file.isDirectory) {
+                        scanDirectoryRecursive(file, depth + 1)
+                    } else if (file.isFile && isVideoExtension(file.extension)) {
+                        val uri = Uri.fromFile(file)
+                        if (!allMap.containsKey(uri.toString()) && !allMap.containsKey(file.absolutePath)) {
+                            val item = extractVideoMetadata(uri, file.nameWithoutExtension, file)
+                            if (!deletedIds.contains(item.id.toString())) {
                                 allMap[uri.toString()] = item
                             }
                         }
@@ -308,6 +330,10 @@ class VideoRepository(private val context: Context) {
             } catch (e: Exception) {
                 Log.w("VideoRepository", "Direct folder scan notice for $dir: ${e.message}")
             }
+        }
+
+        for (dir in directDirs) {
+            scanDirectoryRecursive(dir, 0)
         }
 
         purgeDemoVideos()
@@ -418,20 +444,28 @@ class VideoRepository(private val context: Context) {
         saveCustomVideos(list)
     }
 
-    fun addCustomVideo(uri: Uri, title: String = "") {
+    suspend fun addCustomVideo(uri: Uri, title: String = "") = withContext(Dispatchers.IO) {
         val newItem = extractVideoMetadata(uri, title)
         val updated = listOf(newItem) + loadSavedCustomVideos().filter { it.uri != uri }
         saveCustomVideos(updated)
-        _videos.value = updated
+        val merged = (updated + _videos.value)
+            .distinctBy { it.uri.toString() }
+            .filter { !isDemoVideo(it) }
+            .sortedByDescending { it.dateAdded }
+        _videos.value = merged
     }
 
-    fun addCustomVideos(uris: List<Uri>) {
-        if (uris.isEmpty()) return
+    suspend fun addCustomVideos(uris: List<Uri>) = withContext(Dispatchers.IO) {
+        if (uris.isEmpty()) return@withContext
         val newItems = uris.map { extractVideoMetadata(it) }
-        val existing = loadSavedCustomVideos().filter { existing -> uris.none { it == existing.uri } }
-        val updated = newItems + existing
-        saveCustomVideos(updated)
-        _videos.value = updated
+        val existingCustom = loadSavedCustomVideos().filter { existing -> uris.none { it == existing.uri } }
+        val updatedCustom = newItems + existingCustom
+        saveCustomVideos(updatedCustom)
+        val merged = (updatedCustom + _videos.value)
+            .distinctBy { it.uri.toString() }
+            .filter { !isDemoVideo(it) }
+            .sortedByDescending { it.dateAdded }
+        _videos.value = merged
     }
 
     companion object {

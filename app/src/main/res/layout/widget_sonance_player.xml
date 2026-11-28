@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg_dark"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingStart="12dp"
+    android:paddingEnd="8dp"
+    android:paddingTop="8dp"
+    android:paddingBottom="8dp">
+
+    <FrameLayout
+        android:id="@+id/widget_open_area_art"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:background="@drawable/widget_art_bg">
+
+        <ImageView
+            android:id="@+id/widget_album_art"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:padding="10dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_app_music_note"
+            android:contentDescription="Open Sonance Music" />
+    </FrameLayout>
+
+    <LinearLayout
+        android:id="@+id/widget_open_area_text"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:paddingStart="12dp"
+        android:paddingEnd="8dp">
+
+        <TextView
+            android:id="@+id/widget_brand"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="SONANCE"
+            android:textColor="#FF38BDF8"
+            android:textSize="9sp"
+            android:textStyle="bold"
+            android:letterSpacing="0.12"
+            android:maxLines="1" />
+
+        <TextView
+            android:id="@+id/widget_track_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Tap to play music"
+            android:textColor="#FFFFFFFF"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/widget_track_artist"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:ellipsize="end"
+            android:maxLines="1"
+            android:text="Offline Hi-Fi &amp; Equalizer"
+            android:textColor="#FF94A3B8"
+            android:textSize="11sp" />
+    </LinearLayout>
+
+    <ImageButton
+        android:id="@+id/widget_btn_prev"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:background="@android:color/transparent"
+        android:contentDescription="Previous track"
+        android:padding="12dp"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_notification_prev"
+        android:tint="#FFE2E8F0" />
+
+    <ImageButton
+        android:id="@+id/widget_btn_play_pause"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:background="@drawable/widget_play_btn_bg"
+        android:contentDescription="Play or pause"
+        android:padding="12dp"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_notification_play"
+        android:tint="#FF09090B" />
+
+    <ImageButton
+        android:id="@+id/widget_btn_next"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:background="@android:color/transparent"
+        android:contentDescription="Next track"
+        android:padding="12dp"
+        android:scaleType="centerInside"
+        android:src="@drawable/ic_notification_next"
+        android:tint="#FFE2E8F0" />
+
+</LinearLayout>

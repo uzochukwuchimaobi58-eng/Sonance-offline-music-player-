@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Music Player</string>
+    <string name="app_name">Sonance</string>
+    <string name="widget_description">Quick music controls and now playing bar</string>
     <string name="google_app_id">1:4528506733:android:sonancemusicplayer</string>
     <string name="gcm_defaultSenderId">4528506733</string>
     <string name="default_web_client_id">4528506733-318e2.apps.googleusercontent.com</string>

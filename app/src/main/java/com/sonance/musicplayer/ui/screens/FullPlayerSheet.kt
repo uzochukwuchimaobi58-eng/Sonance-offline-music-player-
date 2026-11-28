@@ -32,12 +32,16 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.sonance.musicplayer.data.LyricsRepository
 import com.sonance.musicplayer.data.LyricsState
+import com.sonance.musicplayer.model.PlayerTheme
 import com.sonance.musicplayer.model.RepeatMode
 import kotlinx.coroutines.launch
 import com.sonance.musicplayer.model.ThemeConfig
 import com.sonance.musicplayer.model.Track
 import com.sonance.musicplayer.model.TrendingAudioEffect
+import com.sonance.musicplayer.ui.components.AdMobBanner
+import com.sonance.musicplayer.ui.components.ThemeLogoIcon
 import com.sonance.musicplayer.ui.components.VisualizerWaveform
+import com.sonance.musicplayer.ui.components.WallpaperLogoIcon
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -72,6 +76,10 @@ fun FullPlayerSheet(
     onOpenQueue: () -> Unit,
     onOpenMusicTrim: (Track) -> Unit,
     isPro: Boolean = false,
+    admobEnabled: Boolean = true,
+    playerTheme: PlayerTheme = PlayerTheme.CLASSIC,
+    onOpenPlayerThemes: () -> Unit = {},
+    onOpenWallpapers: () -> Unit = {},
     onOpenProUpgrade: (() -> Unit)? = null
 ) {
     if (!isOpen || track == null) return
@@ -137,6 +145,55 @@ fun FullPlayerSheet(
             .fillMaxSize()
             .testTag("full_player_sheet")
     ) {
+        val uiState = PlayerThemeUiState(
+            track = track,
+            isPlaying = isPlaying,
+            currentPosMs = currentPosMs,
+            durationMs = durationMs,
+            repeatMode = repeatMode,
+            isShuffle = isShuffle,
+            lyricsState = lyricsState,
+            activeLineIndex = activeLineIndex,
+            showLyricsInline = centerMode == 1,
+            onToggleInlineLyrics = { centerMode = if (centerMode == 1) 0 else 1 },
+            onClose = onClose,
+            onTogglePlay = onTogglePlay,
+            onPrev = onPrev,
+            onNext = onNext,
+            onSeek = onSeek,
+            onToggleRepeat = onToggleRepeat,
+            onToggleShuffle = onToggleShuffle,
+            onToggleFavorite = onToggleFavorite,
+            onOpenEqualizer = onOpenEqualizer,
+            onOpenLyrics = onOpenLyrics,
+            onOpenQueue = onOpenQueue,
+            onOpenMusicTrim = onOpenMusicTrim,
+            onOpenPlayerThemes = onOpenPlayerThemes,
+            onOpenWallpapers = onOpenWallpapers,
+            onRetryLyrics = { fetchLyricsForCurrentTrack() }
+        )
+
+        Column(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                if (playerTheme != PlayerTheme.CLASSIC) {
+                    when (playerTheme) {
+                        PlayerTheme.PALM_DUSK -> PalmDuskPlayerLayout(uiState)
+                        PlayerTheme.EMERALD_ARC -> EmeraldArcPlayerLayout(uiState)
+                        PlayerTheme.STUDIO_PIANO -> StudioPianoPlayerLayout(uiState)
+                        PlayerTheme.MONOCHROME_GLASS -> MonochromeGlassPlayerLayout(uiState)
+                        PlayerTheme.MOUNTAIN_TAUPE -> MountainTaupePlayerLayout(uiState)
+                        PlayerTheme.COBALT_BLOSSOM -> CobaltBlossomPlayerLayout(uiState)
+                        PlayerTheme.SUNSET_PILL -> SunsetPillPlayerLayout(uiState)
+                        PlayerTheme.AUTUMN_GLASS -> AutumnGlassPlayerLayout(uiState)
+                        PlayerTheme.ALPINE_OLIVE -> AlpineOlivePlayerLayout(uiState)
+                        PlayerTheme.TAUPE_ASYMMETRIC -> TaupeAsymmetricPlayerLayout(uiState)
+                        PlayerTheme.LIQUID_CHROME -> LiquidChromePlayerLayout(uiState)
+                        PlayerTheme.BLUSH_ARCH -> BlushArchPlayerLayout(uiState)
+                        PlayerTheme.SYNTHWAVE_RING -> SynthwaveRingPlayerLayout(uiState)
+                        PlayerTheme.PAMPAS_CREAM -> PampasCreamPlayerLayout(uiState)
+                        PlayerTheme.CLASSIC -> {}
+                    }
+                } else {
         Box(modifier = Modifier.fillMaxSize()) {
             if (customWallpaperUri != null) {
                 AsyncImage(
@@ -162,7 +219,6 @@ fun FullPlayerSheet(
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
-                    .navigationBarsPadding()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -276,6 +332,16 @@ fun FullPlayerSheet(
                             modifier = Modifier.size(20.dp)
                         )
                     }
+
+                    // Circled Position #1 on Now Playing: Exclusive Wallpaper Logo Icon at top-right
+                    WallpaperLogoIcon(
+                        onClick = onOpenWallpapers,
+                        tint = theme.textPrimary,
+                        accentTint = theme.accentColor,
+                        containerBg = theme.textPrimary.copy(alpha = 0.08f),
+                        borderColor = theme.textPrimary.copy(alpha = 0.24f),
+                        tag = "btn_now_playing_wallpaper_logo"
+                    )
                 }
             }
 
@@ -507,20 +573,34 @@ fun FullPlayerSheet(
                     )
                 }
 
-                var isFavLocal by remember(track.id, track.isFavorite) { mutableStateOf(track.isFavorite) }
-                IconButton(
-                    onClick = {
-                        isFavLocal = !isFavLocal
-                        onToggleFavorite(track.id)
-                    },
-                    modifier = Modifier.testTag("btn_full_favorite")
-                ) {
-                    Icon(
-                        imageVector = if (isFavLocal) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                        contentDescription = "Favorite",
-                        tint = if (isFavLocal) Color(0xFFF43F5E) else theme.textSecondary,
-                        modifier = Modifier.size(28.dp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Circled Position #2 on Now Playing: Exclusive Theme Logo Icon immediately left of Heart
+                    ThemeLogoIcon(
+                        onClick = onOpenPlayerThemes,
+                        tint = theme.textPrimary,
+                        accentTint = theme.accentColor,
+                        containerBg = theme.textPrimary.copy(alpha = 0.08f),
+                        borderColor = theme.textPrimary.copy(alpha = 0.24f),
+                        tag = "btn_now_playing_theme_logo"
                     )
+
+                    var isFavLocal by remember(track.id, track.isFavorite) { mutableStateOf(track.isFavorite) }
+                    IconButton(
+                        onClick = {
+                            isFavLocal = !isFavLocal
+                            onToggleFavorite(track.id)
+                        },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("btn_full_favorite")
+                    ) {
+                        Icon(
+                            imageVector = if (isFavLocal) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                            contentDescription = "Favorite",
+                            tint = if (isFavLocal) Color(0xFFF43F5E) else theme.textSecondary,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
                 }
             }
 
@@ -840,6 +920,17 @@ fun FullPlayerSheet(
             }
         }
     }
+    }
+            }
+
+            AdMobBanner(
+                isPro = isPro,
+                admobEnabled = admobEnabled,
+                onOpenProUpgrade = { onOpenProUpgrade?.invoke() },
+                theme = theme,
+                modifier = Modifier.navigationBarsPadding()
+            )
+        }
     }
 
     // Speed Dialog

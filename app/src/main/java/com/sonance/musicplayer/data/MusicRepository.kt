@@ -20,6 +20,7 @@ import com.sonance.musicplayer.model.AppTheme
 import com.sonance.musicplayer.model.EqPreset
 import com.sonance.musicplayer.model.EqualizerSettings
 import com.sonance.musicplayer.model.PlayerSettings
+import com.sonance.musicplayer.model.PlayerTheme
 import com.sonance.musicplayer.model.Playlist
 import com.sonance.musicplayer.model.Track
 import com.sonance.musicplayer.model.UserProfile
@@ -325,6 +326,9 @@ class MusicRepository(private val context: Context) {
     private val _currentTheme = MutableStateFlow(AppTheme.DARK_AMOLED)
     val currentTheme: StateFlow<AppTheme> = _currentTheme.asStateFlow()
 
+    private val _playerTheme = MutableStateFlow(PlayerTheme.CLASSIC)
+    val playerTheme: StateFlow<PlayerTheme> = _playerTheme.asStateFlow()
+
     private val _unlockedThemeIds = MutableStateFlow<Set<String>>(emptySet())
     val unlockedThemeIds: StateFlow<Set<String>> = _unlockedThemeIds.asStateFlow()
 
@@ -383,6 +387,7 @@ class MusicRepository(private val context: Context) {
     val playlistsFlow: StateFlow<List<Playlist>> get() = playlists
     val settingsFlow: StateFlow<PlayerSettings> get() = settings
     val themeFlow: StateFlow<AppTheme> get() = currentTheme
+    val playerThemeFlow: StateFlow<PlayerTheme> get() = playerTheme
     val unlockedThemeIdsFlow: StateFlow<Set<String>> get() = unlockedThemeIds
     val customWallpaperUriFlow: StateFlow<String?> get() = customWallpaperUri
     val equalizerFlow: StateFlow<EqualizerSettings> get() = equalizerSettings
@@ -391,6 +396,10 @@ class MusicRepository(private val context: Context) {
     val userProfileFlow: StateFlow<UserProfile> get() = userProfile
 
     fun saveTheme(theme: AppTheme) = setTheme(theme)
+    fun setPlayerTheme(playerTheme: PlayerTheme) {
+        _playerTheme.value = playerTheme
+        prefs.edit().putString("player_theme", playerTheme.idStr).apply()
+    }
     fun setCustomWallpaperUri(uri: String?) {
         _customWallpaperUri.value = uri
         prefs.edit().putString("custom_wallpaper_uri", uri).apply()
@@ -401,7 +410,8 @@ class MusicRepository(private val context: Context) {
         prefs.edit().putStringSet("unlocked_themes", updated).apply()
     }
     fun isThemeUnlocked(theme: AppTheme, isPro: Boolean): Boolean {
-        return !theme.isProOnly || isPro || _unlockedThemeIds.value.contains(theme.idStr)
+        // All app wallpapers are unlocked for free for every user
+        return true
     }
     fun updateTrackDuration(trackId: String, durationSec: Long) {
         val current = _tracks.value
@@ -685,6 +695,8 @@ class MusicRepository(private val context: Context) {
                 AppTheme.entries.find { it.idStr == themeStr } ?: AppTheme.DARK_AMOLED
             }
             _currentTheme.value = matchingTheme
+            val playerThemeStr = prefs.getString("player_theme", PlayerTheme.CLASSIC.idStr)
+            _playerTheme.value = PlayerTheme.fromId(playerThemeStr)
             val savedUnlocked = prefs.getStringSet("unlocked_themes", emptySet()) ?: emptySet()
             _unlockedThemeIds.value = savedUnlocked
             _customWallpaperUri.value = prefs.getString("custom_wallpaper_uri", null)

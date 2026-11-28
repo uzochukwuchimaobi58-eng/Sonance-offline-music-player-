@@ -47,6 +47,7 @@ import com.sonance.musicplayer.model.RemoteBackendSettings
 import com.sonance.musicplayer.model.ThemeConfig
 import com.sonance.musicplayer.model.Track
 import com.sonance.musicplayer.model.UserProfile
+import com.sonance.musicplayer.ui.components.AdMobBanner
 import com.sonance.musicplayer.ui.components.FirebaseConsoleGuideDialog
 import com.sonance.musicplayer.ui.components.FirebaseLiveBackendEditorDialog
 import kotlinx.coroutines.delay
@@ -70,7 +71,8 @@ fun SettingsDialog(
     onSetDevProState: (Boolean) -> Unit = {},
     onOpenThemes: () -> Unit = {},
     theme: ThemeConfig,
-    customWallpaperUri: String? = null
+    customWallpaperUri: String? = null,
+    admobEnabled: Boolean = true
 ) {
     if (!isOpen) return
 
@@ -212,7 +214,8 @@ fun SettingsDialog(
                 // Settings List
                 Column(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .weight(1f)
+                        .fillMaxWidth()
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 8.dp)
                 ) {
@@ -483,7 +486,7 @@ fun SettingsDialog(
                     )
 
                     SettingSwitchItem(
-                        title = "Allow others playing music while Music Player playing",
+                        title = "Allow others playing music while Sonance plays",
                         subtitle = "Mix audio or ignore audio focus losses",
                         checked = settings.allowOthersPlaying,
                         onCheckedChange = { onUpdateSettings(settings.copy(allowOthersPlaying = it)) },
@@ -746,8 +749,15 @@ fun SettingsDialog(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(48.dp))
+                    Spacer(modifier = Modifier.height(24.dp))
                 }
+
+                AdMobBanner(
+                    isPro = userSubscription.isPro,
+                    admobEnabled = admobEnabled,
+                    onOpenProUpgrade = onOpenProUpgrade,
+                    theme = theme
+                )
             }
         }
     }

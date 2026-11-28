@@ -1,16 +1,13 @@
 package com.sonance.musicplayer.ui.screens
 
-import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.util.Log
-import androidx.core.content.ContextCompat
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.core.view.WindowCompat
@@ -37,7 +34,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -92,7 +91,9 @@ fun VideoPlayerScreen(
     onPauseMusic: () -> Unit,
     isPro: Boolean = false,
     admobEnabled: Boolean = true,
-    onOpenProUpgrade: () -> Unit = {}
+    onOpenProUpgrade: () -> Unit = {},
+    externalSearchQuery: String = "",
+    onFullscreenChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -109,7 +110,11 @@ fun VideoPlayerScreen(
     var detailsVideo by remember { mutableStateOf<VideoItem?>(null) }
     var isConverterOpen by remember { mutableStateOf(false) }
     var convertingVideo by remember { mutableStateOf<VideoItem?>(null) }
-    var videoSearchQuery by remember { mutableStateOf("") }
+    var selectedFolder by remember { mutableStateOf<String?>(null) }
+    var sortMode by remember { mutableStateOf("newest") }
+    var showFolderMenu by remember { mutableStateOf(false) }
+    var showSortMenu by remember { mutableStateOf(false) }
+    var showHeaderToolsMenu by remember { mutableStateOf(false) }
 
     // Interstitial ad states for Video Tools
     var showInterstitialAd by remember { mutableStateOf(false) }
@@ -250,6 +255,7 @@ fun VideoPlayerScreen(
         exoPlayer.addListener(listener)
 
         onDispose {
+            onFullscreenChanged(false)
             exoPlayer.removeListener(listener)
             exoPlayer.stop()
             exoPlayer.release()
@@ -262,6 +268,7 @@ fun VideoPlayerScreen(
 
     // Fullscreen Orientation & System Insets handling (no orientation restrictions for large screen / Android 16 compatibility)
     LaunchedEffect(isFullscreen, autoRotateMode) {
+        onFullscreenChanged(isFullscreen)
         val window = activity?.window
         if (isFullscreen) {
             activity?.requestedOrientation = when (autoRotateMode) {
@@ -306,19 +313,19 @@ fun VideoPlayerScreen(
         contract = ActivityResultContracts.PickMultipleVisualMedia()
     ) { uris: List<Uri> ->
         if (uris.isNotEmpty()) {
-            uris.forEach { uri ->
-                try {
-                    context.contentResolver.takePersistableUriPermission(
-                        uri,
-                        Intent.FLAG_GRANT_READ_URI_PERMISSION
-                    )
-                } catch (e: Exception) {
-                    Log.w("VideoPlayerScreen", "Persistable permission notice", e)
-                }
-            }
-            videoRepo.addCustomVideos(uris)
             scope.launch {
-                delay(300)
+                uris.forEach { uri ->
+                    try {
+                        context.contentResolver.takePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    } catch (e: Exception) {
+                        Log.w("VideoPlayerScreen", "Persistable permission notice", e)
+                    }
+                }
+                videoRepo.addCustomVideos(uris)
+                delay(200)
                 playVideoAtIndex(0)
             }
         }
@@ -352,21 +359,12 @@ fun VideoPlayerScreen(
         String.format("%02d:%02d", m, s)
     }
 
-    // Root Container with active theme
+    // Root Container (transparent in portrait so MainActivity wallpaper shows identically to Image 2)
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(theme.bgCanvas)
+            .background(if (isFullscreen) Color.Black else Color.Transparent)
     ) {
-        if (!isFullscreen && theme.coverDrawableRes != null) {
-            Image(
-                painter = painterResource(id = theme.coverDrawableRes),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-            Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.58f)))
-        }
         if (isFullscreen) {
             // ================= FULLSCREEN THEATER MODE =================
             Box(
@@ -908,654 +906,492 @@ fun VideoPlayerScreen(
                 }
             }
         } else {
-            // ================= PORTRAIT INTEGRATED VIEW =================
-            // Video player at top + Active tools bar + All videos list clearly showing below
+            // ================= CLEAN PORTRAIT VIDEO LIST (Exact Image 2 Design) =================
+            val folderNames = remember(videos) {
+                videos.mapNotNull { v ->
+                    val p = v.path
+                    if (p.contains("/")) p.substringBeforeLast('/').substringAfterLast('/').takeIf { it.isNotBlank() }
+                    else null
+                }.distinct().sorted()
+            }
+
+            val filteredVideos = remember(videos, externalSearchQuery, selectedFolder, sortMode) {
+                val q = externalSearchQuery.trim()
+                val folderFiltered = videos.filter { v ->
+                    val matchesSearch = q.isEmpty() || v.title.contains(q, ignoreCase = true)
+                    val folder = v.path.substringBeforeLast('/', "").substringAfterLast('/', "")
+                    val matchesFolder = selectedFolder == null || folder.equals(selectedFolder, ignoreCase = true)
+                    matchesSearch && matchesFolder
+                }
+                when (sortMode) {
+                    "title" -> folderFiltered.sortedBy { it.title.lowercase() }
+                    "size" -> folderFiltered.sortedByDescending { it.sizeBytes }
+                    "duration" -> folderFiltered.sortedByDescending { it.durationMs }
+                    else -> folderFiltered
+                }
+            }
+
             Column(
                 modifier = Modifier
                     .fillMaxSize()
                     .imePadding()
             ) {
-                // Top Screen Navigation Bar
+                // Sub-Header Row: "275 Videos" on left + 4 clean action icons on right
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.08f))
-                            .testTag("btn_video_back")
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = Color.White
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.width(12.dp))
-
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(theme.accentColor)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "VIDEO STUDIO",
-                                color = theme.accentColor,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 1.2.sp
-                            )
-                        }
                         Text(
-                            text = "My Videos (${videos.size})",
-                            color = theme.textPrimary,
+                            text = "${filteredVideos.size} Videos",
+                            color = Color.White,
                             fontSize = 18.sp,
-                            fontWeight = FontWeight.ExtraBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
-                    }
-
-                    // Import Video Button (Google Play Photo Picker)
-                    IconButton(
-                        onClick = {
-                            videoPickerLauncher.launch(
-                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                            )
-                        },
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(theme.accentColor.copy(alpha = 0.2f))
-                            .border(1.dp, theme.accentColor.copy(alpha = 0.5f), CircleShape)
-                            .testTag("btn_import_video")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = "Import Video",
-                            tint = theme.accentColor
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.width(8.dp))
-
-                    // Refresh / Scan Button
-                    IconButton(
-                        onClick = {
-                            scope.launch {
-                                videoRepo.scanDeviceVideos()
-                                showToastBadge("Scanned device: ${videos.size} videos available")
-                            }
-                        },
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.08f))
-                            .testTag("btn_rescan_videos")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Refresh,
-                            contentDescription = "Scan Videos",
-                            tint = Color.White
-                        )
-                    }
-                }
-
-
-
-                // ==========================================
-                // QUICK TOOLS RACK (Video Converter, Trimming, Cutter, to MP3, Loop, Speed, Details)
-                // ==========================================
-                LazyRow(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    item {
-                        VideoToolActionChip(
-                            icon = Icons.Default.Transform,
-                            label = "Video Converter",
-                            color = Color(0xFF22C55E),
-                            onClick = {
-                                runWithInterstitial {
-                                    convertingVideo = activeVideo ?: videos.firstOrNull()
-                                    isConverterOpen = true
-                                }
-                            }
-                        )
-                    }
-                    item {
-                        VideoToolActionChip(
-                            icon = Icons.Default.ContentCut,
-                            label = "Video Trimming",
-                            color = Color(0xFF38BDF8),
-                            onClick = {
-                                val target = activeVideo ?: videos.firstOrNull()
-                                if (target != null) {
-                                    runWithInterstitial { trimmingVideo = target }
-                                } else {
-                                    showToastBadge("Please import or select a video to trim")
-                                }
-                            }
-                        )
-                    }
-                    item {
-                        VideoToolActionChip(
-                            icon = Icons.Default.Straighten,
-                            label = "Video Cutter",
-                            color = Color(0xFFF59E0B),
-                            onClick = {
-                                val target = activeVideo ?: videos.firstOrNull()
-                                if (target != null) {
-                                    runWithInterstitial { trimmingVideo = target }
-                                } else {
-                                    showToastBadge("Please import or select a video to cut")
-                                }
-                            }
-                        )
-                    }
-                    item {
-                        VideoToolActionChip(
-                            icon = Icons.Default.MusicNote,
-                            label = "Video to MP3",
-                            color = Color(0xFFA855F7),
-                            onClick = {
-                                runWithInterstitial {
-                                    convertingVideo = activeVideo ?: videos.firstOrNull()
-                                    isConverterOpen = true
-                                }
-                            }
-                        )
-                    }
-                    item {
-                        VideoToolActionChip(
-                            icon = Icons.Default.RepeatOne,
-                            label = if (globalLooping) "Looping Active" else "Loop Video",
-                            color = if (globalLooping) Color(0xFF22C55E) else Color(0xFFEC4899),
-                            isActive = globalLooping,
-                            onClick = {
-                                val target = activeVideo ?: videos.firstOrNull()
-                                if (target != null) {
-                                    globalVideoManager.startLoopingVideo(target)
-                                    showToastBadge("Looping across app: ${target.title}")
-                                } else {
-                                    showToastBadge("Please select a video to loop")
-                                }
-                            }
-                        )
-                    }
-                    item {
-                        VideoToolActionChip(
-                            icon = Icons.Default.Speed,
-                            label = "Speed (${playbackSpeed}x)",
-                            color = Color(0xFF10B981),
-                            onClick = {
-                                playbackSpeed = when (playbackSpeed) {
-                                    1.0f -> 1.25f
-                                    1.25f -> 1.5f
-                                    1.5f -> 2.0f
-                                    2.0f -> 0.5f
-                                    0.5f -> 0.75f
-                                    else -> 1.0f
-                                }
-                                exoPlayer.setPlaybackSpeed(playbackSpeed)
-                                showToastBadge("Playback Speed: ${playbackSpeed}x")
-                            }
-                        )
-                    }
-                    item {
-                        VideoToolActionChip(
-                            icon = Icons.Default.Info,
-                            label = "Video Details",
-                            color = Color(0xFF94A3B8),
-                            onClick = {
-                                val target = activeVideo ?: videos.firstOrNull()
-                                if (target != null) {
-                                    detailsVideo = target
-                                } else {
-                                    showToastBadge("No video selected")
-                                }
-                            }
-                        )
-                    }
-                }
-
-                // ==========================================
-                // SEARCH BAR FOR VIDEOS
-                // ==========================================
-                OutlinedTextField(
-                    value = videoSearchQuery,
-                    onValueChange = { videoSearchQuery = it },
-                    placeholder = {
-                        Text("Search videos...", color = Color(0xFF8E8E93), fontSize = 13.sp)
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = "Search videos",
-                            tint = Color(0xFF22C55E),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    },
-                    trailingIcon = {
-                        if (videoSearchQuery.isNotEmpty()) {
-                            IconButton(onClick = { videoSearchQuery = "" }, modifier = Modifier.size(24.dp)) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Clear search",
-                                    tint = Color(0xFF8E8E93),
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = Color(0xFF181B22),
-                        unfocusedContainerColor = Color(0xFF14161E),
-                        focusedBorderColor = Color(0xFF22C55E),
-                        unfocusedBorderColor = Color.White.copy(alpha = 0.12f),
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 4.dp)
-                        .testTag("input_search_videos")
-                )
-
-                Spacer(modifier = Modifier.height(4.dp))
-
-                // Embedded Responsive Video Player (16:9 frame) - Only displays when user selects a video
-                if (hasSelectedVideo && activeVideo != null) {
-                    Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(230.dp)
-                        .background(Color.Black)
-                        .pointerInput(Unit) {
-                            detectTapGestures(onTap = { showControls = !showControls })
-                        }
-                ) {
-                    AndroidView(
-                        factory = { ctx ->
-                            PlayerView(ctx).apply {
-                                player = exoPlayer
-                                useController = false
-                                this.resizeMode = resizeMode
-                                setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
-                                layoutParams = FrameLayout.LayoutParams(
-                                    ViewGroup.LayoutParams.MATCH_PARENT,
-                                    ViewGroup.LayoutParams.MATCH_PARENT
-                                )
-                            }
-                        },
-                        update = { view ->
-                            if (view.player != exoPlayer) view.player = exoPlayer
-                            view.resizeMode = resizeMode
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
-
-                    // Banner feedback
-                    bannerMessage?.let { msg ->
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopCenter)
-                                .padding(top = 10.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(Color.Black.copy(alpha = 0.85f))
-                                .border(1.dp, Color(0xFF22C55E), RoundedCornerShape(8.dp))
-                                .padding(horizontal = 12.dp, vertical = 4.dp)
-                        ) {
-                            Text(text = msg, color = Color(0xFF22C55E), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-
-                    // Embedded Controls Overlay
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = showControls,
-                        enter = fadeIn(),
-                        exit = fadeOut(),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(Color.Black.copy(alpha = 0.5f))
-                        ) {
-                            // Top overlay row
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .align(Alignment.TopCenter)
-                                    .padding(8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .background(Color.Black.copy(alpha = 0.65f))
-                                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                                ) {
-                                    Text(
-                                        text = "${activeVideo?.resolution ?: "HD"} • $screenSizeLabel",
-                                        color = Color(0xFF22C55E),
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-
-                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    // Screen Size Toggle
-                                    IconButton(
-                                        onClick = {
-                                            when (resizeMode) {
-                                                AspectRatioFrameLayout.RESIZE_MODE_FIT -> {
-                                                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-                                                    screenSizeLabel = "Zoom (Full)"
-                                                    showToastBadge("Screen: Zoom (Full)")
-                                                }
-                                                AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> {
-                                                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
-                                                    screenSizeLabel = "Stretch (Fill)"
-                                                    showToastBadge("Screen: Stretch (Fill)")
-                                                }
-                                                else -> {
-                                                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                                                    screenSizeLabel = "Fit (16:9)"
-                                                    showToastBadge("Screen: Fit (16:9)")
-                                                }
-                                            }
-                                        },
-                                        modifier = Modifier
-                                            .size(32.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.Black.copy(alpha = 0.6f))
-                                    ) {
-                                        Icon(Icons.Default.AspectRatio, contentDescription = "Screen size", tint = Color(0xFF22C55E), modifier = Modifier.size(17.dp))
-                                    }
-
-                                    // Auto Rotate Toggle
-                                    IconButton(
-                                        onClick = {
-                                            autoRotateMode = (autoRotateMode + 1) % 2
-                                            isFullscreen = true
-                                            showToastBadge(
-                                                if (autoRotateMode == 0) "Auto-Rotate: Sensor (Dynamic)"
-                                                else "Auto-Rotate: System Preference"
-                                            )
-                                        },
-                                        modifier = Modifier
-                                            .size(32.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.Black.copy(alpha = 0.6f))
-                                    ) {
-                                        Icon(Icons.Default.ScreenRotation, contentDescription = "Auto rotate", tint = Color.White, modifier = Modifier.size(17.dp))
-                                    }
-
-                                    // Fullscreen Button
-                                    IconButton(
-                                        onClick = { isFullscreen = true },
-                                        modifier = Modifier
-                                            .size(32.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.Black.copy(alpha = 0.6f))
-                                    ) {
-                                        Icon(Icons.Default.Fullscreen, contentDescription = "Fullscreen", tint = Color.White, modifier = Modifier.size(18.dp))
-                                    }
-
-                                    // Close Player Button
-                                    IconButton(
-                                        onClick = {
-                                            exoPlayer.pause()
-                                            hasSelectedVideo = false
-                                        },
-                                        modifier = Modifier
-                                            .size(32.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.Black.copy(alpha = 0.6f))
-                                    ) {
-                                        Icon(Icons.Default.Close, contentDescription = "Close player", tint = Color.White, modifier = Modifier.size(18.dp))
-                                    }
-                                }
-                            }
-
-                            // Center Play / Skip
-                            Row(
-                                modifier = Modifier.align(Alignment.Center),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(24.dp)
-                            ) {
-                                IconButton(
-                                    onClick = { playPreviousVideo() },
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.6f))
-                                ) {
-                                    Icon(Icons.Default.SkipPrevious, contentDescription = "Prev", tint = Color.White, modifier = Modifier.size(24.dp))
-                                }
-
-                                Box(
-                                    modifier = Modifier
-                                        .size(56.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFF22C55E))
-                                        .clickable {
-                                            if (isPlaying) exoPlayer.pause() else exoPlayer.play()
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                        contentDescription = if (isPlaying) "Pause" else "Play",
-                                        tint = Color.Black,
-                                        modifier = Modifier.size(34.dp)
-                                    )
-                                }
-
-                                IconButton(
-                                    onClick = { playNextVideo() },
-                                    modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.Black.copy(alpha = 0.6f))
-                                ) {
-                                    Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = Color.White, modifier = Modifier.size(24.dp))
-                                }
-                            }
-
-                            // Bottom embedded progress slider
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .align(Alignment.BottomCenter)
-                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                        if (selectedFolder != null) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                onClick = { selectedFolder = null },
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color.White.copy(alpha = 0.16f)
                             ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(text = formatTime(currentPositionMs), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                    Text(text = formatTime(durationMs), color = Color(0xFFA1A1AA), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    Text(
+                                        text = selectedFolder!!,
+                                        color = Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Clear folder filter",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(12.dp)
+                                    )
                                 }
-                                Slider(
-                                    value = if (durationMs > 0) currentPositionMs.toFloat() / durationMs.toFloat() else 0f,
-                                    onValueChange = { frac ->
-                                        val target = (frac * durationMs).toLong()
-                                        currentPositionMs = target
-                                        exoPlayer.seekTo(target)
-                                    },
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = Color(0xFF22C55E),
-                                        activeTrackColor = Color(0xFF22C55E)
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(20.dp)
-                                )
                             }
                         }
                     }
-                }
 
-                // Currently Playing Video Info Bar (Only displays when a video is selected and playing)
-                activeVideo?.let { curVideo ->
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        color = Color(0xFF10131B)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Row(
+                        // 1. Floating / PiP Video Toggle or Video Import
+                        IconButton(
+                            onClick = {
+                                val target = activeVideo ?: filteredVideos.firstOrNull()
+                                if (globalLooping) {
+                                    globalVideoManager.dismissFloating()
+                                    showToastBadge("Floating video closed")
+                                } else if (target != null) {
+                                    onPauseMusic()
+                                    globalVideoManager.startLoopingVideo(target)
+                                    showToastBadge("Floating video: ${target.title}")
+                                } else {
+                                    videoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                    )
+                                }
+                            },
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                                .size(40.dp)
+                                .testTag("btn_video_pip_toggle")
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = curVideo.title,
-                                    color = Color.White,
-                                    fontSize = 14.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${curVideo.resolution} • ${curVideo.formattedDuration} • Offline",
-                                    color = Color(0xFF22C55E),
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Medium
+                            Icon(
+                                imageVector = Icons.Default.PictureInPictureAlt,
+                                contentDescription = "Floating Video Mode",
+                                tint = if (globalLooping) theme.accentColor else Color.White,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+
+                        // 2. Folder Filter Menu
+                        Box {
+                            IconButton(
+                                onClick = { showFolderMenu = true },
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .testTag("btn_video_folder_filter")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Folder,
+                                    contentDescription = "Filter by folder",
+                                    tint = if (selectedFolder != null) theme.accentColor else Color.White,
+                                    modifier = Modifier.size(21.dp)
                                 )
                             }
-
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                IconButton(
-                                    onClick = { isFullscreen = true },
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFF22C55E).copy(alpha = 0.15f))
-                                ) {
-                                    Icon(Icons.Default.Fullscreen, contentDescription = "Fullscreen", tint = Color(0xFF22C55E), modifier = Modifier.size(20.dp))
-                                }
-
-                                IconButton(
-                                    onClick = {
-                                        exoPlayer.pause()
-                                        hasSelectedVideo = false
+                            DropdownMenu(
+                                expanded = showFolderMenu,
+                                onDismissRequest = { showFolderMenu = false },
+                                modifier = Modifier.background(Color(0xFF161922))
+                            ) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            "All Folders (${videos.size})",
+                                            color = if (selectedFolder == null) theme.accentColor else Color.White
+                                        )
                                     },
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.08f))
-                                ) {
-                                    Icon(Icons.Default.Close, contentDescription = "Close player", tint = Color.White, modifier = Modifier.size(18.dp))
+                                    onClick = {
+                                        selectedFolder = null
+                                        showFolderMenu = false
+                                    }
+                                )
+                                folderNames.forEach { folderName ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                folderName,
+                                                color = if (selectedFolder == folderName) theme.accentColor else Color.White
+                                            )
+                                        },
+                                        onClick = {
+                                            selectedFolder = folderName
+                                            showFolderMenu = false
+                                        }
+                                    )
                                 }
+                            }
+                        }
+
+                        // 3. Sort Order Menu
+                        Box {
+                            IconButton(
+                                onClick = { showSortMenu = true },
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .testTag("btn_video_sort")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.SwapVert,
+                                    contentDescription = "Sort videos",
+                                    tint = if (sortMode != "newest") theme.accentColor else Color.White,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showSortMenu,
+                                onDismissRequest = { showSortMenu = false },
+                                modifier = Modifier.background(Color(0xFF161922))
+                            ) {
+                                listOf(
+                                    "newest" to "Newest First",
+                                    "title" to "Title (A–Z)",
+                                    "size" to "Largest Size",
+                                    "duration" to "Longest Duration"
+                                ).forEach { (key, label) ->
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                label,
+                                                color = if (sortMode == key) theme.accentColor else Color.White
+                                            )
+                                        },
+                                        onClick = {
+                                            sortMode = key
+                                            showSortMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+
+                        // 4. Video Studio Tools & Scan Menu
+                        Box {
+                            IconButton(
+                                onClick = { showHeaderToolsMenu = true },
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .testTag("btn_video_tools_menu")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.PlaylistPlay,
+                                    contentDescription = "Video Tools & Options",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showHeaderToolsMenu,
+                                onDismissRequest = { showHeaderToolsMenu = false },
+                                modifier = Modifier.background(Color(0xFF161922))
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Import Videos", color = Color.White) },
+                                    leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, tint = theme.accentColor) },
+                                    onClick = {
+                                        showHeaderToolsMenu = false
+                                        videoPickerLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                        )
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Rescan Device", color = Color.White) },
+                                    leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null, tint = theme.accentColor) },
+                                    onClick = {
+                                        showHeaderToolsMenu = false
+                                        scope.launch {
+                                            videoRepo.scanDeviceVideos()
+                                            showToastBadge("Scanned device: ${videos.size} videos")
+                                        }
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Video Cutter / Trim", color = Color.White) },
+                                    leadingIcon = { Icon(Icons.Default.ContentCut, contentDescription = null, tint = Color(0xFF38BDF8)) },
+                                    onClick = {
+                                        showHeaderToolsMenu = false
+                                        val target = activeVideo ?: filteredVideos.firstOrNull()
+                                        if (target != null) runWithInterstitial { trimmingVideo = target }
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Video Converter / to MP3", color = Color.White) },
+                                    leadingIcon = { Icon(Icons.Default.Transform, contentDescription = null, tint = Color(0xFFA855F7)) },
+                                    onClick = {
+                                        showHeaderToolsMenu = false
+                                        runWithInterstitial {
+                                            convertingVideo = activeVideo ?: filteredVideos.firstOrNull()
+                                            isConverterOpen = true
+                                        }
+                                    }
+                                )
                             }
                         }
                     }
                 }
-            } else if (videos.isNotEmpty()) {
-                    val previewVideo = videos[0]
+
+                // Embedded Responsive Video Player (Only shows when user taps a video)
+                if (hasSelectedVideo && activeVideo != null) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 6.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(
-                                Brush.horizontalGradient(
-                                    listOf(Color(0xFF1E293B), Color(0xFF0F172A))
-                                )
-                            )
-                            .border(1.2.dp, Color(0xFF22C55E).copy(alpha = 0.5f), RoundedCornerShape(14.dp))
-                            .clickable { playVideoAtIndex(0) }
-                            .testTag("card_video_hero_play")
+                            .height(220.dp)
+                            .background(Color.Black)
+                            .pointerInput(Unit) {
+                                detectTapGestures(onTap = { showControls = !showControls })
+                            }
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Surface(
-                                    shape = RoundedCornerShape(4.dp),
-                                    color = Color(0xFF22C55E).copy(alpha = 0.2f),
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF22C55E).copy(alpha = 0.5f))
-                                ) {
-                                    Text(
-                                        text = "READY TO PLAY",
-                                        color = Color(0xFF22C55E),
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        AndroidView(
+                            factory = { ctx ->
+                                PlayerView(ctx).apply {
+                                    player = exoPlayer
+                                    useController = false
+                                    this.resizeMode = resizeMode
+                                    setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                    layoutParams = FrameLayout.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
                                     )
                                 }
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = previewVideo.title,
-                                    color = Color.White,
-                                    fontSize = 14.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "${previewVideo.resolution} • ${previewVideo.formattedDuration} • Tap to start playback",
-                                    color = Color(0xFFA1A1AA),
-                                    fontSize = 12.sp
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
+                            },
+                            update = { pv ->
+                                if (pv.player != exoPlayer) pv.player = exoPlayer
+                                pv.resizeMode = resizeMode
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+
+                        bannerMessage?.let { msg ->
                             Box(
                                 modifier = Modifier
-                                    .size(46.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF22C55E)),
-                                contentAlignment = Alignment.Center
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = 10.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(Color.Black.copy(alpha = 0.85f))
+                                    .border(1.dp, Color(0xFF22C55E), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 12.dp, vertical = 4.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Default.PlayArrow,
-                                    contentDescription = "Play Video",
-                                    tint = Color.Black,
-                                    modifier = Modifier.size(28.dp)
-                                )
+                                Text(text = msg, color = Color(0xFF22C55E), fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = showControls,
+                            enter = fadeIn(),
+                            exit = fadeOut(),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.45f))
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .align(Alignment.TopCenter)
+                                        .padding(8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = activeVideo.title,
+                                        color = Color.White,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .padding(end = 8.dp)
+                                    )
+
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        IconButton(
+                                            onClick = {
+                                                when (resizeMode) {
+                                                    AspectRatioFrameLayout.RESIZE_MODE_FIT -> {
+                                                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                                        screenSizeLabel = "Zoom (Full)"
+                                                    }
+                                                    AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> {
+                                                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FILL
+                                                        screenSizeLabel = "Stretch (Fill)"
+                                                    }
+                                                    else -> {
+                                                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                                        screenSizeLabel = "Fit (16:9)"
+                                                    }
+                                                }
+                                            },
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.Black.copy(alpha = 0.6f))
+                                        ) {
+                                            Icon(Icons.Default.AspectRatio, contentDescription = "Screen size", tint = Color(0xFF22C55E), modifier = Modifier.size(17.dp))
+                                        }
+
+                                        IconButton(
+                                            onClick = { isFullscreen = true },
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.Black.copy(alpha = 0.6f))
+                                        ) {
+                                            Icon(Icons.Default.Fullscreen, contentDescription = "Fullscreen", tint = Color.White, modifier = Modifier.size(18.dp))
+                                        }
+
+                                        IconButton(
+                                            onClick = {
+                                                exoPlayer.pause()
+                                                hasSelectedVideo = false
+                                            },
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.Black.copy(alpha = 0.6f))
+                                        ) {
+                                            Icon(Icons.Default.Close, contentDescription = "Close player", tint = Color.White, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier.align(Alignment.Center),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(24.dp)
+                                ) {
+                                    IconButton(
+                                        onClick = { playPreviousVideo() },
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.6f))
+                                    ) {
+                                        Icon(Icons.Default.SkipPrevious, contentDescription = "Prev", tint = Color.White, modifier = Modifier.size(24.dp))
+                                    }
+
+                                    Box(
+                                        modifier = Modifier
+                                            .size(54.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF22C55E))
+                                            .clickable {
+                                                if (isPlaying) exoPlayer.pause() else exoPlayer.play()
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                            contentDescription = if (isPlaying) "Pause" else "Play",
+                                            tint = Color.Black,
+                                            modifier = Modifier.size(32.dp)
+                                        )
+                                    }
+
+                                    IconButton(
+                                        onClick = { playNextVideo() },
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .clip(CircleShape)
+                                            .background(Color.Black.copy(alpha = 0.6f))
+                                    ) {
+                                        Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = Color.White, modifier = Modifier.size(24.dp))
+                                    }
+                                }
+
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .align(Alignment.BottomCenter)
+                                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(text = formatTime(currentPositionMs), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        Text(text = formatTime(durationMs), color = Color(0xFFA1A1AA), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    Slider(
+                                        value = if (durationMs > 0) currentPositionMs.toFloat() / durationMs.toFloat() else 0f,
+                                        onValueChange = { frac ->
+                                            val target = (frac * durationMs).toLong()
+                                            currentPositionMs = target
+                                            exoPlayer.seekTo(target)
+                                        },
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = Color(0xFF22C55E),
+                                            activeTrackColor = Color(0xFF22C55E)
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(20.dp)
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-            if (isScanning) {
+                if (isScanning) {
                     LinearProgressIndicator(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 2.dp),
+                            .padding(horizontal = 16.dp, vertical = 2.dp),
                         color = Color(0xFF22C55E),
-                        trackColor = Color(0xFF1C1E24)
+                        trackColor = Color.White.copy(alpha = 0.12f)
                     )
                 }
 
-                val filteredVideos = remember(videos, videoSearchQuery) {
-                    if (videoSearchQuery.isBlank()) videos
-                    else videos.filter { it.title.contains(videoSearchQuery, ignoreCase = true) }
-                }
-
-                // ALL VIDEOS LIST - Showing vertical list till user plays any video
+                // CLEAN VIDEO LIST (Image 2 Layout)
                 if (filteredVideos.isEmpty()) {
                     Box(
                         modifier = Modifier
@@ -1572,101 +1408,64 @@ fun VideoPlayerScreen(
                                 imageVector = Icons.Default.VideoLibrary,
                                 contentDescription = null,
                                 tint = theme.accentColor,
-                                modifier = Modifier.size(54.dp)
+                                modifier = Modifier.size(52.dp)
                             )
-                            Spacer(modifier = Modifier.height(14.dp))
+                            Spacer(modifier = Modifier.height(12.dp))
                             Text(
                                 text = when {
-                                    videoSearchQuery.isNotEmpty() -> "No matching videos"
-                                    isScanning -> "Scanning Device for Offline Videos..."
-                                    else -> "Offline Video Studio Ready"
+                                    externalSearchQuery.isNotEmpty() -> "No matching videos"
+                                    isScanning -> "Scanning Device Videos..."
+                                    else -> "No Videos Found"
                                 },
                                 color = Color.White,
                                 fontSize = 17.sp,
                                 fontWeight = FontWeight.Bold,
                                 textAlign = TextAlign.Center
                             )
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(6.dp))
                             Text(
                                 text = when {
-                                    videoSearchQuery.isNotEmpty() -> "No videos match '$videoSearchQuery'"
-                                    isScanning -> "Please wait while Sonance searches your phone for offline videos."
-                                    else -> "No videos found on device. Scan your device storage or select video files from your phone."
+                                    externalSearchQuery.isNotEmpty() -> "No videos match '$externalSearchQuery'"
+                                    isScanning -> "Searching device storage for offline videos."
+                                    else -> "Scan your device storage or pick video files."
                                 },
-                                color = Color(0xFFA1A1AA),
+                                color = Color.White.copy(alpha = 0.7f),
                                 fontSize = 13.sp,
-                                textAlign = TextAlign.Center,
-                                lineHeight = 18.sp
+                                textAlign = TextAlign.Center
                             )
-                            Spacer(modifier = Modifier.height(20.dp))
-
-                            if (videoSearchQuery.isNotEmpty()) {
-                                OutlinedButton(
-                                    onClick = { videoSearchQuery = "" },
-                                    shape = RoundedCornerShape(12.dp),
-                                    border = androidx.compose.foundation.BorderStroke(1.dp, theme.accentColor),
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = theme.accentColor)
-                                ) {
-                                    Text("Clear Search", fontWeight = FontWeight.Bold)
-                                }
-                            } else {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                            Spacer(modifier = Modifier.height(18.dp))
+                            if (externalSearchQuery.isEmpty()) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    Button(
+                                        onClick = {
+                                            scope.launch {
+                                                videoRepo.scanDeviceVideos()
+                                                showToastBadge("Scanned: ${videos.size} videos found")
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = theme.accentColor),
+                                        shape = RoundedCornerShape(12.dp),
+                                        modifier = Modifier.testTag("btn_empty_rescan_videos")
                                     ) {
-                                        Button(
-                                            onClick = {
-                                                scope.launch {
-                                                    videoRepo.scanDeviceVideos()
-                                                    showToastBadge("Scanned phone: ${videos.size} videos found")
-                                                }
-                                            },
-                                            colors = ButtonDefaults.buttonColors(containerColor = theme.accentColor),
-                                            shape = RoundedCornerShape(12.dp),
-                                            modifier = Modifier.testTag("btn_empty_rescan_videos")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Refresh,
-                                                contentDescription = null,
-                                                tint = Color.Black,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                "Scan Device",
-                                                color = Color.Black,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 13.sp
-                                            )
-                                        }
+                                        Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Scan Device", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    }
 
-                                        OutlinedButton(
-                                            onClick = {
-                                                videoPickerLauncher.launch(
-                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                                                )
-                                            },
-                                            shape = RoundedCornerShape(12.dp),
-                                            border = androidx.compose.foundation.BorderStroke(1.dp, theme.accentColor),
-                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = theme.accentColor),
-                                            modifier = Modifier.testTag("btn_empty_import_videos")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Add,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(18.dp)
+                                    OutlinedButton(
+                                        onClick = {
+                                            videoPickerLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
                                             )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                "Select Videos",
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 13.sp
-                                            )
-                                        }
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                                        modifier = Modifier.testTag("btn_empty_import_videos")
+                                    ) {
+                                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Select Videos", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                     }
                                 }
                             }
@@ -1677,10 +1476,10 @@ fun VideoPlayerScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        contentPadding = PaddingValues(top = 2.dp, bottom = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        itemsIndexed(filteredVideos, key = { _, v -> v.id }) { index, itemVideo ->
+                        itemsIndexed(filteredVideos, key = { _, v -> v.id }) { _, itemVideo ->
                             val isCurrentlyPlaying = (hasSelectedVideo && itemVideo.id == activeVideo?.id)
                             VideoRowItem(
                                 video = itemVideo,
@@ -1743,54 +1542,32 @@ fun VideoPlayerScreen(
                 }
             )
         }
+
+        com.sonance.musicplayer.ui.components.InterstitialAdDialog(
+            isOpen = showInterstitialAd,
+            onDismiss = {
+                showInterstitialAd = false
+                val pending = interstitialPendingAction
+                interstitialPendingAction = null
+                pending?.invoke()
+            },
+            onOpenPro = {
+                showInterstitialAd = false
+                val pending = interstitialPendingAction
+                interstitialPendingAction = null
+                pending?.invoke()
+                onOpenProUpgrade()
+            },
+            theme = theme
+        )
     }
 }
 
 /**
- * Quick Tool Action Chip with icon & label
- */
-@Composable
-private fun VideoToolActionChip(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    color: Color,
-    isActive: Boolean = false,
-    onClick: () -> Unit
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(20.dp),
-        color = if (isActive) color.copy(alpha = 0.22f) else Color(0xFF191D26),
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            if (isActive) color else Color.White.copy(alpha = 0.12f)
-        ),
-        modifier = Modifier.height(34.dp)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = if (isActive) color else Color(0xFF22C55E),
-                modifier = Modifier.size(15.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = label,
-                color = if (isActive) Color.White else Color(0xFFE4E4E7),
-                fontSize = 11.5.sp,
-                fontWeight = FontWeight.SemiBold
-            )
-        }
-    }
-}
-
-/**
- * Video Row Item with actual thumbnail, duration, resolution, "NOW PLAYING" indicator,
- * and individual side 3-dot tools menu (Cutter, Loop, Speed, Details, Share).
+ * Clean Borderless Video Row Item matching Image 2:
+ * - Rounded 16:9 thumbnail with bottom-right duration pill only
+ * - 2-line video title + formatted file size underneath
+ * - Right-aligned 3-dot tools menu
  */
 @Composable
 private fun VideoRowItem(
@@ -1807,218 +1584,152 @@ private fun VideoRowItem(
     val context = LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
 
-    Surface(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onPlay)
-            .border(
-                width = if (isPlaying) 1.5.dp else 1.dp,
-                color = if (isPlaying) theme.accentColor else theme.cardBorder.copy(alpha = 0.25f),
-                shape = RoundedCornerShape(14.dp)
+            .background(
+                if (isPlaying) theme.accentColor.copy(alpha = 0.14f) else Color.Transparent
             )
+            .clickable(onClick = onPlay)
+            .padding(start = 16.dp, end = 6.dp, top = 7.dp, bottom = 7.dp)
             .testTag("video_row_${video.id}"),
-        color = if (isPlaying) theme.accentColor.copy(alpha = 0.16f) else theme.headerBg.copy(alpha = 0.92f),
-        shape = RoundedCornerShape(14.dp)
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
+        // Video Thumbnail Box (Rounded 16:9, duration pill bottom-right only)
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(10.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .size(width = 114.dp, height = 68.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xFF1A1E29))
         ) {
-            // Video Thumbnail Box
+            VideoThumbnailView(video = video, modifier = Modifier.fillMaxSize())
+
             Box(
                 modifier = Modifier
-                    .size(width = 112.dp, height = 72.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .border(1.dp, Color.White.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
+                    .align(Alignment.BottomEnd)
+                    .padding(5.dp)
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .padding(horizontal = 5.dp, vertical = 1.5.dp)
             ) {
-                VideoThumbnailView(video = video, modifier = Modifier.fillMaxSize())
-
-                // Resolution Badge
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(5.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Color.Black.copy(alpha = 0.82f))
-                        .padding(horizontal = 5.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = video.resolution,
-                        color = theme.accentColor,
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                }
-
-                // Duration Badge
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(5.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Color.Black.copy(alpha = 0.85f))
-                        .padding(horizontal = 5.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = video.formattedDuration,
-                        color = Color.White,
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.width(12.dp))
-
-            // Info Column
-            Column(modifier = Modifier.weight(1f)) {
-                if (isPlaying) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(theme.accentColor)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "NOW PLAYING",
-                            color = theme.accentColor,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.8.sp
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(2.dp))
-                }
-
                 Text(
-                    text = video.title,
-                    color = if (isPlaying) theme.accentColor else theme.textPrimary,
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    text = video.formattedDuration,
+                    color = Color.White,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Medium
                 )
-                Spacer(modifier = Modifier.height(4.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "${video.formattedDuration} • ${video.formattedSize}",
-                        color = theme.textSecondary,
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(theme.accentColor.copy(alpha = 0.15f))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = "OFFLINE",
-                            color = theme.accentColor,
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
+            }
+        }
+
+        Spacer(modifier = Modifier.width(14.dp))
+
+        // Title + Size Column
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = video.title,
+                color = if (isPlaying) theme.accentColor else Color.White,
+                fontSize = 15.sp,
+                fontWeight = if (isPlaying) FontWeight.SemiBold else FontWeight.Normal,
+                lineHeight = 19.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = video.formattedSize,
+                color = Color.White.copy(alpha = 0.65f),
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Normal,
+                maxLines = 1
+            )
+        }
+
+        // Side Three-Dot Menu
+        Box {
+            IconButton(
+                onClick = { showMenu = true },
+                modifier = Modifier
+                    .size(40.dp)
+                    .testTag("btn_video_menu_${video.id}")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.MoreVert,
+                    contentDescription = "Video options",
+                    tint = if (isPlaying) theme.accentColor else Color.White.copy(alpha = 0.72f),
+                    modifier = Modifier.size(20.dp)
+                )
             }
 
-            // Side Three-Dot Menu on every video
-            Box {
-                IconButton(
-                    onClick = { showMenu = true },
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .testTag("btn_video_menu_${video.id}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.MoreVert,
-                        contentDescription = "Video options",
-                        tint = if (isPlaying) Color(0xFF22C55E) else Color(0xFFA1A1AA),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-
-                DropdownMenu(
-                    expanded = showMenu,
-                    onDismissRequest = { showMenu = false },
-                    modifier = Modifier.background(Color(0xFF1A1D27))
-                ) {
-                    DropdownMenuItem(
-                        text = { Text("Play Video", color = Color.White, fontSize = 13.sp) },
-                        leadingIcon = { Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color(0xFF22C55E)) },
-                        onClick = {
-                            showMenu = false
-                            onPlay()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Video Cutter / Trim", color = Color.White, fontSize = 13.sp) },
-                        leadingIcon = { Icon(Icons.Default.ContentCut, contentDescription = null, tint = Color(0xFF22C55E)) },
-                        onClick = {
-                            showMenu = false
-                            onOpenTrim()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Loop Video (Across App & PiP)", color = Color.White, fontSize = 13.sp) },
-                        leadingIcon = { Icon(Icons.Default.RepeatOne, contentDescription = null, tint = Color(0xFF22C55E)) },
-                        onClick = {
-                            showMenu = false
-                            onSetLoop()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Video Converter / Extract MP3", color = Color.White, fontSize = 13.sp) },
-                        leadingIcon = { Icon(Icons.Default.Transform, contentDescription = null, tint = Color(0xFF22C55E)) },
-                        onClick = {
-                            showMenu = false
-                            onOpenConvert()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Delete / Remove Video", color = Color(0xFFEF4444), fontSize = 13.sp) },
-                        leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = Color(0xFFEF4444)) },
-                        onClick = {
-                            showMenu = false
-                            onDelete()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Video Info & Details", color = Color.White, fontSize = 13.sp) },
-                        leadingIcon = { Icon(Icons.Default.Info, contentDescription = null, tint = Color(0xFF38BDF8)) },
-                        onClick = {
-                            showMenu = false
-                            onShowDetails()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text("Share Video", color = Color.White, fontSize = 13.sp) },
-                        leadingIcon = { Icon(Icons.Default.Share, contentDescription = null, tint = Color.White) },
-                        onClick = {
-                            showMenu = false
-                            try {
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "video/*"
-                                    putExtra(Intent.EXTRA_STREAM, video.uri)
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                }
-                                context.startActivity(Intent.createChooser(shareIntent, "Share Video"))
-                            } catch (e: Exception) {
-                                Toast.makeText(context, "Cannot share: ${e.message}", Toast.LENGTH_SHORT).show()
+            DropdownMenu(
+                expanded = showMenu,
+                onDismissRequest = { showMenu = false },
+                modifier = Modifier.background(Color(0xFF1A1D27))
+            ) {
+                DropdownMenuItem(
+                    text = { Text("Play Video", color = Color.White, fontSize = 13.sp) },
+                    leadingIcon = { Icon(Icons.Default.PlayArrow, contentDescription = null, tint = Color(0xFF22C55E)) },
+                    onClick = {
+                        showMenu = false
+                        onPlay()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("Video Cutter / Trim", color = Color.White, fontSize = 13.sp) },
+                    leadingIcon = { Icon(Icons.Default.ContentCut, contentDescription = null, tint = Color(0xFF22C55E)) },
+                    onClick = {
+                        showMenu = false
+                        onOpenTrim()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("Loop Video (Across App & PiP)", color = Color.White, fontSize = 13.sp) },
+                    leadingIcon = { Icon(Icons.Default.RepeatOne, contentDescription = null, tint = Color(0xFF22C55E)) },
+                    onClick = {
+                        showMenu = false
+                        onSetLoop()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("Video Converter / Extract MP3", color = Color.White, fontSize = 13.sp) },
+                    leadingIcon = { Icon(Icons.Default.Transform, contentDescription = null, tint = Color(0xFF22C55E)) },
+                    onClick = {
+                        showMenu = false
+                        onOpenConvert()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("Delete / Remove Video", color = Color(0xFFEF4444), fontSize = 13.sp) },
+                    leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = Color(0xFFEF4444)) },
+                    onClick = {
+                        showMenu = false
+                        onDelete()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("Video Info & Details", color = Color.White, fontSize = 13.sp) },
+                    leadingIcon = { Icon(Icons.Default.Info, contentDescription = null, tint = Color(0xFF38BDF8)) },
+                    onClick = {
+                        showMenu = false
+                        onShowDetails()
+                    }
+                )
+                DropdownMenuItem(
+                    text = { Text("Share Video", color = Color.White, fontSize = 13.sp) },
+                    leadingIcon = { Icon(Icons.Default.Share, contentDescription = null, tint = Color.White) },
+                    onClick = {
+                        showMenu = false
+                        try {
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "video/*"
+                                putExtra(Intent.EXTRA_STREAM, video.uri)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             }
+                            context.startActivity(Intent.createChooser(shareIntent, "Share Video"))
+                        } catch (e: Exception) {
+                            Toast.makeText(context, "Cannot share: ${e.message}", Toast.LENGTH_SHORT).show()
                         }
-                    )
-                }
+                    }
+                )
             }
         }
     }
@@ -2051,19 +1762,6 @@ private fun VideoThumbnailView(
                 contentDescription = video.title,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                Color.Black.copy(alpha = 0.25f),
-                                Color.Transparent,
-                                Color.Black.copy(alpha = 0.6f)
-                            )
-                        )
-                    )
             )
         } else {
             Box(

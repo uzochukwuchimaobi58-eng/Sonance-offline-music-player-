@@ -18,6 +18,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sonance.musicplayer.model.ThemeConfig
+import com.sonance.musicplayer.ui.components.AdMobBanner
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -26,7 +27,10 @@ fun SleepTimerDialog(
     onClose: () -> Unit,
     sleepTimerSec: Int?,
     onSetTimerMinutes: (Int?) -> Unit,
-    theme: ThemeConfig
+    theme: ThemeConfig,
+    isPro: Boolean = false,
+    admobEnabled: Boolean = true,
+    onOpenProUpgrade: () -> Unit = {}
 ) {
     if (!isOpen) return
 
@@ -110,7 +114,14 @@ fun SleepTimerDialog(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(8.dp))
+
+            AdMobBanner(
+                isPro = isPro,
+                admobEnabled = admobEnabled,
+                onOpenProUpgrade = onOpenProUpgrade,
+                theme = theme
+            )
         }
     }
 }

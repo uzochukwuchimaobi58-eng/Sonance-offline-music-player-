@@ -37,11 +37,15 @@ private fun formatDuration(ms: Long): String {
 }
 
 private fun formatSize(bytes: Long): String {
-    if (bytes <= 0L) return "0 MB"
-    val mb = bytes.toDouble() / (1024 * 1024)
-    return if (mb >= 1024) {
-        String.format("%.1f GB", mb / 1024)
+    if (bytes <= 0L) return "0 KB"
+    val kb = bytes.toDouble() / 1024.0
+    if (kb < 1024.0) {
+        return String.format("%.2f KB", kb)
+    }
+    val mb = kb / 1024.0
+    return if (mb >= 1024.0) {
+        String.format("%.2f GB", mb / 1024.0)
     } else {
-        String.format("%.1f MB", mb)
+        String.format("%.2f MB", mb)
     }
 }

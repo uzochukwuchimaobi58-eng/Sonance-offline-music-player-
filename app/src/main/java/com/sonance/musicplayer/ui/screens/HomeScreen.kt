@@ -47,6 +47,8 @@ import com.sonance.musicplayer.model.RemoteBackendSettings
 import com.sonance.musicplayer.model.ThemeConfig
 import com.sonance.musicplayer.model.Track
 import com.sonance.musicplayer.model.TrendingAudioEffect
+import com.sonance.musicplayer.ui.components.ThemeLogoIcon
+import com.sonance.musicplayer.ui.components.WallpaperLogoIcon
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -80,7 +82,13 @@ fun HomeScreen(
     videosCount: Int = 0,
     onTogglePlay: (() -> Unit)? = null,
     onNextTrack: (() -> Unit)? = null,
-    onOpenFullPlayer: (() -> Unit)? = null
+    onOpenFullPlayer: (() -> Unit)? = null,
+    hasAudioPermission: Boolean = true,
+    onRequestAudioPermission: (() -> Unit)? = null,
+    onRescanMusic: (() -> Unit)? = null,
+    onPickAudioFile: (() -> Unit)? = null,
+    onOpenPlayerThemes: (() -> Unit)? = null,
+    onOpenWallpapers: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     var isAnnouncementDismissed by remember { mutableStateOf(false) }
@@ -140,7 +148,7 @@ fun HomeScreen(
                             Spacer(modifier = Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "SONANCE BROADCAST",
+                                    text = "MUSIC PLAYER",
                                     color = Color(0xFF22C55E),
                                     fontSize = 9.sp,
                                     fontWeight = FontWeight.Bold,
@@ -168,6 +176,8 @@ fun HomeScreen(
                     }
                 }
             }
+
+            // Background MediaStore scanning handles offline music discovery without cluttering Home.
 
             // ==========================================
             // 6 FACETED GEM BUTTONS WITH COUNT BADGES
@@ -301,31 +311,54 @@ fun HomeScreen(
                     )
                 }
 
-                if (activeToolsCount > 0) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(Color(0xFF22C55E).copy(alpha = 0.18f))
-                            .border(1.dp, Color(0xFF22C55E).copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-                            .padding(horizontal = 9.dp, vertical = 3.dp)
-                            .testTag("studio_tools_active_summary")
-                    ) {
-                        Box(
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (activeToolsCount > 0) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
                             modifier = Modifier
-                                .size(6.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFF22C55E))
-                        )
-                        Text(
-                            text = "$activeToolsCount ON",
-                            color = Color(0xFF86EFAC),
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.6.sp
-                        )
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Color(0xFF22C55E).copy(alpha = 0.18f))
+                                .border(1.dp, Color(0xFF22C55E).copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 9.dp, vertical = 3.dp)
+                                .testTag("studio_tools_active_summary")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF22C55E))
+                            )
+                            Text(
+                                text = "$activeToolsCount ON",
+                                color = Color(0xFF86EFAC),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.6.sp
+                            )
+                        }
                     }
+
+                    // Exclusive Circled Placement #1 & #2 on Home: Player Theme Logo + Wallpaper Logo
+                    ThemeLogoIcon(
+                        onClick = { onOpenPlayerThemes?.invoke() },
+                        tint = Color.White,
+                        accentTint = theme.accentColor,
+                        containerBg = Color.White.copy(alpha = 0.08f),
+                        borderColor = Color.White.copy(alpha = 0.22f),
+                        tag = "btn_home_theme_logo"
+                    )
+                    WallpaperLogoIcon(
+                        onClick = { onOpenWallpapers?.invoke() },
+                        tint = Color.White,
+                        accentTint = Color(0xFF38BDF8),
+                        containerBg = Color.White.copy(alpha = 0.08f),
+                        borderColor = Color.White.copy(alpha = 0.22f),
+                        tag = "btn_home_wallpaper_logo"
+                    )
                 }
             }
 

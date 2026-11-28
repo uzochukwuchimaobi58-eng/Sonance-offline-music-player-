@@ -560,6 +560,14 @@ class GooglePlayBillingManager private constructor(private val context: Context)
                     }
 
                     // Check Subs (Yearly/Monthly)
+                    if (!client.isReady) {
+                        coroutineScope.launch(Dispatchers.Main) {
+                            if (!foundPro) onNoPurchasesFound?.invoke()
+                            onResult?.invoke(foundPro, details)
+                            onPurchasesRestored?.invoke(foundPro, details)
+                        }
+                        return@queryPurchasesAsync
+                    }
                     val subsParams = QueryPurchasesParams.newBuilder()
                         .setProductType(BillingClient.ProductType.SUBS)
                         .build()

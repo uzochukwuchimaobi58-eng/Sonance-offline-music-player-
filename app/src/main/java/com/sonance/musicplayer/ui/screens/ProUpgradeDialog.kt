@@ -317,7 +317,7 @@ fun ProUpgradeDialog(
 
                                 ProBenefitRow(
                                     icon = {
-                                        Icon(Icons.Default.Palette, contentDescription = null, tint = goldAccent, modifier = Modifier.size(22.dp))
+                                        Icon(Icons.Default.ColorLens, contentDescription = null, tint = goldAccent, modifier = Modifier.size(22.dp))
                                     },
                                     title = "All VIP Themes Unlocked"
                                 )
@@ -446,7 +446,7 @@ fun ProUpgradeDialog(
                             ProBenefitRow(
                                 icon = {
                                     Icon(
-                                        imageVector = Icons.Default.Palette,
+                                        imageVector = Icons.Default.ColorLens,
                                         contentDescription = null,
                                         tint = Color(0xFFF3C78B),
                                         modifier = Modifier.size(24.dp)

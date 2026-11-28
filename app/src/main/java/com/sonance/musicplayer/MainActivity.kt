@@ -3,9 +3,14 @@ package com.sonance.musicplayer
 import android.Manifest
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.MediaMetadataRetriever
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.OpenableColumns
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -17,13 +22,31 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.sonance.musicplayer.data.MusicRepository
 import com.sonance.musicplayer.model.*
@@ -36,11 +59,21 @@ import com.sonance.musicplayer.util.MusicFilter
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
     private lateinit var repository: MusicRepository
     private lateinit var playbackManager: PlaybackManager
+    private var latestViewIntent by mutableStateOf<Intent?>(null)
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.action == Intent.ACTION_VIEW && intent.data != null) {
+            latestViewIntent = intent
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -51,6 +84,11 @@ class MainActivity : ComponentActivity() {
 
         repository = MusicRepository.getInstance(applicationContext)
         playbackManager = PlaybackManager.getInstance(applicationContext, repository)
+        InterstitialAdController.markSessionStarted(applicationContext)
+
+        if (intent?.action == Intent.ACTION_VIEW && intent?.data != null) {
+            latestViewIntent = intent
+        }
 
         setContent {
             val scope = rememberCoroutineScope()
@@ -65,6 +103,7 @@ class MainActivity : ComponentActivity() {
             }
             val playlists by repository.playlistsFlow.collectAsState()
             val appTheme by repository.themeFlow.collectAsState()
+            val playerTheme by repository.playerThemeFlow.collectAsState()
             val unlockedThemeIds by repository.unlockedThemeIdsFlow.collectAsState()
             val customWallpaperUri by repository.customWallpaperUriFlow.collectAsState()
             val eqSettings by repository.equalizerFlow.collectAsState()
@@ -127,6 +166,7 @@ class MainActivity : ComponentActivity() {
             var isEqualizerOpen by remember { mutableStateOf(false) }
             var isSleepTimerOpen by remember { mutableStateOf(false) }
             var isThemePickerOpen by remember { mutableStateOf(false) }
+            var isPlayerThemePickerOpen by remember { mutableStateOf(false) }
             var isSettingsOpen by remember { mutableStateOf(false) }
             var isWebBrowserOpen by remember { mutableStateOf(false) }
             var isCreatePlaylistOpen by remember { mutableStateOf(false) }
@@ -139,6 +179,16 @@ class MainActivity : ComponentActivity() {
             var isInterstitialAdOpen by remember { mutableStateOf(false) }
             var pendingPostAdAction by remember { mutableStateOf<(() -> Unit)?>(null) }
             var isRatingDialogOpen by remember { mutableStateOf(false) }
+            var isVideoFullscreen by remember { mutableStateOf(false) }
+            var isVideoSearchOpen by remember { mutableStateOf(false) }
+            var isVideoMoreSheetOpen by remember { mutableStateOf(false) }
+
+            LaunchedEffect(activeView) {
+                if (activeView != ActiveView.VIDEOS) {
+                    isVideoFullscreen = false
+                    isVideoSearchOpen = false
+                }
+            }
 
             val triggerStudioToolExitRating: () -> Unit = {
                 val shouldShow = InAppRatingManager.getInstance(applicationContext).onStudioToolExited()
@@ -174,6 +224,7 @@ class MainActivity : ComponentActivity() {
                         triggerStudioToolExitRating()
                     }
                     isSettingsOpen -> isSettingsOpen = false
+                    isPlayerThemePickerOpen -> isPlayerThemePickerOpen = false
                     isThemePickerOpen -> isThemePickerOpen = false
                     isSleepTimerOpen -> isSleepTimerOpen = false
                     isWebBrowserOpen -> isWebBrowserOpen = false
@@ -183,6 +234,11 @@ class MainActivity : ComponentActivity() {
                     isQueueOpen -> isQueueOpen = false
                     isFullPlayerOpen -> isFullPlayerOpen = false
                     isSidebarOpen -> isSidebarOpen = false
+                    isVideoMoreSheetOpen -> isVideoMoreSheetOpen = false
+                    isVideoSearchOpen -> {
+                        isVideoSearchOpen = false
+                        searchQuery = ""
+                    }
                     searchQuery.isNotEmpty() -> searchQuery = ""
                     viewBackStack.isNotEmpty() -> {
                         val prevView = viewBackStack.removeAt(viewBackStack.size - 1)
@@ -228,7 +284,6 @@ class MainActivity : ComponentActivity() {
 
             fun executeWithInterstitialAd(action: () -> Unit) {
                 if (InterstitialAdController.shouldTriggerInterstitial(isProEffective, remoteSettings.admobEnabled)) {
-                    InterstitialAdController.recordAdImpression()
                     pendingPostAdAction = action
                     isInterstitialAdOpen = true
                 } else {
@@ -263,25 +318,31 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            val permissionsToRequest = remember {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    arrayOf(
-                        Manifest.permission.READ_MEDIA_AUDIO,
-                        Manifest.permission.POST_NOTIFICATIONS
-                    )
-                } else {
-                    arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-                }
+            val audioPermissionName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                Manifest.permission.READ_MEDIA_AUDIO
+            } else {
+                Manifest.permission.READ_EXTERNAL_STORAGE
             }
 
             var hasAudioPermission by remember {
                 mutableStateOf(checkAudioPermission())
             }
+            var permissionPromptRequested by remember { mutableStateOf(false) }
+
+            val notifPrefs = remember {
+                applicationContext.getSharedPreferences("sonance_ui_prefs", Context.MODE_PRIVATE)
+            }
+
+            val notificationPermissionLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestPermission()
+            ) { _ ->
+                playbackManager.updateNotificationImmediate()
+            }
 
             val permissionLauncher = rememberLauncherForActivityResult(
-                ActivityResultContracts.RequestMultiplePermissions()
-            ) { _ ->
-                val audioGranted = checkAudioPermission()
+                ActivityResultContracts.RequestPermission()
+            ) { granted ->
+                val audioGranted = granted || checkAudioPermission()
                 hasAudioPermission = audioGranted
                 scope.launch {
                     repository.scanMediaStore()
@@ -290,12 +351,192 @@ class MainActivity : ComponentActivity() {
                 playbackManager.updateNotificationImmediate()
             }
 
+            fun requestAudioAccessOrOpenSettings() {
+                if (checkAudioPermission()) {
+                    hasAudioPermission = true
+                    scope.launch(Dispatchers.IO) {
+                        repository.scanMediaStore(force = true)
+                        videoRepo.scanDeviceVideos()
+                    }
+                    return
+                }
+                val canAskAgain = !permissionPromptRequested ||
+                    ActivityCompat.shouldShowRequestPermissionRationale(this@MainActivity, audioPermissionName)
+                if (canAskAgain) {
+                    permissionPromptRequested = true
+                    permissionLauncher.launch(audioPermissionName)
+                } else {
+                    android.widget.Toast.makeText(
+                        this@MainActivity,
+                        "Enable Music & Audio permission in Settings",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                    val settingsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = Uri.fromParts("package", packageName, null)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivity(settingsIntent)
+                }
+            }
+
+            suspend fun openExternalMediaUri(uri: Uri, explicitMime: String?) {
+                val uriStr = uri.toString()
+                val resolvedMime = (explicitMime ?: contentResolver.getType(uri) ?: "").lowercase()
+                val lowerPath = uriStr.lowercase()
+                val isVideo = resolvedMime.startsWith("video/") ||
+                    lowerPath.endsWith(".mp4") || lowerPath.endsWith(".mkv") ||
+                    lowerPath.endsWith(".webm") || lowerPath.endsWith(".mov") ||
+                    lowerPath.endsWith(".3gp") || lowerPath.endsWith(".avi") ||
+                    lowerPath.endsWith(".m4v")
+
+                if (isVideo) {
+                    val vMeta = withContext(Dispatchers.IO) {
+                        var fileName = uri.lastPathSegment ?: "Video"
+                        try {
+                            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                                if (c.moveToFirst()) {
+                                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                                    if (idx >= 0) fileName = c.getString(idx) ?: fileName
+                                }
+                            }
+                        } catch (_: Throwable) {}
+                        var durationMs = 0L
+                        var width = 1280
+                        var height = 720
+                        var retriever: MediaMetadataRetriever? = null
+                        try {
+                            retriever = MediaMetadataRetriever()
+                            retriever.setDataSource(this@MainActivity, uri)
+                            durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                            width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 1280
+                            height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 720
+                        } catch (_: Throwable) {
+                        } finally {
+                            try { retriever?.release() } catch (_: Throwable) {}
+                        }
+                        com.sonance.musicplayer.video.VideoItem(
+                            id = uriStr.hashCode().toLong(),
+                            title = fileName.substringBeforeLast('.').ifBlank { fileName },
+                            path = uriStr,
+                            uri = uri,
+                            durationMs = durationMs,
+                            sizeBytes = 0L,
+                            width = width,
+                            height = height,
+                            dateAdded = System.currentTimeMillis()
+                        )
+                    }
+                    playbackManager.pause()
+                    navigateTo(ActiveView.VIDEOS)
+                    globalVideoManager.playVideo(vMeta, loop = false, showFloating = false)
+                } else {
+                    val track = withContext(Dispatchers.IO) {
+                        val existing = repository.tracks.value.find { it.url == uriStr }
+                        if (existing != null) return@withContext existing
+
+                        var fileName = uri.lastPathSegment ?: "Audio Track"
+                        try {
+                            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                                if (c.moveToFirst()) {
+                                    val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                                    if (idx >= 0) fileName = c.getString(idx) ?: fileName
+                                }
+                            }
+                        } catch (_: Throwable) {}
+
+                        var metaTitle: String? = null
+                        var metaArtist: String? = null
+                        var metaAlbum: String? = null
+                        var durationSec = 0L
+                        var retriever: MediaMetadataRetriever? = null
+                        try {
+                            retriever = MediaMetadataRetriever()
+                            retriever.setDataSource(this@MainActivity, uri)
+                            metaTitle = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+                            metaArtist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                            metaAlbum = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
+                            val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                            durationSec = durMs / 1000L
+                        } catch (_: Throwable) {
+                        } finally {
+                            try { retriever?.release() } catch (_: Throwable) {}
+                        }
+
+                        Track(
+                            id = "ext-${uriStr.hashCode()}",
+                            title = metaTitle?.takeIf { it.isNotBlank() } ?: fileName.substringBeforeLast('.').ifBlank { "Audio Track" },
+                            artist = metaArtist?.takeIf { it.isNotBlank() } ?: "Unknown Artist",
+                            album = metaAlbum?.takeIf { it.isNotBlank() } ?: "External Audio",
+                            duration = durationSec,
+                            url = uriStr,
+                            folder = "Opened Files",
+                            dateAdded = System.currentTimeMillis(),
+                            sourceType = "external"
+                        )
+                    }
+                    InterstitialAdController.recordSongPlayed(applicationContext)
+                    playbackManager.playTrack(track)
+                    isFullPlayerOpen = true
+                }
+            }
+
+            val audioFilePickerLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.OpenDocument()
+            ) { uri ->
+                if (uri != null) {
+                    try {
+                        contentResolver.takePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    } catch (_: Throwable) {}
+                    scope.launch {
+                        openExternalMediaUri(uri, contentResolver.getType(uri))
+                    }
+                }
+            }
+
+            LaunchedEffect(latestViewIntent) {
+                val viewIntent = latestViewIntent ?: return@LaunchedEffect
+                val dataUri = viewIntent.data
+                latestViewIntent = null
+                if (dataUri != null) {
+                    openExternalMediaUri(dataUri, viewIntent.type)
+                }
+            }
+
+            val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+            DisposableEffect(lifecycleOwner) {
+                val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                    if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                        val granted = checkAudioPermission()
+                        if (granted != hasAudioPermission) {
+                            hasAudioPermission = granted
+                            if (granted) {
+                                scope.launch(Dispatchers.IO) {
+                                    repository.scanMediaStore(force = true)
+                                    videoRepo.scanDeviceVideos()
+                                }
+                            }
+                        }
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+            }
+
             LaunchedEffect(Unit) {
                 val hasPerm = checkAudioPermission()
                 hasAudioPermission = hasPerm
 
-                if (!hasPerm || !checkNotificationPermission()) {
-                    permissionLauncher.launch(permissionsToRequest)
+                if (!hasPerm) {
+                    permissionPromptRequested = true
+                    permissionLauncher.launch(audioPermissionName)
+                } else {
+                    scope.launch(Dispatchers.IO) {
+                        repository.scanMediaStore(force = true)
+                        videoRepo.scanDeviceVideos()
+                    }
                 }
 
                 // Defer ad preloading past the splash window so initial UI frame renders smoothly
@@ -413,11 +654,32 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                var showSplashScreen by remember { mutableStateOf(true) }
+                var showSplashScreen by remember { mutableStateOf(intent?.action != Intent.ACTION_VIEW) }
 
                 LaunchedEffect(Unit) {
-                    kotlinx.coroutines.delay(1200L)
-                    showSplashScreen = false
+                    if (showSplashScreen) {
+                        kotlinx.coroutines.delay(650L)
+                        showSplashScreen = false
+                    }
+                }
+
+                // Only request notification permission once the user is actively playing audio, never on app entry
+                LaunchedEffect(isPlaying, currentTrack?.id, hasAudioPermission, showSplashScreen) {
+                    if (
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        !showSplashScreen &&
+                        hasAudioPermission &&
+                        isPlaying &&
+                        currentTrack != null &&
+                        !checkNotificationPermission() &&
+                        !notifPrefs.getBoolean("asked_post_notifications_once", false)
+                    ) {
+                        kotlinx.coroutines.delay(1200L)
+                        if (playbackManager.isPlaying.value && !checkNotificationPermission()) {
+                            notifPrefs.edit().putBoolean("asked_post_notifications_once", true).apply()
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }
                 }
 
                 // Drive mode screen replaces the normal UI
@@ -483,38 +745,120 @@ class MainActivity : ComponentActivity() {
 
                         Scaffold(
                             topBar = {
-                                HeaderBar(
-                                    title = activeViewTitle,
-                                    isHome = activeView == ActiveView.HOME,
-                                    onOpenSidebar = { isSidebarOpen = true },
-                                    onBack = {
-                                        handleBack()
-                                    },
-                                    searchQuery = searchQuery,
-                                    onSearchChange = { searchQuery = it },
-                                    isPro = isProEffective,
-                                    onOpenPro = { isProUpgradeOpen = true },
-                                    onOpenEqualizer = { isEqualizerOpen = true },
-                                    onOpenSettings = { isSettingsOpen = true },
-                                    onSortSelected = { sortKey -> currentSortBy = sortKey },
-                                    onPlayAll = {
-                                        if (viewTracks.isNotEmpty()) {
-                                            playbackManager.setQueue(viewTracks, 0)
-                                        }
-                                    },
-                                    onShuffleAll = {
-                                        if (viewTracks.isNotEmpty()) {
-                                            playbackManager.setQueue(viewTracks.shuffled(), 0)
-                                        }
-                                    },
-                                    repeatMode = repeatMode,
-                                    onToggleRepeat = { playbackManager.cycleRepeatMode() },
-                                    theme = theme
-                                )
+                                if (activeView == ActiveView.VIDEOS) {
+                                    if (!isVideoFullscreen) {
+                                        VideoTopHeaderBar(
+                                            isSearchOpen = isVideoSearchOpen,
+                                            searchQuery = searchQuery,
+                                            onSearchQueryChange = { searchQuery = it },
+                                            onToggleSearch = { open ->
+                                                isVideoSearchOpen = open
+                                                if (!open) searchQuery = ""
+                                            },
+                                            onOpenSidebar = { isSidebarOpen = true },
+                                            isPro = isProEffective,
+                                            onOpenPro = { isProUpgradeOpen = true },
+                                            theme = theme
+                                        )
+                                    }
+                                } else {
+                                    HeaderBar(
+                                        title = activeViewTitle,
+                                        isHome = activeView == ActiveView.HOME,
+                                        onOpenSidebar = { isSidebarOpen = true },
+                                        onBack = {
+                                            handleBack()
+                                        },
+                                        searchQuery = searchQuery,
+                                        onSearchChange = { searchQuery = it },
+                                        isPro = isProEffective,
+                                        onOpenPro = { isProUpgradeOpen = true },
+                                        onOpenEqualizer = { isEqualizerOpen = true },
+                                        onOpenSettings = { isSettingsOpen = true },
+                                        onSortSelected = { sortKey -> currentSortBy = sortKey },
+                                        onPlayAll = {
+                                            if (viewTracks.isNotEmpty()) {
+                                                playbackManager.setQueue(viewTracks, 0)
+                                            }
+                                        },
+                                        onShuffleAll = {
+                                            if (viewTracks.isNotEmpty()) {
+                                                playbackManager.setQueue(viewTracks.shuffled(), 0)
+                                            }
+                                        },
+                                        repeatMode = repeatMode,
+                                        onToggleRepeat = { playbackManager.cycleRepeatMode() },
+                                        theme = theme
+                                    )
+                                }
                             },
                             bottomBar = {
-                                // Show current music playing bar across all music views including Home
-                                if (activeView != ActiveView.VIDEOS) {
+                                val hasModalAdOverlay = isFullPlayerOpen ||
+                                    isQueueOpen ||
+                                    isEqualizerOpen ||
+                                    trimmingTrack != null ||
+                                    isKaraokeStudioOpen ||
+                                    isMusicBassOpen ||
+                                    isSleepTimerOpen ||
+                                    isThemePickerOpen ||
+                                    isPlayerThemePickerOpen ||
+                                    isSettingsOpen ||
+                                    isWebBrowserOpen
+                                if (activeView == ActiveView.VIDEOS) {
+                                    if (!isVideoFullscreen) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(
+                                                    Brush.verticalGradient(
+                                                        listOf(
+                                                            Color.Transparent,
+                                                            Color.Black.copy(alpha = 0.65f),
+                                                            Color.Black.copy(alpha = 0.90f)
+                                                        )
+                                                    )
+                                                )
+                                                .navigationBarsPadding()
+                                        ) {
+                                            // Floating Pill Mini Music Player (Image 2 style)
+                                            if (currentTrack != null) {
+                                                VideoPillMiniPlayer(
+                                                    track = currentTrack,
+                                                    isPlaying = isPlaying,
+                                                    onTogglePlay = { playbackManager.togglePlayPause() },
+                                                    onOpenQueue = { isQueueOpen = true },
+                                                    onOpenFullPlayer = { isFullPlayerOpen = true },
+                                                    theme = theme
+                                                )
+                                            }
+
+                                            // 3-Tab Bottom Navigation Bar (Music | Video | More)
+                                            VideoBottomNavigationBar(
+                                                onSelectMusic = {
+                                                    isVideoSearchOpen = false
+                                                    searchQuery = ""
+                                                    activeView = ActiveView.HOME
+                                                    activePlaylistId = null
+                                                    viewBackStack.clear()
+                                                    playlistIdBackStack.clear()
+                                                },
+                                                onSelectVideo = {},
+                                                onOpenMore = { isVideoMoreSheetOpen = true }
+                                            )
+
+                                            // AdMob Banner at bottom (Image 2 style)
+                                            if (!hasModalAdOverlay) {
+                                                AdMobBanner(
+                                                    isPro = isProEffective,
+                                                    admobEnabled = remoteSettings.admobEnabled,
+                                                    onOpenProUpgrade = { isProUpgradeOpen = true },
+                                                    theme = theme
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    // Show current music playing bar across all music views including Home
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -541,12 +885,14 @@ class MainActivity : ComponentActivity() {
                                         }
 
                                         // AdMob Banner (positioned under the playing music bar at area 2)
-                                        AdMobBanner(
-                                            isPro = isProEffective,
-                                            admobEnabled = remoteSettings.admobEnabled,
-                                            onOpenProUpgrade = { isProUpgradeOpen = true },
-                                            theme = theme
-                                        )
+                                        if (!hasModalAdOverlay) {
+                                            AdMobBanner(
+                                                isPro = isProEffective,
+                                                admobEnabled = remoteSettings.admobEnabled,
+                                                onOpenProUpgrade = { isProUpgradeOpen = true },
+                                                theme = theme
+                                            )
+                                        }
                                     }
                                 }
                             },
@@ -577,13 +923,7 @@ class MainActivity : ComponentActivity() {
                                     mostPlayCount = musicOnlyTracks.count { it.playCount > 0 },
                                     onSelectView = { selected ->
                                         when (selected) {
-                                            ActiveView.LIBRARY,
-                                            ActiveView.VIDEOS,
-                                            ActiveView.RECENT_ADD,
-                                            ActiveView.MOST_PLAY,
-                                            ActiveView.RECENT_PLAY,
-                                            ActiveView.FOLDER,
-                                            ActiveView.FAVORITE -> {
+                                            ActiveView.VIDEOS -> {
                                                 executeWithInterstitialAd { navigateTo(selected) }
                                             }
                                             else -> navigateTo(selected)
@@ -595,6 +935,7 @@ class MainActivity : ComponentActivity() {
                                     onOpenCreatePlaylist = { isCreatePlaylistOpen = true },
                                     onShuffleAll = {
                                         if (musicOnlyTracks.isNotEmpty()) {
+                                            InterstitialAdController.recordSongPlayed(applicationContext)
                                             playbackManager.setQueue(musicOnlyTracks.shuffled(), 0)
                                         }
                                     },
@@ -614,6 +955,7 @@ class MainActivity : ComponentActivity() {
                                     },
                                     recentTracks = recentPlayTracks,
                                     onPlayTrack = { tr, list ->
+                                        InterstitialAdController.recordSongPlayed(applicationContext)
                                         repository.recordRecentPlay(tr.id, tr.title, tr.artist)
                                         playbackManager.store.addRecent(tr.id)
                                         playbackManager.statsTracker.onTrackStarted(tr.id)
@@ -627,7 +969,20 @@ class MainActivity : ComponentActivity() {
                                     onTogglePlay = { playbackManager.togglePlayPause() },
                                     onNextTrack = { playbackManager.skipToNext() },
                                     onOpenFullPlayer = { isFullPlayerOpen = true },
-                                    videosCount = videoList.size
+                                    videosCount = videoList.size,
+                                    hasAudioPermission = hasAudioPermission,
+                                    onRequestAudioPermission = { requestAudioAccessOrOpenSettings() },
+                                    onRescanMusic = {
+                                        scope.launch(Dispatchers.IO) {
+                                            repository.scanMediaStore(force = true)
+                                            videoRepo.scanDeviceVideos()
+                                        }
+                                    },
+                                    onPickAudioFile = {
+                                        audioFilePickerLauncher.launch(arrayOf("audio/*"))
+                                    },
+                                    onOpenPlayerThemes = { isPlayerThemePickerOpen = true },
+                                    onOpenWallpapers = { isThemePickerOpen = true }
                                 )
                             } else if (activeView == ActiveView.VIDEOS) {
                                 VideoPlayerScreen(
@@ -638,7 +993,9 @@ class MainActivity : ComponentActivity() {
                                     },
                                     isPro = isProEffective,
                                     admobEnabled = remoteSettings.admobEnabled,
-                                    onOpenProUpgrade = { isProUpgradeOpen = true }
+                                    onOpenProUpgrade = { isProUpgradeOpen = true },
+                                    externalSearchQuery = searchQuery,
+                                    onFullscreenChanged = { isVideoFullscreen = it }
                                 )
                             } else {
                                 TrackListScreen(
@@ -658,6 +1015,7 @@ class MainActivity : ComponentActivity() {
                                     admobEnabled = remoteSettings.admobEnabled,
                                     onOpenProUpgrade = { isProUpgradeOpen = true },
                                     onPlayTrack = { track, list ->
+                                        InterstitialAdController.recordSongPlayed(applicationContext)
                                         repository.recordRecentPlay(track.id, track.title, track.artist)
                                         playbackManager.store.addRecent(track.id)
                                         playbackManager.statsTracker.onTrackStarted(track.id)
@@ -741,7 +1099,18 @@ class MainActivity : ComponentActivity() {
                                         navigateTo(targetView, null)
                                     },
                                     onPlayNext = { tr -> playbackManager.playNext(tr) },
-                                    activeSortBy = currentSortBy
+                                    activeSortBy = currentSortBy,
+                                    onOpenScan = {
+                                        scope.launch(Dispatchers.IO) {
+                                            repository.scanMediaStore(force = true)
+                                            videoRepo.scanDeviceVideos()
+                                        }
+                                    },
+                                    hasAudioPermission = hasAudioPermission,
+                                    onRequestAudioPermission = { requestAudioAccessOrOpenSettings() },
+                                    onPickAudioFile = {
+                                        audioFilePickerLauncher.launch(arrayOf("audio/*"))
+                                    }
                                 )
                             }
 
@@ -792,6 +1161,31 @@ class MainActivity : ComponentActivity() {
                     },
                     onOpenFavorites = {
                         navigateTo(ActiveView.FAVORITE)
+                    },
+                    onRescanStorage = {
+                        if (!checkAudioPermission()) {
+                            requestAudioAccessOrOpenSettings()
+                        } else {
+                            android.widget.Toast.makeText(
+                                applicationContext,
+                                "Scanning storage in background...",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                            scope.launch(Dispatchers.IO) {
+                                val count = repository.scanMediaStore(force = true)
+                                videoRepo.scanDeviceVideos()
+                                withContext(Dispatchers.Main) {
+                                    android.widget.Toast.makeText(
+                                        applicationContext,
+                                        "Storage scan complete ($count songs)",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        }
+                    },
+                    onPickAudioFile = {
+                        audioFilePickerLauncher.launch(arrayOf("audio/*"))
                     }
                 )
 
@@ -838,6 +1232,10 @@ class MainActivity : ComponentActivity() {
                     onOpenQueue = { isQueueOpen = true },
                     onOpenMusicTrim = { tr -> trimmingTrack = tr },
                     isPro = isProEffective,
+                    admobEnabled = remoteSettings.admobEnabled,
+                    playerTheme = playerTheme,
+                    onOpenPlayerThemes = { isPlayerThemePickerOpen = true },
+                    onOpenWallpapers = { isThemePickerOpen = true },
                     onOpenProUpgrade = { isProUpgradeOpen = true }
                 )
 
@@ -851,7 +1249,10 @@ class MainActivity : ComponentActivity() {
                         val idx = playQueue.indexOfFirst { it.id == tr.id }.coerceAtLeast(0)
                         playbackManager.setQueue(playQueue, idx)
                     },
-                    theme = theme
+                    theme = theme,
+                    isPro = isProEffective,
+                    admobEnabled = remoteSettings.admobEnabled,
+                    onOpenProUpgrade = { isProUpgradeOpen = true }
                 )
 
                 // Equalizer Dialog
@@ -867,7 +1268,10 @@ class MainActivity : ComponentActivity() {
                         playbackManager.applyEqualizerSettings(newSettings)
                     },
                     theme = theme,
-                    track = currentTrack
+                    track = currentTrack,
+                    isPro = isProEffective,
+                    admobEnabled = remoteSettings.admobEnabled,
+                    onOpenProUpgrade = { isProUpgradeOpen = true }
                 )
 
                 // Ringtone Trimmer Dialog
@@ -880,7 +1284,10 @@ class MainActivity : ComponentActivity() {
                     track = trimmingTrack,
                     theme = theme,
                     playbackManager = playbackManager,
-                    repository = repository
+                    repository = repository,
+                    isPro = isProEffective,
+                    admobEnabled = remoteSettings.admobEnabled,
+                    onOpenProUpgrade = { isProUpgradeOpen = true }
                 )
 
                 // Karaoke Studio Dialog
@@ -911,7 +1318,10 @@ class MainActivity : ComponentActivity() {
                     },
                     onOpenLyrics = {
                         isLyricsModeOpen = true
-                    }
+                    },
+                    isPro = isProEffective,
+                    admobEnabled = remoteSettings.admobEnabled,
+                    onOpenProUpgrade = { isProUpgradeOpen = true }
                 )
 
                 // Music Bass Dialog
@@ -924,7 +1334,11 @@ class MainActivity : ComponentActivity() {
                     track = currentTrack,
                     theme = theme,
                     playbackManager = playbackManager,
-                    repository = repository
+                    repository = repository,
+                    isPro = isProEffective,
+                    admobEnabled = remoteSettings.admobEnabled,
+                    rewardedAdUnitId = remoteSettings.admobRewardedUnitId,
+                    onOpenProUpgrade = { isProUpgradeOpen = true }
                 )
 
                 // Sleep Timer Dialog
@@ -935,10 +1349,13 @@ class MainActivity : ComponentActivity() {
                     onSetTimerMinutes = { minutes ->
                         playbackManager.setSleepTimer(minutes)
                     },
-                    theme = theme
+                    theme = theme,
+                    isPro = isProEffective,
+                    admobEnabled = remoteSettings.admobEnabled,
+                    onOpenProUpgrade = { isProUpgradeOpen = true }
                 )
 
-                // Theme Dialog
+                // App Wallpaper Dialog
                 ThemeDialog(
                     isOpen = isThemePickerOpen,
                     onClose = { isThemePickerOpen = false },
@@ -946,12 +1363,25 @@ class MainActivity : ComponentActivity() {
                     onSelectTheme = { repository.saveTheme(it) },
                     theme = theme,
                     isPro = isProEffective,
+                    admobEnabled = remoteSettings.admobEnabled,
                     onOpenProUpgrade = { isProUpgradeOpen = true },
                     unlockedThemeIds = unlockedThemeIds,
                     onUnlockThemeByAd = { repository.unlockThemeByAd(it) },
                     customWallpaperUri = customWallpaperUri,
                     onSetCustomWallpaperUri = { repository.setCustomWallpaperUri(it) },
                     rewardedAdUnitId = remoteSettings.admobRewardedUnitId
+                )
+
+                // Now Playing Player Theme Picker Dialog (3 free, 12 PRO)
+                PlayerThemePickerDialog(
+                    isOpen = isPlayerThemePickerOpen,
+                    onClose = { isPlayerThemePickerOpen = false },
+                    currentPlayerTheme = playerTheme,
+                    onSelectPlayerTheme = { repository.setPlayerTheme(it) },
+                    theme = theme,
+                    isPro = isProEffective,
+                    admobEnabled = remoteSettings.admobEnabled,
+                    onOpenProUpgrade = { isProUpgradeOpen = true }
                 )
 
                 // Settings Dialog
@@ -978,14 +1408,18 @@ class MainActivity : ComponentActivity() {
                     onSetDevProState = { isPro -> repository.setDevProState(isPro) },
                     onOpenThemes = { isThemePickerOpen = true },
                     theme = theme,
-                    customWallpaperUri = customWallpaperUri
+                    customWallpaperUri = customWallpaperUri,
+                    admobEnabled = remoteSettings.admobEnabled
                 )
 
                 // Web Browser Dialog
                 WebBrowserDialog(
                     isOpen = isWebBrowserOpen,
                     onClose = { isWebBrowserOpen = false },
-                    theme = theme
+                    theme = theme,
+                    isPro = isProEffective,
+                    admobEnabled = remoteSettings.admobEnabled,
+                    onOpenProUpgrade = { isProUpgradeOpen = true }
                 )
 
                 // Create Playlist Dialog
@@ -1038,6 +1472,36 @@ class MainActivity : ComponentActivity() {
                     theme = theme,
                     source = "studio_tool"
                 )
+
+                if (isVideoMoreSheetOpen) {
+                    VideoMoreOptionsSheet(
+                        onDismiss = { isVideoMoreSheetOpen = false },
+                        onOpenEqualizer = {
+                            isVideoMoreSheetOpen = false
+                            executeWithInterstitialAd { isEqualizerOpen = true }
+                        },
+                        onOpenThemes = {
+                            isVideoMoreSheetOpen = false
+                            isThemePickerOpen = true
+                        },
+                        onOpenSettings = {
+                            isVideoMoreSheetOpen = false
+                            isSettingsOpen = true
+                        },
+                        onScanMedia = {
+                            isVideoMoreSheetOpen = false
+                            scope.launch(Dispatchers.IO) {
+                                repository.scanMediaStore(force = true)
+                                videoRepo.scanDeviceVideos()
+                            }
+                        },
+                        onOpenPro = {
+                            isVideoMoreSheetOpen = false
+                            isProUpgradeOpen = true
+                        },
+                        theme = theme
+                    )
+                }
             }
         }
     }
@@ -1091,5 +1555,343 @@ class MainActivity : ComponentActivity() {
         if (!playbackManager.isPlaying.value) {
             playbackManager.release()
         }
+    }
+}
+
+@Composable
+private fun VideoTopHeaderBar(
+    isSearchOpen: Boolean,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    onToggleSearch: (Boolean) -> Unit,
+    onOpenSidebar: () -> Unit,
+    isPro: Boolean,
+    onOpenPro: () -> Unit,
+    theme: ThemeConfig
+) {
+    val goldColor = Color(0xFFF59E0B)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .height(56.dp)
+            .padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        IconButton(
+            onClick = onOpenSidebar,
+            modifier = Modifier.testTag("btn_video_sidebar_toggle")
+        ) {
+            Icon(
+                imageVector = Icons.Default.Menu,
+                contentDescription = "Open navigation menu",
+                tint = Color.White
+            )
+        }
+
+        if (isSearchOpen) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 8.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                BasicTextField(
+                    value = searchQuery,
+                    onValueChange = onSearchQueryChange,
+                    singleLine = true,
+                    textStyle = TextStyle(color = Color.White, fontSize = 14.sp),
+                    cursorBrush = SolidColor(theme.accentColor),
+                    modifier = Modifier.weight(1f),
+                    decorationBox = { inner ->
+                        if (searchQuery.isEmpty()) {
+                            Text("Search videos...", color = Color.White.copy(alpha = 0.55f), fontSize = 13.5.sp)
+                        }
+                        inner()
+                    }
+                )
+                Icon(
+                    imageVector = Icons.Default.Close,
+                    contentDescription = "Close search",
+                    tint = Color.White.copy(alpha = 0.8f),
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clickable { onToggleSearch(false) }
+                )
+            }
+        } else {
+            Spacer(modifier = Modifier.weight(1f))
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            if (!isSearchOpen) {
+                IconButton(
+                    onClick = { onToggleSearch(true) },
+                    modifier = Modifier.testTag("btn_video_header_search")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = "Search videos",
+                        tint = Color.White,
+                        modifier = Modifier.size(24.dp)
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = onOpenPro,
+                modifier = Modifier.testTag("btn_video_header_crown")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.WorkspacePremium,
+                    contentDescription = if (isPro) "PRO Active" else "Upgrade to PRO",
+                    tint = goldColor,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideoPillMiniPlayer(
+    track: Track?,
+    isPlaying: Boolean,
+    onTogglePlay: () -> Unit,
+    onOpenQueue: () -> Unit,
+    onOpenFullPlayer: () -> Unit,
+    theme: ThemeConfig
+) {
+    if (track == null) return
+    val pillBrush = Brush.horizontalGradient(
+        colors = listOf(
+            Color(0xFF1F3B3A).copy(alpha = 0.88f),
+            Color(0xFF119956).copy(alpha = 0.86f)
+        )
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(30.dp))
+            .background(pillBrush)
+            .border(0.8.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(30.dp))
+            .clickable(onClick = onOpenFullPlayer)
+            .padding(start = 6.dp, end = 8.dp, top = 5.dp, bottom = 5.dp)
+            .testTag("video_pill_mini_player"),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(40.dp)
+                .clip(CircleShape)
+                .background(Color(0xFF334155))
+                .border(1.dp, Color.White.copy(alpha = 0.3f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            if (track.coverArt.isNotEmpty()) {
+                coil.compose.AsyncImage(
+                    model = track.coverArt,
+                    contentDescription = track.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Icon(
+                    imageVector = Icons.Default.MusicNote,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.width(10.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = track.title,
+                color = Color.White,
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = if (track.artist == "<unknown>" || track.artist.isBlank()) "Unknown" else track.artist,
+                color = Color.White.copy(alpha = 0.72f),
+                fontSize = 11.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+
+        IconButton(
+            onClick = onTogglePlay,
+            modifier = Modifier.size(40.dp)
+        ) {
+            Icon(
+                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                contentDescription = if (isPlaying) "Pause" else "Play",
+                tint = Color.White,
+                modifier = Modifier.size(26.dp)
+            )
+        }
+
+        IconButton(
+            onClick = onOpenQueue,
+            modifier = Modifier.size(40.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.QueueMusic,
+                contentDescription = "Queue",
+                tint = Color.White,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun VideoBottomNavigationBar(
+    onSelectMusic: () -> Unit,
+    onSelectVideo: () -> Unit,
+    onOpenMore: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 6.dp, horizontal = 12.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        VideoBottomNavItem(
+            icon = Icons.Default.MusicNote,
+            label = "Music",
+            selected = false,
+            onClick = onSelectMusic,
+            modifier = Modifier
+                .weight(1f)
+                .testTag("nav_tab_music")
+        )
+        VideoBottomNavItem(
+            icon = Icons.Default.OndemandVideo,
+            label = "Video",
+            selected = true,
+            onClick = onSelectVideo,
+            modifier = Modifier
+                .weight(1f)
+                .testTag("nav_tab_video")
+        )
+        VideoBottomNavItem(
+            icon = Icons.Default.MoreHoriz,
+            label = "More",
+            selected = false,
+            onClick = onOpenMore,
+            modifier = Modifier
+                .weight(1f)
+                .testTag("nav_tab_more")
+        )
+    }
+}
+
+@Composable
+private fun VideoBottomNavItem(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val contentColor = if (selected) Color.White else Color.White.copy(alpha = 0.52f)
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = contentColor,
+            modifier = Modifier.size(22.dp)
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = label,
+            color = contentColor,
+            fontSize = 11.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun VideoMoreOptionsSheet(
+    onDismiss: () -> Unit,
+    onOpenEqualizer: () -> Unit,
+    onOpenThemes: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onScanMedia: () -> Unit,
+    onOpenPro: () -> Unit,
+    theme: ThemeConfig
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = Color(0xFF111622)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = "More Options",
+                color = Color.White,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+            VideoMoreRow(Icons.Default.Tune, "Equalizer", theme.accentColor, onOpenEqualizer)
+            VideoMoreRow(Icons.Default.ColorLens, "App Wallpapers", Color(0xFF38BDF8), onOpenThemes)
+            VideoMoreRow(Icons.Default.Refresh, "Rescan Videos & Music", Color(0xFF10B981), onScanMedia)
+            VideoMoreRow(Icons.Default.WorkspacePremium, "Upgrade to PRO", Color(0xFFF59E0B), onOpenPro)
+            VideoMoreRow(Icons.Default.Settings, "Settings", Color(0xFFCBD5E1), onOpenSettings)
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+private fun VideoMoreRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+        Spacer(modifier = Modifier.width(14.dp))
+        Text(text = label, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
     }
 }

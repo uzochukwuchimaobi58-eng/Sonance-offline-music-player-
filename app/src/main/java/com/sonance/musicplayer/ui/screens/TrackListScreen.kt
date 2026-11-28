@@ -83,7 +83,10 @@ fun TrackListScreen(
     onDeleteTracks: ((trackIds: List<String>) -> Unit)? = null,
     onAddTracksToFavorites: ((trackIds: List<String>) -> Unit)? = null,
     onEnqueueTracks: ((List<Track>) -> Unit)? = null,
-    onOpenScan: (() -> Unit)? = null
+    onOpenScan: (() -> Unit)? = null,
+    hasAudioPermission: Boolean = true,
+    onRequestAudioPermission: (() -> Unit)? = null,
+    onPickAudioFile: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -429,15 +432,62 @@ fun TrackListScreen(
                                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
                                 )
                                 Text(
-                                    text = if (view == ActiveView.MOST_PLAY) {
+                                    text = if (!hasAudioPermission) {
+                                        "Allow audio permission to display songs saved on your phone."
+                                    } else if (view == ActiveView.MOST_PLAY) {
                                         "Play tracks to the end to build your Most Played playlist."
                                     } else {
-                                        "Your music library is automatically synced in the background."
+                                        "Tap Rescan Songs or open an MP3/FLAC file directly from your phone."
                                     },
                                     color = theme.textSecondary,
                                     fontSize = 12.sp,
                                     textAlign = androidx.compose.ui.text.style.TextAlign.Center
                                 )
+
+                                Spacer(modifier = Modifier.height(4.dp))
+
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (!hasAudioPermission && onRequestAudioPermission != null) {
+                                        Button(
+                                            onClick = onRequestAudioPermission,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = theme.accentColor,
+                                                contentColor = Color.Black
+                                            ),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("btn_empty_grant_permission")
+                                        ) {
+                                            Text("Allow Music Access", fontWeight = FontWeight.Bold)
+                                        }
+                                    } else if (onOpenScan != null && (view == ActiveView.LIBRARY || view == ActiveView.RECENT_ADD || view == ActiveView.FOLDER)) {
+                                        Button(
+                                            onClick = onOpenScan,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = theme.accentColor,
+                                                contentColor = Color.Black
+                                            ),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("btn_empty_rescan")
+                                        ) {
+                                            Text("Rescan Songs", fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    if (onPickAudioFile != null && (view == ActiveView.LIBRARY || view == ActiveView.RECENT_ADD || view == ActiveView.FOLDER)) {
+                                        OutlinedButton(
+                                            onClick = onPickAudioFile,
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("btn_empty_pick_file")
+                                        ) {
+                                            Text("Open File", color = theme.textPrimary)
+                                        }
+                                    }
+                                }
                             }
                         }
                     } else {

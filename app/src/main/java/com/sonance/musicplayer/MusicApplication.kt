@@ -11,6 +11,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 class MusicApplication : Application(), ImageLoaderFactory {
@@ -53,22 +56,31 @@ class MusicApplication : Application(), ImageLoaderFactory {
             defaultHandler?.uncaughtException(thread, throwable)
         }
 
-        // Run cache cleanup, AdMob initialization, and Play Billing connection off the main thread
+        // Run TLS Provider update, AdMob initialization, and Play Billing connection off the main thread
         appScope.launch {
             try {
-                val httpCacheDir = java.io.File(cacheDir, "WebView/Default/HTTP Cache")
-                val corruptedSubdir = java.io.File(httpCacheDir, "Code Cache")
-                if (corruptedSubdir.exists()) {
-                    httpCacheDir.deleteRecursively()
-                }
-            } catch (_: Throwable) {}
+                com.google.android.gms.security.ProviderInstaller.installIfNeeded(this@MusicApplication)
+                Log.d("SecurityProvider", "GMS TLS security provider verified/updated.")
+            } catch (t: Throwable) {
+                Log.w("SecurityProvider", "TLS provider check notice: ${t.message}")
+            }
 
             try {
                 com.google.android.gms.ads.MobileAds.initialize(this@MusicApplication) { initStatus ->
+                    _isAdsInitialized.value = true
                     Log.d("AdMob", "Google Mobile Ads initialized successfully: $initStatus")
                 }
             } catch (t: Throwable) {
+                _isAdsInitialized.value = true
                 Log.w("AdMob", "Safe catch during MobileAds initialization: ${t.message}")
+            }
+
+            // Fallback safeguard so banner slots never stall if offline or SDK init callback is delayed
+            launch {
+                delay(3000L)
+                if (!_isAdsInitialized.value) {
+                    _isAdsInitialized.value = true
+                }
             }
 
             delay(400L)
@@ -85,6 +97,9 @@ class MusicApplication : Application(), ImageLoaderFactory {
     companion object {
         lateinit var instance: MusicApplication
             private set
+
+        private val _isAdsInitialized = MutableStateFlow(false)
+        val isAdsInitialized: StateFlow<Boolean> = _isAdsInitialized.asStateFlow()
 
         fun isEmulatorDevice(): Boolean {
             val finger = android.os.Build.FINGERPRINT.lowercase()

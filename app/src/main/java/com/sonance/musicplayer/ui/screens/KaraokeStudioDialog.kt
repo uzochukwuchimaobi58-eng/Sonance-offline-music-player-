@@ -1,9 +1,11 @@
 package com.sonance.musicplayer.ui.screens
 
+import android.view.HapticFeedbackConstants
 import android.widget.Toast
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,36 +24,52 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.PowerSettingsNew
-import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sonance.musicplayer.model.ThemeConfig
 import com.sonance.musicplayer.model.Track
 import com.sonance.musicplayer.player.PlaybackManager
+import com.sonance.musicplayer.ui.components.AdMobBanner
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
+
+private enum class KaraokePreset(
+    val label: String,
+    val vocalReduction: Int,
+    val musicVolume: Int
+) {
+    LIGHT("Light", 40, 80),
+    MEDIUM("Medium", 70, 75),
+    FULL("Full", 95, 85)
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,335 +84,337 @@ fun KaraokeStudioDialog(
     allTracks: List<Track> = emptyList(),
     isPlaying: Boolean = false,
     onPlayTrack: ((Track) -> Unit)? = null,
-    onOpenLyrics: (() -> Unit)? = null
+    onOpenLyrics: (() -> Unit)? = null,
+    isPro: Boolean = false,
+    admobEnabled: Boolean = true,
+    onOpenProUpgrade: () -> Unit = {}
 ) {
     if (!isOpen) return
 
     val context = LocalContext.current
-    var localIsKaraokeActive by remember(isKaraokeActive) { mutableStateOf(isKaraokeActive) }
-    var midAirValue by remember { mutableFloatStateOf(69f) } // Mid Air / Vocal Attenuation: 0..100
-    var highAirValue by remember { mutableFloatStateOf(69f) } // High Air / Clarity: 0..100
-    var isLinked by remember { mutableStateOf(false) }
-    var isTrimActive by remember { mutableStateOf(false) }
+    val view = LocalView.current
 
-    // Live audio update whenever knobs change or power is toggled
-    LaunchedEffect(localIsKaraokeActive, midAirValue, highAirValue, isTrimActive) {
-        val effectiveReduction = if (isTrimActive) (midAirValue + 10f).coerceAtMost(100f) else midAirValue
-        val effectiveHighAir = if (isTrimActive) (highAirValue + 10f).coerceAtMost(100f) else highAirValue
+    var localIsKaraokeActive by remember(isKaraokeActive) { mutableStateOf(isKaraokeActive) }
+    var vocalReduction by remember(isOpen) {
+        mutableFloatStateOf(
+            (playbackManager?.getKaraokeVocalReduction() ?: 70f).coerceIn(0f, 100f)
+        )
+    }
+    var musicVolume by remember(isOpen) {
+        mutableFloatStateOf(
+            (playbackManager?.getKaraokeMusicVolume() ?: 75f).coerceIn(0f, 100f)
+        )
+    }
+
+    val visualizerBytes by playbackManager?.visualizerFft?.collectAsState()
+        ?: remember { mutableStateOf(ByteArray(64)) }
+
+    // Apply real-time DSP changes whenever active or levels change
+    LaunchedEffect(localIsKaraokeActive, vocalReduction, musicVolume) {
         if (localIsKaraokeActive) {
-            playbackManager?.setKaraokeMode(true, effectiveReduction, effectiveHighAir)
+            playbackManager?.setKaraokeMode(true, vocalReduction, musicVolume)
         }
     }
 
-    val cyanGlow = Color(0xFF00E5FF)
-    val pinkGlow = Color(0xFFFF2A6D)
-    val darkPanelBg = Color(0xFF070B13)
-    val lightChassisBg = Color(0xFFDCE6EB)
+    val cyanAccent = Color(0xFF00E5FF)
+    val cyanGlow = Color(0xFF67E8F9)
+    val cyanDeep = Color(0xFF0891B2)
+    val sheetBgBrush = remember {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color(0xFF191F2D),
+                Color(0xFF121722),
+                Color(0xFF0B0E16)
+            )
+        )
+    }
+    val cardColor = Color(0xFF1E2534).copy(alpha = 0.88f)
+
+    val activePreset = KaraokePreset.entries.firstOrNull {
+        abs(vocalReduction.roundToInt() - it.vocalReduction) <= 1 &&
+            abs(musicVolume.roundToInt() - it.musicVolume) <= 1
+    }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
         onDismissRequest = onClose,
         sheetState = sheetState,
-        containerColor = darkPanelBg,
+        containerColor = Color(0xFF151A26),
         dragHandle = null,
         modifier = Modifier.testTag("karaoke_studio_dialog")
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
+                .background(sheetBgBrush)
         ) {
-            // Drag pill
-            Box(
-                modifier = Modifier
-                    .padding(top = 10.dp, bottom = 6.dp)
-                    .align(Alignment.CenterHorizontally)
-                    .width(36.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(Color.White.copy(alpha = 0.25f))
-            )
-
-            // TOP DARK STUDIO VU METER PANEL (Image 2 Design)
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(230.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            listOf(
-                                Color(0xFF04070D),
-                                Color(0xFF0B1220),
-                                Color(0xFF080D17)
-                            )
-                        )
-                    )
+                    .navigationBarsPadding()
             ) {
-                // Top header title: F R E S H   A I R
-                Row(
+                BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .weight(1f, fill = false)
                 ) {
-                    Column {
-                        Text(
-                            text = "F R E S H   A I R",
-                            color = Color(0xFFE2E8F0),
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Black,
-                            letterSpacing = 6.sp
-                        )
-                        Text(
-                            text = "KARAOKE VOCAL PROCESSOR",
-                            color = cyanGlow.copy(alpha = 0.75f),
-                            fontSize = 8.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 1.2.sp
-                        )
-                    }
+                    val knobSize = if (maxWidth < 360.dp) 110.dp else 124.dp
 
-                    IconButton(
-                        onClick = onClose,
+                    Column(
                         modifier = Modifier
-                            .size(32.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.08f))
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 18.dp, vertical = 10.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "Close",
-                            tint = Color.White.copy(alpha = 0.7f),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
+                    // Drag pill
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .width(40.dp)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(Color.White.copy(alpha = 0.24f))
+                    )
 
-                // Glowing Analog Dynamic Meter Gauge Arc
-                FreshAirAnalogMeter(
-                    value = (midAirValue + highAirValue) / 2f,
-                    isActive = localIsKaraokeActive,
-                    cyanColor = cyanGlow,
-                    pinkColor = pinkGlow,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(180.dp)
-                        .align(Alignment.BottomCenter)
-                )
-            }
+                    Spacer(modifier = Modifier.height(10.dp))
 
-            // BOTTOM SLEEK OFF-WHITE HARDWARE CHASSIS (Image 2 Design)
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = lightChassisBg,
-                shape = RoundedCornerShape(topStart = 0.dp, topEnd = 0.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 18.dp)
-                ) {
-                    // TWO BIG CIRCULAR KNOBS SECTION ("MID AIR" & "HIGH AIR")
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        // Big Knob 1: MID AIR (Turns music to Bass Instruments)
-                        FreshAirBigKnob(
-                            label = "MID AIR",
-                            subLabel = "BASS INSTRUMENT",
-                            value = midAirValue.toInt(),
-                            onValueChange = { newVal ->
-                                val delta = newVal - midAirValue
-                                midAirValue = newVal.toFloat()
-                                if (isLinked) {
-                                    highAirValue = (highAirValue + delta).coerceIn(0f, 100f)
-                                }
-                            },
-                            onTurnOn = {
-                                if (!localIsKaraokeActive) {
-                                    localIsKaraokeActive = true
-                                }
-                            },
-                            isActive = localIsKaraokeActive,
-                            cyanColor = cyanGlow,
-                            modifier = Modifier.testTag("knob_mid_air")
-                        )
-
-                        // Center Link Button: OK / LINK
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Surface(
-                                onClick = { isLinked = !isLinked },
-                                shape = RoundedCornerShape(16.dp),
-                                color = if (isLinked) cyanGlow.copy(alpha = 0.20f) else Color.White,
-                                border = androidx.compose.foundation.BorderStroke(
-                                    1.5.dp,
-                                    if (isLinked) cyanGlow else Color(0xFFB0C4CE)
-                                ),
-                                shadowElevation = 2.dp,
-                                modifier = Modifier
-                                    .width(52.dp)
-                                    .height(28.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = if (isLinked) "LINK" else "OK",
-                                        color = if (isLinked) Color(0xFF00838F) else Color(0xFF475569),
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Black,
-                                        letterSpacing = 0.5.sp
-                                    )
-                                }
-                            }
-                        }
-
-                        // Big Knob 2: HIGH AIR (Bass Volume)
-                        FreshAirBigKnob(
-                            label = "HIGH AIR",
-                            subLabel = "BASS VOLUME",
-                            value = highAirValue.toInt(),
-                            onValueChange = { newVal ->
-                                val delta = newVal - highAirValue
-                                highAirValue = newVal.toFloat()
-                                if (isLinked) {
-                                    midAirValue = (midAirValue + delta).coerceIn(0f, 100f)
-                                }
-                            },
-                            onTurnOn = {
-                                if (!localIsKaraokeActive) {
-                                    localIsKaraokeActive = true
-                                }
-                            },
-                            isActive = localIsKaraokeActive,
-                            cyanColor = cyanGlow,
-                            modifier = Modifier.testTag("knob_high_air")
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(18.dp))
-
-                    // BOTTOM HARDWARE CONTROLS: POWER & TRIM BUTTONS (Image 2)
+                    // HEADER: Karaoke Studio / AI Vocal Remover
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Left: POWER button
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.clickable {
-                                val newState = !localIsKaraokeActive
-                                localIsKaraokeActive = newState
-                                playbackManager?.setKaraokeMode(newState, midAirValue, highAirValue)
-                                Toast.makeText(
-                                    context,
-                                    if (newState) "🎤 Karaoke Mode ON: Vocals attenuated" else "Karaoke Mode turned OFF",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text(
-                                    text = "POWER",
-                                    color = Color(0xFF475569),
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 1.sp
-                                )
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .shadow(3.dp, CircleShape)
-                                        .clip(CircleShape)
-                                        .background(Color.White)
-                                        .border(
-                                            1.5.dp,
-                                            if (localIsKaraokeActive) cyanGlow else Color(0xFFCBD5E1),
-                                            CircleShape
-                                        ),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.PowerSettingsNew,
-                                        contentDescription = "Power",
-                                        tint = if (localIsKaraokeActive) cyanGlow else Color(0xFF94A3B8),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Karaoke Studio",
+                                color = Color.White,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.2.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "AI Vocal Remover",
+                                color = if (localIsKaraokeActive) cyanGlow else Color(0xFF94A3B8),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.4.sp,
+                                maxLines = 1
+                            )
                         }
 
-                        // Center Status readout
-                        Text(
-                            text = if (localIsKaraokeActive) "KARAOKE IS ACTIVE" else "STANDBY",
-                            color = if (localIsKaraokeActive) Color(0xFF007788) else Color(0xFF64748B),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Black,
-                            letterSpacing = 1.sp
-                        )
+                        IconButton(
+                            onClick = onClose,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("btn_close_karaoke_studio")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Close Karaoke Studio",
+                                tint = Color.White.copy(alpha = 0.72f),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
 
-                        // Right: TRIM button
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.clickable {
-                                isTrimActive = !isTrimActive
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    // LIVE AUDIO WAVEFORM / LEVEL METER (Capped at 30 fps)
+                    KaraokeWaveformMeter30Fps(
+                        visualizerBytes = visualizerBytes,
+                        isPlaying = isPlaying,
+                        isKaraokeActive = localIsKaraokeActive,
+                        vocalReduction = vocalReduction,
+                        musicVolume = musicVolume,
+                        cyanAccent = cyanAccent,
+                        cyanGlow = cyanGlow
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // SINGLE CLEAR ON/OFF TOGGLE FOR VOCAL REMOVER
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable {
+                                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                val newState = !localIsKaraokeActive
+                                localIsKaraokeActive = newState
+                                playbackManager?.setKaraokeMode(newState, vocalReduction, musicVolume)
                                 Toast.makeText(
                                     context,
-                                    if (isTrimActive) "Trim Boost ON (+10% Air)" else "Trim Boost OFF",
+                                    if (newState) "AI Vocal Remover ON" else "AI Vocal Remover OFF",
                                     Toast.LENGTH_SHORT
                                 ).show()
                             }
+                            .testTag("toggle_vocal_remover"),
+                        shape = RoundedCornerShape(16.dp),
+                        color = cardColor,
+                        border = BorderStroke(
+                            width = if (localIsKaraokeActive) 1.2.dp else 1.dp,
+                            color = if (localIsKaraokeActive) cyanAccent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.09f)
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "TRIM",
-                                    color = Color(0xFF475569),
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    letterSpacing = 1.sp
+                                    text = "AI Vocal Remover",
+                                    color = Color.White,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
                                 )
-                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = if (localIsKaraokeActive) {
+                                        "ON • Vocals isolated & reduced"
+                                    } else {
+                                        "OFF • Original stereo audio"
+                                    },
+                                    color = if (localIsKaraokeActive) cyanGlow else Color(0xFF94A3B8),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+
+                            KaraokeOnOffSwitch(
+                                checked = localIsKaraokeActive,
+                                onCheckedChange = { checked ->
+                                    view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                    localIsKaraokeActive = checked
+                                    playbackManager?.setKaraokeMode(checked, vocalReduction, musicVolume)
+                                    Toast.makeText(
+                                        context,
+                                        if (checked) "AI Vocal Remover ON" else "AI Vocal Remover OFF",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                },
+                                activeColor = cyanAccent,
+                                activeDeepColor = cyanDeep,
+                                modifier = Modifier.testTag("switch_vocal_remover")
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // TWO KNOBS: VOCAL REDUCTION & MUSIC VOLUME (No OK button)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        // Knob 1: Vocal Reduction
+                        KaraokeKnobCard(
+                            title = "Vocal Reduction",
+                            value = vocalReduction.roundToInt(),
+                            knobSize = knobSize,
+                            isActive = localIsKaraokeActive,
+                            accentColor = cyanAccent,
+                            glowColor = cyanGlow,
+                            cardColor = cardColor,
+                            onTurnOn = {
+                                if (!localIsKaraokeActive) {
+                                    localIsKaraokeActive = true
+                                }
+                            },
+                            onValueChange = { newVal ->
+                                vocalReduction = newVal.toFloat()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("knob_vocal_reduction")
+                        )
+
+                        // Knob 2: Music Volume
+                        KaraokeKnobCard(
+                            title = "Music Volume",
+                            value = musicVolume.roundToInt(),
+                            knobSize = knobSize,
+                            isActive = localIsKaraokeActive,
+                            accentColor = cyanAccent,
+                            glowColor = cyanGlow,
+                            cardColor = cardColor,
+                            onTurnOn = {
+                                if (!localIsKaraokeActive) {
+                                    localIsKaraokeActive = true
+                                }
+                            },
+                            onValueChange = { newVal ->
+                                musicVolume = newVal.toFloat()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("knob_music_volume")
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // PRESET CHIPS: Light, Medium, Full
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        KaraokePreset.entries.forEach { preset ->
+                            val isSelected = localIsKaraokeActive && activePreset == preset
+                            Surface(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                                        localIsKaraokeActive = true
+                                        vocalReduction = preset.vocalReduction.toFloat()
+                                        musicVolume = preset.musicVolume.toFloat()
+                                        playbackManager?.setKaraokeMode(
+                                            true,
+                                            preset.vocalReduction.toFloat(),
+                                            preset.musicVolume.toFloat()
+                                        )
+                                    }
+                                    .testTag("chip_karaoke_preset_${preset.label.lowercase()}"),
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) cyanAccent.copy(alpha = 0.18f) else cardColor,
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.4.dp else 1.dp,
+                                    color = if (isSelected) cyanAccent else Color.White.copy(alpha = 0.12f)
+                                )
+                            ) {
                                 Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .shadow(3.dp, CircleShape)
-                                        .clip(CircleShape)
-                                        .background(Color.White)
-                                        .border(
-                                            1.5.dp,
-                                            if (isTrimActive) cyanGlow else Color(0xFFCBD5E1),
-                                            CircleShape
-                                        ),
-                                    contentAlignment = Alignment.Center
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(10.dp)
-                                            .clip(CircleShape)
-                                            .background(if (isTrimActive) cyanGlow else Color(0xFF94A3B8))
+                                    Text(
+                                        text = preset.label,
+                                        color = if (isSelected) cyanGlow else Color(0xFFE2E8F0),
+                                        fontSize = 12.5.sp,
+                                        fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                        maxLines = 1
                                     )
                                 }
                             }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(18.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
-                    // NOW PLAYING & SING ALONG BAR
+                    // NOW PLAYING & PROMINENT SING WITH SYNCED LYRICS CTA
                     val activeSong = track ?: allTracks.firstOrNull()
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        color = Color.White.copy(alpha = 0.75f),
-                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFCBD5E1))
+                        shape = RoundedCornerShape(18.dp),
+                        color = cardColor,
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.09f))
                     ) {
                         Column(modifier = Modifier.padding(12.dp)) {
                             Row(
@@ -408,15 +428,16 @@ fun KaraokeStudioDialog(
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(cyanGlow.copy(alpha = 0.2f)),
+                                            .size(38.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(cyanAccent.copy(alpha = 0.14f))
+                                            .border(1.dp, cyanAccent.copy(alpha = 0.30f), RoundedCornerShape(10.dp)),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
                                             imageVector = if (isPlaying) Icons.Default.GraphicEq else Icons.Default.MusicNote,
                                             contentDescription = null,
-                                            tint = Color(0xFF00838F),
+                                            tint = cyanGlow,
                                             modifier = Modifier.size(20.dp)
                                         )
                                     }
@@ -426,22 +447,25 @@ fun KaraokeStudioDialog(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = activeSong?.title ?: "No Song Selected",
-                                            color = Color(0xFF0F172A),
+                                            color = Color.White,
                                             fontSize = 13.5.sp,
                                             fontWeight = FontWeight.Bold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = if (isPlaying) "Playing • Sing along live" else "Ready • Tap play to test",
-                                            color = Color(0xFF64748B),
+                                            text = if (isPlaying) {
+                                                "Playing • Ready for vocals"
+                                            } else {
+                                                "Paused • Tap play to preview"
+                                            },
+                                            color = Color(0xFF94A3B8),
                                             fontSize = 11.sp,
                                             maxLines = 1
                                         )
                                     }
                                 }
 
-                                // Play / Pause Button
                                 IconButton(
                                     onClick = {
                                         if (track != null) {
@@ -451,25 +475,33 @@ fun KaraokeStudioDialog(
                                         }
                                     },
                                     modifier = Modifier
-                                        .size(38.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFF00ACC1))
+                                        .size(48.dp)
+                                        .testTag("btn_karaoke_play_pause")
                                 ) {
-                                    Icon(
-                                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                        contentDescription = if (isPlaying) "Pause" else "Play",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(cyanDeep),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                            contentDescription = if (isPlaying) "Pause" else "Play",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
                                 }
                             }
 
                             if (onOpenLyrics != null && activeSong != null) {
-                                Spacer(modifier = Modifier.height(8.dp))
+                                Spacer(modifier = Modifier.height(10.dp))
                                 Button(
                                     onClick = {
+                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                         localIsKaraokeActive = true
-                                        playbackManager?.setKaraokeMode(true, midAirValue, highAirValue)
+                                        playbackManager?.setKaraokeMode(true, vocalReduction, musicVolume)
                                         if (!isPlaying) {
                                             if (track != null) playbackManager?.resume()
                                             else onPlayTrack?.invoke(activeSong)
@@ -479,389 +511,533 @@ fun KaraokeStudioDialog(
                                     },
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(36.dp),
-                                    shape = RoundedCornerShape(8.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF00ACC1))
+                                        .height(50.dp)
+                                        .testTag("btn_sing_synced_lyrics"),
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = cyanAccent,
+                                        contentColor = Color(0xFF04222A)
+                                    )
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Subtitles,
+                                        imageVector = Icons.Default.Mic,
                                         contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(15.dp)
+                                        tint = Color(0xFF04222A),
+                                        modifier = Modifier.size(19.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
                                     Text(
                                         text = "Sing with Synced Lyrics",
-                                        color = Color.White,
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold
+                                        color = Color(0xFF04222A),
+                                        fontSize = 14.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        letterSpacing = 0.2.sp
                                     )
                                 }
                             }
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(6.dp))
                 }
+            }
+
+            AdMobBanner(
+                isPro = isPro,
+                admobEnabled = admobEnabled,
+                onOpenProUpgrade = onOpenProUpgrade,
+                theme = theme
+            )
             }
         }
     }
 }
 
 /**
- * Top Analog Studio VU Meter / Arc Gauge (Image 2 style)
+ * Lightweight Live Audio Waveform & Level Meter capped strictly at 30 fps (~33ms/frame).
+ * Avoids per-frame allocations and stops ticking when audio is idle for low-end device smoothness.
  */
 @Composable
-private fun FreshAirAnalogMeter(
-    value: Float, // 0..100
-    isActive: Boolean,
-    cyanColor: Color,
-    pinkColor: Color,
-    modifier: Modifier = Modifier
+private fun KaraokeWaveformMeter30Fps(
+    visualizerBytes: ByteArray,
+    isPlaying: Boolean,
+    isKaraokeActive: Boolean,
+    vocalReduction: Float,
+    musicVolume: Float,
+    cyanAccent: Color,
+    cyanGlow: Color
 ) {
-    val animatedValue by animateFloatAsState(
-        targetValue = if (isActive) value else 0f,
-        animationSpec = tween(durationMillis = 350, easing = FastOutSlowInEasing),
-        label = "meter_anim"
-    )
+    val barCount = 24
+    val barLevels = remember { FloatArray(barCount) { 0.14f } }
+    var frameTick by remember { mutableIntStateOf(0) }
+    val latestBytes by rememberUpdatedState(visualizerBytes)
+    val latestKaraokeActive by rememberUpdatedState(isKaraokeActive)
+    val latestVocalReduction by rememberUpdatedState(vocalReduction)
+    val latestMusicVolume by rememberUpdatedState(musicVolume)
 
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val center = Offset(w / 2f, h + 15.dp.toPx())
-        val radius = (w * 0.46f).coerceAtMost(h * 1.35f)
-
-        // Arc starts at 195 deg to 345 deg (150 deg sweep)
-        val startAngle = 195f
-        val sweepAngle = 150f
-
-        // Subtle background guide arc
-        drawArc(
-            color = Color.White.copy(alpha = 0.08f),
-            startAngle = startAngle,
-            sweepAngle = sweepAngle,
-            useCenter = false,
-            topLeft = Offset(center.x - radius, center.y - radius),
-            size = Size(radius * 2, radius * 2),
-            style = Stroke(width = 2.dp.toPx())
-        )
-
-        // Outer Radial Tick Marks
-        val tickCount = 42
-        for (i in 0..tickCount) {
-            val progress = i.toFloat() / tickCount
-            val angleDeg = startAngle + progress * sweepAngle
-            val angleRad = Math.toRadians(angleDeg.toDouble())
-
-            val isPinkZone = progress >= 0.78f
-            val baseColor = if (isPinkZone) pinkColor else cyanColor
-            val isLit = isActive && progress <= (animatedValue / 100f)
-
-            val tickLen = if (i % 6 == 0) 12.dp.toPx() else 6.dp.toPx()
-            val r1 = radius - tickLen
-            val r2 = radius
-
-            val p1 = Offset((center.x + r1 * cos(angleRad)).toFloat(), (center.y + r1 * sin(angleRad)).toFloat())
-            val p2 = Offset((center.x + r2 * cos(angleRad)).toFloat(), (center.y + r2 * sin(angleRad)).toFloat())
-
-            drawLine(
-                color = if (isLit) baseColor else Color.White.copy(alpha = 0.12f),
-                start = p1,
-                end = p2,
-                strokeWidth = if (i % 6 == 0) 2.2.dp.toPx() else 1.2.dp.toPx(),
-                cap = StrokeCap.Round
-            )
+    LaunchedEffect(isPlaying) {
+        var phase = 0f
+        if (!isPlaying) {
+            // Smoothly settle bars down once, then stop timer completely to save CPU/battery
+            for (step in 0 until 8) {
+                var maxDiff = 0f
+                for (i in 0 until barCount) {
+                    val target = 0.14f
+                    barLevels[i] = barLevels[i] + (target - barLevels[i]) * 0.35f
+                    maxDiff = maxOf(maxDiff, abs(barLevels[i] - target))
+                }
+                frameTick++
+                if (maxDiff < 0.01f) break
+                delay(33L)
+            }
+            return@LaunchedEffect
         }
 
-        // Active Glowing Arc Line
-        val currentSweep = sweepAngle * (animatedValue / 100f).coerceIn(0f, 1f)
-        if (isActive && currentSweep > 1f) {
-            drawArc(
-                brush = Brush.horizontalGradient(
-                    listOf(cyanColor, cyanColor, pinkColor),
-                    startX = center.x - radius,
-                    endX = center.x + radius
-                ),
-                startAngle = startAngle,
-                sweepAngle = currentSweep,
-                useCenter = false,
-                topLeft = Offset(center.x - radius, center.y - radius),
-                size = Size(radius * 2, radius * 2),
-                style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
-            )
+        while (isActive) {
+            phase += 0.24f
+            if (phase > (2f * PI).toFloat()) phase -= (2f * PI).toFloat()
+
+            val bytes = latestBytes
+            val karaokeOn = latestKaraokeActive
+            val drive = (0.42f + (latestMusicVolume / 100f) * 0.45f) *
+                (if (karaokeOn) 1.0f else 0.72f)
+            val vocalDip = if (karaokeOn) (latestVocalReduction / 100f) * 0.22f else 0f
+
+            for (i in 0 until barCount) {
+                val sampleIdx = (i * bytes.size) / barCount
+                val rawSample = bytes.getOrNull(sampleIdx)?.toInt() ?: 0
+                val realAmp = (abs(rawSample) / 128f).coerceIn(0f, 1f)
+
+                // Center bands represent vocal frequencies slightly attenuated when vocal remover is active
+                val centerProximity = 1f - abs((i - barCount / 2f) / (barCount / 2f))
+                val synth = (0.22f + 0.56f * abs(sin(phase * (1f + (i % 5) * 0.18f) + i * 0.42f))) *
+                    drive * (1f - vocalDip * centerProximity)
+
+                val target = (if (realAmp > 0.04f) (realAmp * 0.65f + synth * 0.35f) else synth)
+                    .coerceIn(0.10f, 1.0f)
+
+                // Smooth exponential damping for fluid 30 fps motion
+                barLevels[i] = barLevels[i] + (target - barLevels[i]) * 0.42f
+            }
+
+            frameTick++
+            delay(33L) // ~30 fps cap
         }
+    }
 
-        // Glowing Needle Pointer (pointing to current level)
-        val needleAngleDeg = startAngle + (animatedValue / 100f).coerceIn(0f, 1f) * sweepAngle
-        val needleRad = Math.toRadians(needleAngleDeg.toDouble())
-        val needleTip = Offset(
-            (center.x + (radius - 4.dp.toPx()) * cos(needleRad)).toFloat(),
-            (center.y + (radius - 4.dp.toPx()) * sin(needleRad)).toFloat()
+    // Compute quick average meter level for header badge
+    val avgLevel = remember(frameTick) {
+        var sum = 0f
+        for (i in 0 until barCount) sum += barLevels[i]
+        ((sum / barCount) * 100f).roundToInt().coerceIn(0, 100)
+    }
+
+    val activeBrush = remember(cyanAccent, cyanGlow) {
+        Brush.verticalGradient(listOf(cyanGlow, cyanAccent))
+    }
+    val inactiveBrush = remember {
+        Brush.verticalGradient(listOf(Color(0xFF475569), Color(0xFF334155)))
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(68.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0xFF0C1018),
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isKaraokeActive) cyanAccent.copy(alpha = 0.34f) else Color.White.copy(alpha = 0.08f)
         )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(
+                                when {
+                                    isPlaying && isKaraokeActive -> cyanAccent
+                                    isPlaying -> Color(0xFF94A3B8)
+                                    else -> Color(0xFF475569)
+                                }
+                            )
+                    )
+                    Text(
+                        text = when {
+                            isPlaying && isKaraokeActive -> "LIVE • VOCALS REDUCED"
+                            isPlaying -> "LIVE • ORIGINAL AUDIO"
+                            isKaraokeActive -> "ARMED • READY TO SING"
+                            else -> "STANDBY"
+                        },
+                        color = if (isKaraokeActive) cyanGlow else Color(0xFF94A3B8),
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.8.sp
+                    )
+                }
 
-        // Needle glow
-        if (isActive) {
-            drawLine(
-                color = cyanColor.copy(alpha = 0.45f),
-                start = center,
-                end = needleTip,
-                strokeWidth = 6.dp.toPx(),
-                cap = StrokeCap.Round
-            )
+                Text(
+                    text = if (isPlaying) "$avgLevel%" else "0%",
+                    color = if (isKaraokeActive && isPlaying) cyanGlow else Color(0xFF64748B),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(34.dp)
+            ) {
+                // Read frameTick inside Canvas draw scope to trigger invalidation only at 30 fps
+                @Suppress("UNUSED_VARIABLE")
+                val tick = frameTick
+                val w = size.width
+                val h = size.height
+                val centerY = h / 2f
+                val step = w / barCount
+                val barWidth = (step * 0.56f).coerceAtLeast(2.5.dp.toPx())
+                val corner = CornerRadius(barWidth / 2f)
+                val barBrush = if (isKaraokeActive) activeBrush else inactiveBrush
+
+                for (i in 0 until barCount) {
+                    val level = barLevels[i]
+                    val barH = (h * level).coerceAtLeast(3.dp.toPx())
+                    val x = i * step + (step - barWidth) / 2f
+                    drawRoundRect(
+                        brush = barBrush,
+                        topLeft = Offset(x, centerY - barH / 2f),
+                        size = Size(barWidth, barH),
+                        cornerRadius = corner,
+                        alpha = if (isKaraokeActive) (0.55f + 0.45f * level) else 0.45f
+                    )
+                }
+            }
         }
-
-        // Needle main line
-        drawLine(
-            color = if (isActive) cyanColor else Color.White.copy(alpha = 0.4f),
-            start = center,
-            end = needleTip,
-            strokeWidth = 2.5.dp.toPx(),
-            cap = StrokeCap.Round
-        )
-
-        // Pivot center cap
-        drawCircle(
-            color = Color(0xFF0F172A),
-            radius = 16.dp.toPx(),
-            center = center
-        )
-        drawCircle(
-            color = if (isActive) cyanColor else Color(0xFF475569),
-            radius = 6.dp.toPx(),
-            center = center
-        )
     }
 }
 
-/**
- * Large Raised Off-White Tactile Rotary Knob matching Image 2 ("Fresh Air" style):
- * - Raised white circular disc with drop shadow and tactile bevel
- * - Outer glowing cyan rim arc gauge
- * - Inside readout: Big bold number (e.g. "69"), "MID AIR" or "HIGH AIR", "ON"
- * - Working draggable touch interaction adjusting value from 0 to 100
- */
 @Composable
-private fun FreshAirBigKnob(
-    label: String,
-    subLabel: String = "",
-    value: Int, // 0..100
-    onValueChange: (Int) -> Unit,
+private fun KaraokeKnobCard(
+    title: String,
+    value: Int,
+    knobSize: Dp,
     isActive: Boolean,
-    cyanColor: Color,
-    onTurnOn: (() -> Unit)? = null,
+    accentColor: Color,
+    glowColor: Color,
+    cardColor: Color,
+    onTurnOn: () -> Unit,
+    onValueChange: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val knobSize = 120.dp
-    var isDragging by remember { mutableStateOf(false) }
-
-    val currentValue by rememberUpdatedState(value)
-    val currentOnValueChange by rememberUpdatedState(onValueChange)
-    val currentOnTurnOn by rememberUpdatedState(onTurnOn)
-
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(20.dp),
+        color = cardColor,
+        border = BorderStroke(
+            width = if (isActive) 1.2.dp else 1.dp,
+            color = if (isActive) accentColor.copy(alpha = 0.52f) else Color.White.copy(alpha = 0.09f)
+        )
     ) {
-        Box(
+        Column(
             modifier = Modifier
-                .size(knobSize)
-                .pointerInput(Unit) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown(pass = PointerEventPass.Main, requireUnconsumed = true)
-                        val activePointerId = down.id
-                        isDragging = true
-                        down.consume()
-                        currentOnTurnOn?.invoke()
+                .fillMaxWidth()
+                .padding(vertical = 12.dp, horizontal = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = title,
+                color = if (isActive) Color.White else Color(0xFF94A3B8),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
 
-                        val centerX = size.width / 2f
-                        val centerY = size.height / 2f
-                        val knobRadiusPx = (size.width / 2f - 4.dp.toPx()) * 0.85f
-                        var lastPos = down.position
-                        var accum = currentValue.toFloat()
+            Spacer(modifier = Modifier.height(10.dp))
 
-                        try {
-                            while (true) {
-                                val event = awaitPointerEvent(pass = PointerEventPass.Main)
-                                val change = event.changes.firstOrNull { it.id == activePointerId } ?: break
-                                if (!change.pressed) break
-                                change.consume()
+            KaraokeRotaryKnob(
+                value = value,
+                knobSize = knobSize,
+                isActive = isActive,
+                accentColor = accentColor,
+                glowColor = glowColor,
+                onTurnOn = onTurnOn,
+                onValueChange = onValueChange
+            )
+        }
+    }
+}
 
-                                val currPos = change.position
-                                val dy = currPos.y - lastPos.y
-                                val dx = currPos.x - lastPos.x
+@Composable
+private fun KaraokeRotaryKnob(
+    value: Int,
+    knobSize: Dp,
+    isActive: Boolean,
+    accentColor: Color,
+    glowColor: Color,
+    onTurnOn: () -> Unit,
+    onValueChange: (Int) -> Unit
+) {
+    val view = LocalView.current
+    val currentValue by rememberUpdatedState(value)
+    val currentOnTurnOn by rememberUpdatedState(onTurnOn)
+    val currentOnValueChange by rememberUpdatedState(onValueChange)
 
-                                val rx = currPos.x - centerX
-                                val ry = currPos.y - centerY
-                                val dist = kotlin.math.hypot(rx, ry)
+    val dialBrush = remember {
+        Brush.radialGradient(
+            colors = listOf(
+                Color(0xFF3B475C),
+                Color(0xFF1E2636),
+                Color(0xFF101521)
+            )
+        )
+    }
 
-                                // 1. Clockwise tangential circular component
-                                val tangentialDelta = if (dist > 6f) {
-                                    (dx * (-ry / dist) + dy * (rx / dist))
-                                } else 0f
-                                val circularDelta = (tangentialDelta / (2 * Math.PI.toFloat() * dist.coerceAtLeast(knobRadiusPx * 0.5f))) * (360f / 270f) * 100f * 1.5f
+    Box(
+        modifier = Modifier
+            .size(knobSize)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(pass = PointerEventPass.Main, requireUnconsumed = true)
+                    val activePointerId = down.id
+                    down.consume()
+                    currentOnTurnOn()
 
-                                // 2. Vertical scroll component (up = increase, down = decrease)
-                                val verticalScrollDelta = (-dy / (size.height * 1.4f)) * 100f
+                    val centerX = size.width / 2f
+                    val centerY = size.height / 2f
+                    val knobRadiusPx = (size.width / 2f - 5.dp.toPx()) * 0.74f
+                    var lastPos = down.position
+                    var accum = currentValue.toFloat()
+                    var lastHapticStep = currentValue / 5
 
-                                val delta = if (kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.25f && kotlin.math.abs(dy) >= 1.5f) {
-                                    verticalScrollDelta
-                                } else if (kotlin.math.abs(circularDelta) >= 0.15f) {
-                                    circularDelta
-                                } else {
-                                    verticalScrollDelta
-                                }
-
-                                accum = (accum + delta).coerceIn(0f, 100f)
-                                currentOnValueChange(accum.roundToInt())
-
-                                lastPos = currPos
-                            }
-                        } finally {
-                            isDragging = false
+                    // Allow direct tap around outer ring to jump smoothly or drag cleanly
+                    val rxDown = down.position.x - centerX
+                    val ryDown = down.position.y - centerY
+                    if (hypot(rxDown, ryDown) >= size.width * 0.36f) {
+                        var deg = Math.toDegrees(atan2(ryDown.toDouble(), rxDown.toDouble())).toFloat()
+                        if (deg < 135f) deg += 360f
+                        if (deg <= 405f) {
+                            val tappedVal = (((deg - 135f) / 270f) * 100f).roundToInt().coerceIn(0, 100)
+                            accum = tappedVal.toFloat()
+                            currentOnValueChange(tappedVal)
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            lastHapticStep = tappedVal / 5
                         }
                     }
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val center = Offset(size.width / 2f, size.height / 2f)
-                val outerRadius = size.width / 2f - 4.dp.toPx()
-                val knobRadius = outerRadius * 0.85f
 
-                // Arc angles: 135 deg to 405 deg (270 deg sweep)
-                val startAngle = 135f
-                val sweepAngle = 270f
-                val fraction = (currentValue / 100f).coerceIn(0f, 1f)
+                    while (true) {
+                        val event = awaitPointerEvent(pass = PointerEventPass.Main)
+                        val change = event.changes.firstOrNull { it.id == activePointerId } ?: break
+                        if (!change.pressed) break
+                        change.consume()
 
-                // 1. Inactive Rim Arc Track
+                        val currPos = change.position
+                        val dy = currPos.y - lastPos.y
+                        val dx = currPos.x - lastPos.x
+                        val rx = currPos.x - centerX
+                        val ry = currPos.y - centerY
+                        val dist = hypot(rx, ry)
+
+                        val tangentialDelta = if (dist > 6f) {
+                            (dx * (-ry / dist) + dy * (rx / dist))
+                        } else 0f
+                        val circularDelta = (tangentialDelta / (2f * PI.toFloat() * dist.coerceAtLeast(knobRadiusPx * 0.5f))) * (360f / 270f) * 100f * 1.4f
+                        val verticalDelta = (-dy / (size.height * 1.35f)) * 100f
+
+                        val delta = if (abs(dy) > abs(dx) * 1.25f && abs(dy) >= 1.5f) {
+                            verticalDelta
+                        } else if (abs(circularDelta) >= 0.15f) {
+                            circularDelta
+                        } else {
+                            verticalDelta
+                        }
+
+                        accum = (accum + delta).coerceIn(0f, 100f)
+                        val rounded = accum.roundToInt()
+
+                        val stepBucket = rounded / 5
+                        if (stepBucket != lastHapticStep) {
+                            lastHapticStep = stepBucket
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                        }
+
+                        currentOnValueChange(rounded)
+                        lastPos = currPos
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val outerRadius = size.width / 2f - 5.dp.toPx()
+            val knobRadius = outerRadius * 0.74f
+            val startAngle = 135f
+            val sweepAngle = 270f
+            val fraction = (currentValue / 100f).coerceIn(0f, 1f)
+
+            // 1. Inactive Background Arc
+            drawArc(
+                color = Color(0xFF334155).copy(alpha = 0.55f),
+                startAngle = startAngle,
+                sweepAngle = sweepAngle,
+                useCenter = false,
+                topLeft = Offset(center.x - outerRadius, center.y - outerRadius),
+                size = Size(outerRadius * 2, outerRadius * 2),
+                style = Stroke(width = 4.5.dp.toPx(), cap = StrokeCap.Round)
+            )
+
+            // 2. Active Cyan Glow Arc
+            if (isActive && fraction > 0.005f) {
                 drawArc(
-                    color = Color(0xFFB0C4CE),
+                    color = accentColor.copy(alpha = 0.28f),
                     startAngle = startAngle,
-                    sweepAngle = sweepAngle,
+                    sweepAngle = sweepAngle * fraction,
                     useCenter = false,
                     topLeft = Offset(center.x - outerRadius, center.y - outerRadius),
                     size = Size(outerRadius * 2, outerRadius * 2),
-                    style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round)
+                    style = Stroke(width = 9.5.dp.toPx(), cap = StrokeCap.Round)
                 )
-
-                // 2. Active Glowing Cyan Rim Arc
-                if (isActive && fraction > 0.005f) {
-                    drawArc(
-                        color = cyanColor.copy(alpha = 0.35f),
-                        startAngle = startAngle,
-                        sweepAngle = sweepAngle * fraction,
-                        useCenter = false,
-                        topLeft = Offset(center.x - outerRadius, center.y - outerRadius),
-                        size = Size(outerRadius * 2, outerRadius * 2),
-                        style = Stroke(width = 7.dp.toPx(), cap = StrokeCap.Round)
-                    )
-                    drawArc(
-                        color = cyanColor,
-                        startAngle = startAngle,
-                        sweepAngle = sweepAngle * fraction,
-                        useCenter = false,
-                        topLeft = Offset(center.x - outerRadius, center.y - outerRadius),
-                        size = Size(outerRadius * 2, outerRadius * 2),
-                        style = Stroke(width = 3.5.dp.toPx(), cap = StrokeCap.Round)
-                    )
-                }
-
-                // 3. Tactile 3D Raised White Disc Body
-                // Drop shadow
-                drawCircle(
-                    color = Color(0xFF94A3B8).copy(alpha = 0.40f),
-                    radius = knobRadius + 2.dp.toPx(),
-                    center = Offset(center.x, center.y + 2.dp.toPx())
+                drawArc(
+                    color = accentColor,
+                    startAngle = startAngle,
+                    sweepAngle = sweepAngle * fraction,
+                    useCenter = false,
+                    topLeft = Offset(center.x - outerRadius, center.y - outerRadius),
+                    size = Size(outerRadius * 2, outerRadius * 2),
+                    style = Stroke(width = 4.5.dp.toPx(), cap = StrokeCap.Round)
                 )
+            }
 
-                // White body with subtle radial gradient
+            // 3. Dark Studio Dial Body
+            if (isActive) {
                 drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(
-                            Color.White,
-                            Color(0xFFF1F5F9),
-                            Color(0xFFE2E8F0)
-                        ),
-                        center = center,
-                        radius = knobRadius
-                    ),
-                    radius = knobRadius,
+                    color = accentColor.copy(alpha = 0.16f),
+                    radius = knobRadius + 4.dp.toPx(),
                     center = center
                 )
-
-                // Beveled Rim border
-                drawCircle(
-                    color = Color(0xFFCBD5E1),
-                    radius = knobRadius,
-                    center = center,
-                    style = Stroke(width = 1.2.dp.toPx())
-                )
-
-                // 4. Indicator Notch Line on the Rim Edge (Direct angle calculation)
-                val pointerAngleDeg = startAngle + sweepAngle * fraction
-                val pointerRad = Math.toRadians(pointerAngleDeg.toDouble())
-                val n1 = knobRadius * 0.70f
-                val n2 = knobRadius * 0.98f
-                val notchStart = Offset((center.x + n1 * cos(pointerRad)).toFloat(), (center.y + n1 * sin(pointerRad)).toFloat())
-                val notchEnd = Offset((center.x + n2 * cos(pointerRad)).toFloat(), (center.y + n2 * sin(pointerRad)).toFloat())
-
-                drawLine(
-                    color = if (isActive) cyanColor else Color(0xFF64748B),
-                    start = notchStart,
-                    end = notchEnd,
-                    strokeWidth = 2.5.dp.toPx(),
-                    cap = StrokeCap.Round
-                )
             }
+            drawCircle(
+                brush = dialBrush,
+                radius = knobRadius,
+                center = center
+            )
+            drawCircle(
+                color = if (isActive) glowColor.copy(alpha = 0.85f) else Color(0xFF475569).copy(alpha = 0.65f),
+                radius = knobRadius,
+                center = center,
+                style = Stroke(width = if (isActive) 1.6.dp.toPx() else 1.2.dp.toPx())
+            )
 
-            // Inside Center Labels: Number (69), Label ("MID AIR"), SubLabel ("BASS INSTRUMENT"), "ON"
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Text(
-                    text = "$value",
-                    color = Color(0xFF1E293B),
-                    fontSize = 23.sp,
-                    fontWeight = FontWeight.Black,
-                    lineHeight = 23.sp
-                )
+            // 4. Outer Rim Pointer Notch
+            val pointerAngle = startAngle + sweepAngle * fraction
+            val pointerRad = Math.toRadians(pointerAngle.toDouble())
+            val n1 = knobRadius * 0.62f
+            val n2 = knobRadius * 0.90f
+            val notchStart = Offset((center.x + n1 * cos(pointerRad)).toFloat(), (center.y + n1 * sin(pointerRad)).toFloat())
+            val notchEnd = Offset((center.x + n2 * cos(pointerRad)).toFloat(), (center.y + n2 * sin(pointerRad)).toFloat())
 
-                Text(
-                    text = label,
-                    color = Color(0xFF475569),
-                    fontSize = 8.5.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 0.6.sp
-                )
+            drawLine(
+                color = if (isActive) Color.White else Color(0xFF64748B),
+                start = notchStart,
+                end = notchEnd,
+                strokeWidth = 2.5.dp.toPx(),
+                cap = StrokeCap.Round
+            )
 
-                if (subLabel.isNotBlank()) {
-                    Text(
-                        text = subLabel,
-                        color = Color(0xFF00838F),
-                        fontSize = 7.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.4.sp
-                    )
-                }
-
-                Text(
-                    text = if (isActive && value > 0) "ON" else "OFF",
-                    color = if (isActive && value > 0) Color(0xFF00ACC1) else Color(0xFF94A3B8),
-                    fontSize = 8.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.5.sp
-                )
-            }
+            // 5. Center Percentage Medallion
+            val capRadius = knobRadius * 0.52f
+            drawCircle(
+                color = Color(0xFF0C1018),
+                radius = capRadius,
+                center = center
+            )
+            drawCircle(
+                color = if (isActive) accentColor.copy(alpha = 0.55f) else Color(0xFF334155),
+                radius = capRadius,
+                center = center,
+                style = Stroke(width = 1.dp.toPx())
+            )
         }
 
-        Spacer(modifier = Modifier.height(4.dp))
+        // Single clean percentage inside the center
+        Text(
+            text = "${value}%",
+            color = if (isActive) glowColor else Color(0xFF64748B),
+            fontSize = 14.sp,
+            fontWeight = FontWeight.ExtraBold,
+            textAlign = TextAlign.Center
+        )
+    }
+}
 
-        // Scale numbers: 0 (left) and 100 (right)
-        Row(
-            modifier = Modifier.width(knobSize),
-            horizontalArrangement = Arrangement.SpaceBetween
+@Composable
+private fun KaraokeOnOffSwitch(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    activeColor: Color,
+    activeDeepColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val thumbOffset by animateFloatAsState(
+        targetValue = if (checked) 22f else 0f,
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "karaoke_switch_thumb"
+    )
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clickable { onCheckedChange(!checked) }
+    ) {
+        Text(
+            text = if (checked) "ON" else "OFF",
+            color = if (checked) activeColor else Color(0xFF64748B),
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.ExtraBold,
+            letterSpacing = 0.6.sp
+        )
+
+        Box(
+            modifier = Modifier
+                .width(48.dp)
+                .height(26.dp)
+                .clip(RoundedCornerShape(13.dp))
+                .background(if (checked) activeColor.copy(alpha = 0.28f) else Color(0xFF0D111A))
+                .border(
+                    1.3.dp,
+                    if (checked) activeColor else Color(0xFF334155),
+                    RoundedCornerShape(13.dp)
+                )
+                .padding(horizontal = 3.dp),
+            contentAlignment = Alignment.CenterStart
         ) {
-            Text(text = "0", color = Color(0xFF64748B), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-            Text(text = "100", color = Color(0xFF64748B), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Box(
+                modifier = Modifier
+                    .offset(x = thumbOffset.dp)
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(if (checked) activeColor else Color(0xFF64748B))
+                    .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
+            )
         }
     }
 }

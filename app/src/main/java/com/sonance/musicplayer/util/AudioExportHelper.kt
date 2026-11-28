@@ -47,7 +47,10 @@ object AudioExportHelper {
         track: Track,
         startSec: Float,
         endSec: Float,
-        saveAsRingtone: Boolean = false
+        saveAsRingtone: Boolean = false,
+        targetDirectory: String? = null,
+        fadeIn: Boolean = false,
+        fadeOut: Boolean = false
     ): File? = withContext(Dispatchers.IO) {
         val safeTitle = track.title.replace("[^a-zA-Z0-9.-]".toRegex(), "_")
         val durationSec = (endSec - startSec).toInt().coerceAtLeast(1)
@@ -56,7 +59,11 @@ object AudioExportHelper {
         } else {
             "${safeTitle}_trimmed_${durationSec}s.mp3"
         }
-        val folder = if (saveAsRingtone) Environment.DIRECTORY_RINGTONES else Environment.DIRECTORY_DOWNLOADS
+        val folder = targetDirectory ?: if (saveAsRingtone) {
+            Environment.DIRECTORY_RINGTONES
+        } else {
+            Environment.DIRECTORY_DOWNLOADS
+        }
         exportAudioCopy(
             context = context,
             track = track,
@@ -250,7 +257,8 @@ object AudioExportHelper {
                             put(MediaStore.Audio.Media.IS_MUSIC, true)
                         }
                     }
-                    val targetUri = if (isRingtone) {
+                    val useAudioMediaStore = isRingtone || directory != Environment.DIRECTORY_DOWNLOADS
+                    val targetUri = if (useAudioMediaStore) {
                         MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
                     } else {
                         MediaStore.Downloads.EXTERNAL_CONTENT_URI

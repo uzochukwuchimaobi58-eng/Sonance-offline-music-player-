@@ -14,6 +14,7 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.os.Build
 import android.media.audiofx.BassBoost
+import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.Equalizer
 import android.media.audiofx.Virtualizer
 import android.media.audiofx.Visualizer
@@ -61,6 +62,8 @@ class PlaybackManager(
     private var virtualizer: Virtualizer? = null
     @Volatile
     private var visualizer: Visualizer? = null
+    @Volatile
+    private var dynamicsProcessing: DynamicsProcessing? = null
 
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
         Log.e(tag, "Playback coroutine error safely caught: ${throwable.message}", throwable)
@@ -695,10 +698,14 @@ class PlaybackManager(
                 }
             }
         } else {
-            val track = current ?: _queue.value.firstOrNull() ?: repository?.tracks?.value?.firstOrNull()
+            val repo = repository
+            if (current == null && _queue.value.isEmpty() && repo != null && repo.tracks.value.isNotEmpty()) {
+                restoreLastPlaybackState(repo.tracks.value)
+            }
+            val track = _currentTrack.value ?: _queue.value.firstOrNull() ?: repo?.tracks?.value?.firstOrNull()
             if (track != null) {
                 if (_queue.value.isEmpty()) {
-                    val lib = repository?.tracks?.value ?: listOf(track)
+                    val lib = repo?.tracks?.value ?: listOf(track)
                     _queue.value = lib
                     val idx = lib.indexOfFirst { it.id == track.id }
                     _queueIndex.value = if (idx >= 0) idx else 0
@@ -977,6 +984,10 @@ class PlaybackManager(
         }
     }
 
+    fun getKaraokeVocalReduction(): Float = karaokeVocalReduction
+
+    fun getKaraokeMusicVolume(): Float = karaokeHighAir
+
     fun setKaraokeMode(enabled: Boolean, vocalReductionPercent: Float = 69f, highAirPercent: Float = 69f) {
         _isKaraokeMode.value = enabled
         karaokeVocalReduction = vocalReductionPercent
@@ -1072,10 +1083,41 @@ class PlaybackManager(
             }
         }
 
-        // 3. Stereo Channel Sound Balance
+        // 3. Stereo Channel Sound Balance + Limiter Headroom Scaling
         mediaPlayer?.let { applyVolumeInternal(it, _volume.value) }
 
-        // 4. Hardware Equalizer bands
+        // 4. Soft Limiter (API 28+ DynamicsProcessing) to prevent clipping at +12 dB
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            dynamicsProcessing?.let { dp ->
+                try {
+                    val hasAnyBoost = eqEnabled || bassSettings.enabled || karaokeActive
+                    dp.enabled = hasAnyBoost
+                    if (hasAnyBoost) {
+                        val maxPositiveDb = if (eqEnabled) {
+                            (currentEqSettings.bands.values.maxOrNull()?.coerceAtLeast(0) ?: 0)
+                        } else 0
+                        val thresholdDb = if (maxPositiveDb >= 9) -2.2f else -1.5f
+                        val ratio = if (maxPositiveDb >= 9) 10.0f else 8.0f
+                        dp.setLimiterAllChannelsTo(
+                            DynamicsProcessing.Limiter(
+                                true,
+                                true,
+                                0,
+                                2.0f,
+                                60.0f,
+                                ratio,
+                                thresholdDb,
+                                0.0f
+                            )
+                        )
+                    }
+                } catch (t: Throwable) {
+                    Log.w(tag, "Failed to update DynamicsProcessing soft limiter: ${t.message}")
+                }
+            }
+        }
+
+        // 5. Hardware Equalizer bands with soft-knee headroom compensation
         equalizer?.let { eq ->
             try {
                 if (!eqEnabled && !karaokeActive) {
@@ -1096,10 +1138,27 @@ class PlaybackManager(
                 val maxLevel = levelRange[1]
 
                 if (eqEnabled) {
+                    val maxPositiveDb = currentEqSettings.bands.values.maxOrNull()?.coerceAtLeast(0) ?: 0
+                    val hasHardwareLimiter = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && dynamicsProcessing != null
+                    // Soft-knee headroom attenuation prevents digital clipping on +6..+12 dB boosts
+                    val headroomRatio = when {
+                        maxPositiveDb <= 4 -> 0f
+                        hasHardwareLimiter -> ((maxPositiveDb - 4) / 8f) * 0.14f
+                        else -> ((maxPositiveDb - 4) / 8f) * 0.28f
+                    }
+                    val headroomOffsetMb = (headroomRatio * maxLevel).toInt()
+
                     for (i in 0 until numBands) {
                         val centerFreqHz = eq.getCenterFreq(i.toShort()) / 1000
                         val targetGain = currentEqSettings.bands.minByOrNull { Math.abs(it.key - centerFreqHz) }?.value ?: 0
-                        val scaledLevel = ((targetGain / 12f) * maxLevel).toInt().coerceIn(minLevel.toInt(), maxLevel.toInt())
+                        // Soft knee compression on extreme +9..+12 dB boosts to preserve clarity without harsh clipping
+                        val softGain = if (targetGain > 6) {
+                            6f + (targetGain - 6f) * 0.85f
+                        } else {
+                            targetGain.toFloat()
+                        }
+                        val scaledLevel = (((softGain / 12f) * maxLevel).toInt() - headroomOffsetMb)
+                            .coerceIn(minLevel.toInt(), maxLevel.toInt())
                         eq.setBandLevel(i.toShort(), scaledLevel.toShort())
                     }
                 } else if (karaokeActive) {
@@ -1218,6 +1277,13 @@ class PlaybackManager(
         } catch (_: Throwable) {}
         visualizer = null
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                dynamicsProcessing?.release()
+            } catch (_: Throwable) {}
+            dynamicsProcessing = null
+        }
+
         val isEqActive = currentEqSettings.enabled || _isKaraokeMode.value
         try {
             equalizer = Equalizer(0, audioSessionId).apply {
@@ -1243,6 +1309,37 @@ class PlaybackManager(
             }
         } catch (e: Throwable) {
             Log.w(tag, "Virtualizer effect not supported: ${e.message}")
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            try {
+                val dpConfig = DynamicsProcessing.Config.Builder(
+                    DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                    2,
+                    false, 0,
+                    false, 0,
+                    false, 0,
+                    true
+                ).build()
+                dynamicsProcessing = DynamicsProcessing(0, audioSessionId, dpConfig).apply {
+                    setLimiterAllChannelsTo(
+                        DynamicsProcessing.Limiter(
+                            true,
+                            true,
+                            0,
+                            2.0f,
+                            60.0f,
+                            8.0f,
+                            -1.5f,
+                            0.0f
+                        )
+                    )
+                    enabled = isEqActive || isBassActive
+                }
+            } catch (e: Throwable) {
+                Log.w(tag, "DynamicsProcessing limiter not supported: ${e.message}")
+                dynamicsProcessing = null
+            }
         }
 
         applyEffectiveAudioEffectsInternal()
@@ -1274,12 +1371,25 @@ class PlaybackManager(
     private fun applyVolumeInternal(player: MediaPlayer, vol: Float) {
         try {
             val bassSettings = _musicBassSettings.value
+            val maxPositiveDb = if (currentEqSettings.enabled) {
+                (currentEqSettings.bands.values.maxOrNull()?.coerceAtLeast(0) ?: 0)
+            } else 0
+            // Soft pre-attenuation headroom when large boosts are active to avoid DAC clipping
+            val headroomScale = when {
+                maxPositiveDb <= 4 -> 1.0f
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && dynamicsProcessing != null ->
+                    1.0f - ((maxPositiveDb - 4) / 8f) * 0.10f
+                else ->
+                    1.0f - ((maxPositiveDb - 4) / 8f) * 0.22f
+            }.coerceIn(0.75f, 1.0f)
+
+            val effectiveVol = (vol * headroomScale).coerceIn(0f, 1f)
             if (bassSettings.soundBalanceEnabled) {
-                val left = (vol * (bassSettings.soundBalanceLeft / 100f)).coerceIn(0f, 1f)
-                val right = (vol * (bassSettings.soundBalanceRight / 100f)).coerceIn(0f, 1f)
+                val left = (effectiveVol * (bassSettings.soundBalanceLeft / 100f)).coerceIn(0f, 1f)
+                val right = (effectiveVol * (bassSettings.soundBalanceRight / 100f)).coerceIn(0f, 1f)
                 player.setVolume(left, right)
             } else {
-                player.setVolume(vol, vol)
+                player.setVolume(effectiveVol, effectiveVol)
             }
         } catch (t: Throwable) {
             Log.w(tag, "Volume update safe catch: ${t.message}")
@@ -1370,6 +1480,12 @@ class PlaybackManager(
         _currentPositionMs.value = lastPos
         _durationMs.value = track.duration * 1000L
         notificationManager.updateNotification(track, false, lastPos, _durationMs.value)
+        com.sonance.musicplayer.widget.SonanceMusicWidgetProvider.updateWidgets(
+            context,
+            track.title,
+            track.artist,
+            false
+        )
     }
 
     fun toggleFavoriteCurrent() {
@@ -1424,8 +1540,11 @@ class PlaybackManager(
         virtualizer = null
         val oldVis = visualizer
         visualizer = null
+        val oldDp = dynamicsProcessing
+        dynamicsProcessing = null
 
         try { oldVis?.release() } catch (_: Throwable) {}
+        try { oldDp?.release() } catch (_: Throwable) {}
         try { oldEq?.release() } catch (_: Throwable) {}
         try { oldBb?.release() } catch (_: Throwable) {}
         try { oldVz?.release() } catch (_: Throwable) {}

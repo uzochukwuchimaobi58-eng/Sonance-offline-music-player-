@@ -1,10 +1,14 @@
 package com.sonance.musicplayer.ui.screens
 
-import android.app.Activity
+import android.content.Intent
+import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.animation.*
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -44,9 +48,8 @@ import coil.compose.AsyncImage
 import com.sonance.musicplayer.model.AppTheme
 import com.sonance.musicplayer.model.ThemeConfig
 import com.sonance.musicplayer.model.ThemeRepository
+import com.sonance.musicplayer.ui.components.AdMobBanner
 import com.sonance.musicplayer.ui.components.PRODUCTION_REWARDED_UNIT_ID
-import com.sonance.musicplayer.ui.components.RewardedAdController
-import kotlinx.coroutines.delay
 
 @Composable
 fun ThemeDialog(
@@ -56,6 +59,7 @@ fun ThemeDialog(
     onSelectTheme: (AppTheme) -> Unit,
     theme: ThemeConfig,
     isPro: Boolean = false,
+    admobEnabled: Boolean = true,
     onOpenProUpgrade: () -> Unit = {},
     unlockedThemeIds: Set<String> = emptySet(),
     onUnlockThemeByAd: (AppTheme) -> Unit = {},
@@ -66,22 +70,42 @@ fun ThemeDialog(
     if (!isOpen) return
 
     val context = LocalContext.current
-    val activity = context as? Activity
-    var unlockPromptTheme by remember { mutableStateOf<AppTheme?>(null) }
+    val scope = rememberCoroutineScope()
     var showAccentColorDialog by remember { mutableStateOf(false) }
-
-    LaunchedEffect(isOpen) {
-        if (isOpen) {
-            RewardedAdController.loadRewardedAd(context, rewardedAdUnitId)
-        }
-    }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            onSetCustomWallpaperUri(uri.toString())
-            Toast.makeText(context, "🖼️ Custom wallpaper applied across the entire app and music library!", Toast.LENGTH_SHORT).show()
+            scope.launch {
+                val persistedUriString = withContext(Dispatchers.IO) {
+                    try {
+                        context.contentResolver.takePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    } catch (_: Throwable) {}
+                    try {
+                        val destFile = java.io.File(context.filesDir, "custom_wallpaper_${System.currentTimeMillis()}.jpg")
+                        // Remove previous cached custom wallpaper files to save storage
+                        context.filesDir.listFiles()?.filter { it.name.startsWith("custom_wallpaper_") }?.forEach { it.delete() }
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            destFile.outputStream().use { output ->
+                                input.copyTo(output)
+                            }
+                        }
+                        if (destFile.exists() && destFile.length() > 0L) {
+                            Uri.fromFile(destFile).toString()
+                        } else {
+                            uri.toString()
+                        }
+                    } catch (_: Throwable) {
+                        uri.toString()
+                    }
+                }
+                onSetCustomWallpaperUri(persistedUriString)
+                Toast.makeText(context, "Custom wallpaper applied across the app!", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -145,12 +169,8 @@ fun ThemeDialog(
     }
 
     fun isThemeUnlocked(item: AppTheme): Boolean {
-        // Only 2 themes: NATURE_FLOWER and DARK_AMOLED are free for non-Pro users
-        val freeThemes = setOf(AppTheme.NATURE_FLOWER, AppTheme.DARK_AMOLED)
-        if (freeThemes.contains(item)) return true
-        if (isPro) return true
-        if (unlockedThemeIds.contains(item.idStr)) return true
-        return false
+        // All app wallpapers are free for every user
+        return true
     }
 
     Dialog(
@@ -212,15 +232,23 @@ fun ThemeDialog(
                             )
                         }
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Themes",
-                            color = Color.White,
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Column {
+                            Text(
+                                text = "Wallpapers",
+                                color = Color.White,
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "All app wallpapers unlocked free",
+                                color = Color(0xFF86EFAC),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
                     }
 
-                    // Top color icon on theme wallpaper section: interacts with settings color section
+                    // Top color icon on wallpaper section: interacts with settings color section
                     IconButton(
                         onClick = { showAccentColorDialog = true },
                         modifier = Modifier.testTag("btn_theme_color_picker")
@@ -234,7 +262,7 @@ fun ThemeDialog(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                imageVector = Icons.Default.Palette,
+                                imageVector = Icons.Default.ColorLens,
                                 contentDescription = "Accent Colors",
                                 tint = Color.Black,
                                 modifier = Modifier.size(18.dp)
@@ -251,7 +279,8 @@ fun ThemeDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
-                        .fillMaxSize()
+                        .fillMaxWidth()
+                        .weight(1f)
                         .padding(horizontal = 10.dp)
                 ) {
                     // First item is the "↑ Album" custom wallpaper upload card
@@ -273,76 +302,31 @@ fun ThemeDialog(
                     items(allThemes) { item ->
                         val cfg = ThemeRepository.getTheme(item)
                         val isCurrentlyActive = (item == currentTheme && customWallpaperUri == null)
-                        val isUnlocked = isThemeUnlocked(item)
 
                         ThemeWallpaperCard(
                             theme = item,
                             cfg = cfg,
                             isActive = isCurrentlyActive,
-                            isUnlocked = isUnlocked,
+                            isUnlocked = true,
                             onClick = {
-                                if (isUnlocked) {
-                                    // Clear custom wallpaper so this template's picture shines through
-                                    if (customWallpaperUri != null) {
-                                        onSetCustomWallpaperUri(null)
-                                    }
-                                    onSelectTheme(item)
-                                    Toast.makeText(context, "${item.displayName} applied!", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    // Prompt to unlock with Ad or PRO
-                                    unlockPromptTheme = item
+                                if (customWallpaperUri != null) {
+                                    onSetCustomWallpaperUri(null)
                                 }
+                                onSelectTheme(item)
+                                Toast.makeText(context, "${item.displayName} wallpaper applied!", Toast.LENGTH_SHORT).show()
                             }
                         )
                     }
                 }
+
+                AdMobBanner(
+                    isPro = isPro,
+                    admobEnabled = admobEnabled,
+                    onOpenProUpgrade = onOpenProUpgrade,
+                    theme = theme
+                )
             }
         }
-    }
-
-    // Unlock Option Dialog (Prompt before watching ad or upgrading to pro)
-    unlockPromptTheme?.let { targetTheme ->
-        val targetCfg = remember(targetTheme) { ThemeRepository.getTheme(targetTheme) }
-        ThemeUnlockDialog(
-            targetTheme = targetTheme,
-            targetCfg = targetCfg,
-            onDismiss = { unlockPromptTheme = null },
-            onWatchAd = {
-                unlockPromptTheme = null
-                if (activity != null) {
-                    RewardedAdController.showRewardedAd(
-                        activity = activity,
-                        adUnitId = rewardedAdUnitId,
-                        onUserEarnedReward = {
-                            onUnlockThemeByAd(targetTheme)
-                            if (customWallpaperUri != null) {
-                                onSetCustomWallpaperUri(null)
-                            }
-                            onSelectTheme(targetTheme)
-                            Toast.makeText(context, "🎉 ${targetTheme.displayName} unlocked & applied to app body!", Toast.LENGTH_LONG).show()
-                        },
-                        onAdUnavailable = {
-                            Toast.makeText(
-                                context,
-                                "Rewarded ad is not available right now. Please try again shortly.",
-                                Toast.LENGTH_LONG
-                            ).show()
-                        }
-                    )
-                } else {
-                    Toast.makeText(
-                        context,
-                        "Rewarded ad is not available right now. Please try again shortly.",
-                        Toast.LENGTH_LONG
-                    ).show()
-                }
-            },
-            onUpgradePro = {
-                unlockPromptTheme = null
-                onClose()
-                onOpenProUpgrade()
-            }
-        )
     }
 
     // Accent Color Picker Dialog from Settings
@@ -425,142 +409,6 @@ fun ThemeDialog(
             }
         )
     }
-}
-
-/**
- * Dialog shown before applying a locked wallpaper theme
- */
-@Composable
-fun ThemeUnlockDialog(
-    targetTheme: AppTheme,
-    targetCfg: ThemeConfig,
-    onDismiss: () -> Unit,
-    onWatchAd: () -> Unit,
-    onUpgradePro: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Color(0xFF18181B),
-        title = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = Icons.Default.Lock,
-                    contentDescription = null,
-                    tint = Color(0xFFFFD700),
-                    modifier = Modifier.size(24.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Unlock Wallpaper",
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp
-                )
-            }
-        },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                // Large visual preview card of the wallpaper
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(140.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                ) {
-                    if (targetCfg.coverDrawableRes != null) {
-                        Image(
-                            painter = painterResource(id = targetCfg.coverDrawableRes),
-                            contentDescription = targetTheme.displayName,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.70f))
-                                    )
-                                )
-                        )
-                    }
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(10.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(4.dp),
-                            color = Color(0xFFFFD700)
-                        ) {
-                            Text(
-                                text = targetCfg.previewTag,
-                                color = Color.Black,
-                                fontSize = 8.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = targetTheme.displayName,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp
-                        )
-                        if (targetCfg.styleDescription.isNotBlank()) {
-                            Text(
-                                text = targetCfg.styleDescription,
-                                color = Color.White.copy(alpha = 0.8f),
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-
-                Text(
-                    text = "Before applying this wallpaper theme, watch a short 5-second video ad, or unlock all wallpapers permanently with PRO.",
-                    color = Color.White.copy(alpha = 0.85f),
-                    fontSize = 13.sp,
-                    lineHeight = 18.sp
-                )
-
-                Button(
-                    onClick = onWatchAd,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF06B6D4)),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Icon(imageVector = Icons.Default.PlayCircle, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Watch Short Ad (5s)", fontWeight = FontWeight.Bold, color = Color.Black, fontSize = 13.sp)
-                }
-
-                OutlinedButton(
-                    onClick = onUpgradePro,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(44.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFFD700)),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Icon(imageVector = Icons.Default.WorkspacePremium, contentDescription = null, tint = Color(0xFFFFD700), modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Unlock All with PRO", fontWeight = FontWeight.Bold, color = Color(0xFFFFD700), fontSize = 13.sp)
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel", color = Color.White.copy(alpha = 0.6f))
-            }
-        }
-    )
 }
 
 /**
@@ -725,69 +573,21 @@ private fun ThemeWallpaperCard(
             }
         }
 
-        // Top-Start Status Badge: FREE or UNLOCKED
-        if (!theme.isProOnly) {
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(5.dp),
-                shape = RoundedCornerShape(4.dp),
-                color = Color(0xFF10B981)
-            ) {
-                Text(
-                    text = "FREE",
-                    color = Color.White,
-                    fontSize = 8.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                )
-            }
-        } else if (isUnlocked) {
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(5.dp),
-                shape = RoundedCornerShape(4.dp),
-                color = Color(0xFF06B6D4)
-            ) {
-                Text(
-                    text = "UNLOCKED",
-                    color = Color.White,
-                    fontSize = 8.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                )
-            }
-        }
-
-        // Top-End Locked Badge
-        if (!isUnlocked) {
-            Surface(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(5.dp),
-                shape = RoundedCornerShape(4.dp),
-                color = Color.Black.copy(alpha = 0.75f)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Lock,
-                        contentDescription = "Locked",
-                        tint = Color(0xFFFFD700),
-                        modifier = Modifier.size(10.dp)
-                    )
-                    Spacer(Modifier.width(3.dp))
-                    Text(
-                        text = "AD / PRO",
-                        color = Color(0xFFFFD700),
-                        fontSize = 8.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            }
+        // Clean FREE badge on wallpapers (all wallpapers free for every user)
+        Surface(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(5.dp),
+            shape = RoundedCornerShape(4.dp),
+            color = Color(0xFF10B981).copy(alpha = 0.90f)
+        ) {
+            Text(
+                text = "FREE",
+                color = Color.White,
+                fontSize = 8.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+            )
         }
 
         // Bottom Title Scrim
