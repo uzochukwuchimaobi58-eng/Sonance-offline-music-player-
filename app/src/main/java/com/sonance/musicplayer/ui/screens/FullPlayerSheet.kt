@@ -191,6 +191,8 @@ fun FullPlayerSheet(
                         PlayerTheme.BLUSH_ARCH -> BlushArchPlayerLayout(uiState)
                         PlayerTheme.SYNTHWAVE_RING -> SynthwaveRingPlayerLayout(uiState)
                         PlayerTheme.PAMPAS_CREAM -> PampasCreamPlayerLayout(uiState)
+                        PlayerTheme.VIOLET_PULSE -> VioletPulsePlayerLayout(uiState)
+                        PlayerTheme.GOLD_LUXE -> GoldLuxePlayerLayout(uiState)
                         PlayerTheme.CLASSIC -> {}
                     }
                 } else {
@@ -244,22 +246,7 @@ fun FullPlayerSheet(
                     )
                 }
 
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(
-                        text = "NOW PLAYING",
-                        color = theme.accentColor,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 1.sp
-                    )
-                    Text(
-                        text = track.album,
-                        color = theme.textSecondary,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
+                Spacer(modifier = Modifier.weight(1f))
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     val context = androidx.compose.ui.platform.LocalContext.current
@@ -515,35 +502,8 @@ fun FullPlayerSheet(
                                 isPlaying = isPlaying,
                                 accentColor = theme.accentColor
                             )
-                            Spacer(modifier = Modifier.height(16.dp))
-                            Text(
-                                text = if (isPlaying) "Live Audio Visualizer" else "Visualizer Paused",
-                                color = theme.textSecondary,
-                                fontSize = 12.sp
-                            )
                         }
                     }
-                }
-
-                // Small badge to toggle visualizer / lyrics
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(12.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(Color.Black.copy(alpha = 0.65f))
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                ) {
-                    Text(
-                        text = when (centerMode) {
-                            0 -> "ARTWORK"
-                            1 -> "LYRICS"
-                            else -> "WAVE"
-                        },
-                        color = Color.White,
-                        fontSize = 10.sp,
-                        fontWeight = FontWeight.Bold
-                    )
                 }
             }
 
@@ -851,13 +811,13 @@ fun FullPlayerSheet(
                     theme = theme
                 )
 
-                // Karaoke Vocal Toggle
+                // Karaoke Vocal Toggle (PRO only)
                 PlayerPillChip(
-                    label = if (isKaraokeMode) "🎤 Karaoke ON" else "Karaoke",
-                    isActive = isKaraokeMode,
+                    label = if (isKaraokeMode && isPro) "🎤 Karaoke ON" else if (isPro) "Karaoke" else "Karaoke • PRO",
+                    isActive = isKaraokeMode && isPro,
                     onClick = {
                         onToggleKaraoke()
-                        if (!isKaraokeMode) {
+                        if (isPro && !isKaraokeMode) {
                             centerMode = 1 // Switch to lyrics so user can sing along
                         }
                     },

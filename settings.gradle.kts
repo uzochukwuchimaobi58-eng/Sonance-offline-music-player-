@@ -19,5 +19,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "Sonance"
+rootProject.name = "Music Player"
 include(":app")

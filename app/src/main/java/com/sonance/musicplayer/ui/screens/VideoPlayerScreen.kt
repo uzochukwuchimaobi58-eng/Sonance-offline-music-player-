@@ -331,6 +331,26 @@ fun VideoPlayerScreen(
         }
     }
 
+    // Google Play compliant SAF Video Folder linker (persistent read access for auto-listing)
+    val videoFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri: Uri? ->
+        if (treeUri != null) {
+            scope.launch {
+                try {
+                    context.contentResolver.takePersistableUriPermission(
+                        treeUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                } catch (e: Exception) {
+                    Log.w("VideoPlayerScreen", "Persistable tree permission notice", e)
+                }
+                videoRepo.addVideoFolderTree(treeUri)
+                showToastBadge("Video folder linked — videos load automatically")
+            }
+        }
+    }
+
     LaunchedEffect(Unit) {
         // Load offline videos from device storage
         videoRepo.scanDeviceVideos()
@@ -1131,6 +1151,14 @@ fun VideoPlayerScreen(
                                 modifier = Modifier.background(Color(0xFF161922))
                             ) {
                                 DropdownMenuItem(
+                                    text = { Text("Allow Video Folder (Auto-List)", color = Color.White) },
+                                    leadingIcon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null, tint = theme.accentColor) },
+                                    onClick = {
+                                        showHeaderToolsMenu = false
+                                        videoFolderLauncher.launch(null)
+                                    }
+                                )
+                                DropdownMenuItem(
                                     text = { Text("Import Videos", color = Color.White) },
                                     leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, tint = theme.accentColor) },
                                     onClick = {
@@ -1427,45 +1455,64 @@ fun VideoPlayerScreen(
                                 text = when {
                                     externalSearchQuery.isNotEmpty() -> "No videos match '$externalSearchQuery'"
                                     isScanning -> "Searching device storage for offline videos."
+                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
+                                        "Allow a video folder (such as Movies or Download) once to auto-display all videos on every launch, or pick videos directly."
                                     else -> "Scan your device storage or pick video files."
                                 },
-                                color = Color.White.copy(alpha = 0.7f),
+                                color = Color.White.copy(alpha = 0.72f),
                                 fontSize = 13.sp,
                                 textAlign = TextAlign.Center
                             )
                             Spacer(modifier = Modifier.height(18.dp))
                             if (externalSearchQuery.isEmpty()) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
                                     Button(
-                                        onClick = {
-                                            scope.launch {
-                                                videoRepo.scanDeviceVideos()
-                                                showToastBadge("Scanned: ${videos.size} videos found")
-                                            }
-                                        },
+                                        onClick = { videoFolderLauncher.launch(null) },
                                         colors = ButtonDefaults.buttonColors(containerColor = theme.accentColor),
                                         shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.testTag("btn_empty_rescan_videos")
+                                        modifier = Modifier.testTag("btn_empty_allow_video_folder")
                                     ) {
-                                        Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Default.CreateNewFolder, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Scan Device", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        Text("Allow Video Folder", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                     }
 
-                                    OutlinedButton(
-                                        onClick = {
-                                            videoPickerLauncher.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                                            )
-                                        },
-                                        shape = RoundedCornerShape(12.dp),
-                                        border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
-                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                                        modifier = Modifier.testTag("btn_empty_import_videos")
-                                    ) {
-                                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Select Videos", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    videoRepo.scanDeviceVideos()
+                                                    showToastBadge("Scanned: ${videos.size} videos found")
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                                            modifier = Modifier.testTag("btn_empty_rescan_videos")
+                                        ) {
+                                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Scan Device", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        }
+
+                                        OutlinedButton(
+                                            onClick = {
+                                                videoPickerLauncher.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                                )
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                                            modifier = Modifier.testTag("btn_empty_import_videos")
+                                        ) {
+                                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Select Videos", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        }
                                     }
                                 }
                             }

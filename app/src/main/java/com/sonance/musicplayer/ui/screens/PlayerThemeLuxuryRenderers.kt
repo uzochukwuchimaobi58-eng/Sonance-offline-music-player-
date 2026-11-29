@@ -51,8 +51,6 @@ fun AutumnGlassPlayerLayout(state: PlayerThemeUiState) {
     val track = state.track
     val totalMs = effectiveTrackDurationMs(state)
     val artist = cleanArtistName(track.artist)
-    val album = cleanAlbumName(track.album)
-    val lyricSnippet = currentLyricExcerpt(state.lyricsState, state.activeLineIndex, track)
 
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF2B1B0C))) {
         Image(
@@ -91,17 +89,7 @@ fun AutumnGlassPlayerLayout(state: PlayerThemeUiState) {
             )
 
             Spacer(modifier = Modifier.weight(0.45f, fill = false))
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Text(
-                text = "Listen to",
-                color = Color(0xFFFEF3C7),
-                fontSize = 26.sp,
-                fontFamily = FontFamily.Cursive,
-                fontStyle = FontStyle.Italic
-            )
-
-            Spacer(modifier = Modifier.height(22.dp))
+            Spacer(modifier = Modifier.height(20.dp))
 
             if (state.showLyricsInline) {
                 ThemeInlineLyricsCard(
@@ -125,22 +113,38 @@ fun AutumnGlassPlayerLayout(state: PlayerThemeUiState) {
                         .fillMaxWidth()
                         .padding(horizontal = 22.dp, vertical = 22.dp)
                 ) {
-                    Text(
-                        text = track.title,
-                        color = Color(0xFFFFFBEB),
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = artist,
-                        color = Color(0xFFFDE68A).copy(alpha = 0.90f),
-                        fontSize = 13.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = track.title,
+                                color = Color(0xFFFFFBEB),
+                                fontSize = 20.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = artist,
+                                color = Color(0xFFFDE68A).copy(alpha = 0.90f),
+                                fontSize = 13.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        ThemeActionHeartAndThemePair(
+                            track = track,
+                            onToggleFavorite = state.onToggleFavorite,
+                            onOpenPlayerThemes = state.onOpenPlayerThemes,
+                            iconTint = Color.White,
+                            themeAccentTint = Color(0xFFFBBF24),
+                            activeHeartTint = Color(0xFFFBBF24)
+                        )
+                    }
 
                     Spacer(modifier = Modifier.height(14.dp))
 
@@ -168,11 +172,11 @@ fun AutumnGlassPlayerLayout(state: PlayerThemeUiState) {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = state.onToggleRepeat, modifier = Modifier.size(48.dp).testTag("btn_full_repeat")) {
+                        IconButton(onClick = state.onToggleShuffle, modifier = Modifier.size(48.dp).testTag("btn_full_shuffle")) {
                             Icon(
-                                imageVector = if (state.repeatMode == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
-                                contentDescription = "Repeat",
-                                tint = if (state.repeatMode != RepeatMode.OFF) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.85f),
+                                imageVector = Icons.Default.Shuffle,
+                                contentDescription = "Shuffle",
+                                tint = if (state.isShuffle) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.85f),
                                 modifier = Modifier.size(20.dp)
                             )
                         }
@@ -193,46 +197,20 @@ fun AutumnGlassPlayerLayout(state: PlayerThemeUiState) {
                         IconButton(onClick = state.onNext, modifier = Modifier.size(48.dp).testTag("btn_full_next")) {
                             Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = Color.White, modifier = Modifier.size(26.dp))
                         }
-                        ThemeActionHeartAndThemePair(
-                            track = track,
-                            onToggleFavorite = state.onToggleFavorite,
-                            onOpenPlayerThemes = state.onOpenPlayerThemes,
-                            iconTint = Color.White,
-                            themeAccentTint = Color(0xFFFBBF24),
-                            activeHeartTint = Color(0xFFFBBF24)
-                        )
+                        IconButton(onClick = state.onToggleRepeat, modifier = Modifier.size(48.dp).testTag("btn_full_repeat")) {
+                            Icon(
+                                imageVector = if (state.repeatMode == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                                contentDescription = "Repeat",
+                                tint = if (state.repeatMode != RepeatMode.OFF) Color(0xFFFBBF24) else Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
 
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    Text(
-                        text = lyricSnippet,
-                        color = Color(0xFFFEF3C7).copy(alpha = 0.86f),
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { state.onToggleInlineLyrics() }
-                    )
                 }
             }
 
-            Spacer(modifier = Modifier.height(28.dp))
-
-            Text(
-                text = if (album != "Now Playing") "$album vibes" else "$artist vibes",
-                color = Color(0xFFFEF3C7).copy(alpha = 0.92f),
-                fontSize = 24.sp,
-                fontFamily = FontFamily.Cursive,
-                fontStyle = FontStyle.Italic,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(24.dp))
         }
     }
 }
@@ -243,7 +221,6 @@ fun AlpineOlivePlayerLayout(state: PlayerThemeUiState) {
     val track = state.track
     val totalMs = effectiveTrackDurationMs(state)
     val artist = cleanArtistName(track.artist)
-    val album = cleanAlbumName(track.album)
     val oliveBg = Color(0xFF293018)
     val mossAccent = Color(0xFFA3E635)
 
@@ -287,7 +264,7 @@ fun AlpineOlivePlayerLayout(state: PlayerThemeUiState) {
             ThemedTopHeaderWithWallpaper(
                 state = state,
                 textColor = Color.White,
-                subtitleText = album,
+                subtitleText = null,
                 accentTint = mossAccent
             )
 
@@ -435,13 +412,11 @@ fun AlpineOlivePlayerLayout(state: PlayerThemeUiState) {
                 IconButton(onClick = state.onOpenEqualizer, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.Tune, contentDescription = "Equalizer", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(21.dp))
                 }
-                TextButton(
+                IconButton(
                     onClick = state.onOpenLyrics,
-                    modifier = Modifier.heightIn(min = 48.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
-                    Icon(Icons.Default.Subtitles, contentDescription = null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Lyrics", color = Color.White.copy(alpha = 0.9f), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Icon(Icons.Default.Subtitles, contentDescription = "Lyrics", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(21.dp))
                 }
                 IconButton(onClick = state.onOpenQueue, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.QueueMusic, contentDescription = "Queue", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(21.dp))
@@ -457,7 +432,6 @@ fun TaupeAsymmetricPlayerLayout(state: PlayerThemeUiState) {
     val track = state.track
     val totalMs = effectiveTrackDurationMs(state)
     val artist = cleanArtistName(track.artist)
-    val album = cleanAlbumName(track.album)
     val espresso = Color(0xFF3A261E)
     val cardTaupe = Color(0xFFB5A9A6).copy(alpha = 0.90f)
 
@@ -487,19 +461,6 @@ fun TaupeAsymmetricPlayerLayout(state: PlayerThemeUiState) {
                 textColor = espresso,
                 subtitleText = null,
                 accentTint = espresso
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Text(
-                text = album,
-                color = espresso,
-                fontSize = 19.sp,
-                fontFamily = FontFamily.Serif,
-                fontStyle = FontStyle.Italic,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.fillMaxWidth().padding(start = 6.dp)
             )
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -597,6 +558,14 @@ fun TaupeAsymmetricPlayerLayout(state: PlayerThemeUiState) {
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        IconButton(onClick = state.onToggleShuffle, modifier = Modifier.size(48.dp).testTag("btn_full_shuffle")) {
+                            Icon(
+                                imageVector = Icons.Default.Shuffle,
+                                contentDescription = "Shuffle",
+                                tint = if (state.isShuffle) espresso else espresso.copy(alpha = 0.6f),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                         IconButton(onClick = state.onPrev, modifier = Modifier.size(48.dp).testTag("btn_full_prev")) {
                             Icon(Icons.Default.SkipPrevious, contentDescription = "Previous", tint = espresso, modifier = Modifier.size(28.dp))
                         }
@@ -619,25 +588,19 @@ fun TaupeAsymmetricPlayerLayout(state: PlayerThemeUiState) {
                         IconButton(onClick = state.onNext, modifier = Modifier.size(48.dp).testTag("btn_full_next")) {
                             Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = espresso, modifier = Modifier.size(28.dp))
                         }
+                        IconButton(onClick = state.onToggleRepeat, modifier = Modifier.size(48.dp).testTag("btn_full_repeat")) {
+                            Icon(
+                                imageVector = if (state.repeatMode == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                                contentDescription = "Repeat",
+                                tint = if (state.repeatMode != RepeatMode.OFF) espresso else espresso.copy(alpha = 0.6f),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
 
             Spacer(modifier = Modifier.height(18.dp))
-
-            Text(
-                text = if (state.isPlaying) "Now Playing • $artist" else "Paused • $artist",
-                color = espresso,
-                fontSize = 17.sp,
-                fontFamily = FontFamily.Serif,
-                fontStyle = FontStyle.Italic,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.End,
-                modifier = Modifier.fillMaxWidth().padding(end = 6.dp)
-            )
-
-            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 }
@@ -648,7 +611,6 @@ fun LiquidChromePlayerLayout(state: PlayerThemeUiState) {
     val track = state.track
     val totalMs = effectiveTrackDurationMs(state)
     val artist = cleanArtistName(track.artist)
-    val album = cleanAlbumName(track.album)
     val inkBlack = Color(0xFF111827)
 
     Box(
@@ -697,7 +659,7 @@ fun LiquidChromePlayerLayout(state: PlayerThemeUiState) {
             ThemedTopHeaderWithWallpaper(
                 state = state,
                 textColor = Color.White,
-                subtitleText = album,
+                subtitleText = null,
                 accentTint = Color(0xFFF4A7C6)
             )
 
@@ -751,12 +713,20 @@ fun LiquidChromePlayerLayout(state: PlayerThemeUiState) {
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // Bold high-contrast playback trio
+                    // Bold high-contrast playback controls with Shuffle & Repeat
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        IconButton(onClick = state.onToggleShuffle, modifier = Modifier.size(48.dp).testTag("btn_full_shuffle")) {
+                            Icon(
+                                imageVector = Icons.Default.Shuffle,
+                                contentDescription = "Shuffle",
+                                tint = if (state.isShuffle) Color(0xFF5D70B8) else inkBlack.copy(alpha = 0.55f),
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
                         IconButton(onClick = state.onPrev, modifier = Modifier.size(48.dp).testTag("btn_full_prev")) {
                             Icon(Icons.Default.FastRewind, contentDescription = "Previous", tint = inkBlack, modifier = Modifier.size(34.dp))
                         }
@@ -773,6 +743,14 @@ fun LiquidChromePlayerLayout(state: PlayerThemeUiState) {
                         }
                         IconButton(onClick = state.onNext, modifier = Modifier.size(48.dp).testTag("btn_full_next")) {
                             Icon(Icons.Default.FastForward, contentDescription = "Next", tint = inkBlack, modifier = Modifier.size(34.dp))
+                        }
+                        IconButton(onClick = state.onToggleRepeat, modifier = Modifier.size(48.dp).testTag("btn_full_repeat")) {
+                            Icon(
+                                imageVector = if (state.repeatMode == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                                contentDescription = "Repeat",
+                                tint = if (state.repeatMode != RepeatMode.OFF) Color(0xFF5D70B8) else inkBlack.copy(alpha = 0.55f),
+                                modifier = Modifier.size(21.dp)
+                            )
                         }
                     }
 
@@ -830,7 +808,6 @@ fun BlushArchPlayerLayout(state: PlayerThemeUiState) {
     val track = state.track
     val totalMs = effectiveTrackDurationMs(state)
     val artist = cleanArtistName(track.artist)
-    val album = cleanAlbumName(track.album)
     val blushCardColor = Color(0xFFD4A7AC)
     val blushBg = Color(0xFFF9D5DB)
     val darkRoseInk = Color(0xFF6B3A42)
@@ -857,7 +834,7 @@ fun BlushArchPlayerLayout(state: PlayerThemeUiState) {
             ThemedTopHeaderWithWallpaper(
                 state = state,
                 textColor = darkRoseInk,
-                subtitleText = album,
+                subtitleText = null,
                 accentTint = Color(0xFFBE185D)
             )
 
@@ -940,6 +917,14 @@ fun BlushArchPlayerLayout(state: PlayerThemeUiState) {
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            IconButton(onClick = state.onToggleShuffle, modifier = Modifier.size(48.dp).testTag("btn_full_shuffle")) {
+                                Icon(
+                                    imageVector = Icons.Default.Shuffle,
+                                    contentDescription = "Shuffle",
+                                    tint = if (state.isShuffle) darkRoseInk else Color.White.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
                             IconButton(onClick = state.onPrev, modifier = Modifier.size(48.dp).testTag("btn_full_prev")) {
                                 Icon(Icons.Default.SkipPrevious, contentDescription = "Previous", tint = Color.White, modifier = Modifier.size(28.dp))
                             }
@@ -961,6 +946,14 @@ fun BlushArchPlayerLayout(state: PlayerThemeUiState) {
                             }
                             IconButton(onClick = state.onNext, modifier = Modifier.size(48.dp).testTag("btn_full_next")) {
                                 Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = Color.White, modifier = Modifier.size(28.dp))
+                            }
+                            IconButton(onClick = state.onToggleRepeat, modifier = Modifier.size(48.dp).testTag("btn_full_repeat")) {
+                                Icon(
+                                    imageVector = if (state.repeatMode == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                                    contentDescription = "Repeat",
+                                    tint = if (state.repeatMode != RepeatMode.OFF) darkRoseInk else Color.White.copy(alpha = 0.85f),
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                         }
 
@@ -1015,7 +1008,6 @@ fun SynthwaveRingPlayerLayout(state: PlayerThemeUiState) {
     val track = state.track
     val totalMs = effectiveTrackDurationMs(state)
     val artist = cleanArtistName(track.artist)
-    val album = cleanAlbumName(track.album)
     val synthPink = Color(0xFFF43F5E)
     val synthOrange = Color(0xFFFB7185)
     val synthPurple = Color(0xFFA855F7)
@@ -1180,7 +1172,6 @@ fun SynthwaveRingPlayerLayout(state: PlayerThemeUiState) {
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(formatThemeTimestamp(state.currentPosMs), color = Color.White.copy(alpha = 0.9f), fontSize = 11.5.sp)
-                Text(album, color = Color.White.copy(alpha = 0.65f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(formatThemeTimestamp(totalMs), color = Color.White.copy(alpha = 0.9f), fontSize = 11.5.sp)
             }
 
@@ -1229,6 +1220,23 @@ fun SynthwaveRingPlayerLayout(state: PlayerThemeUiState) {
                 IconButton(onClick = state.onNext, modifier = Modifier.size(48.dp).testTag("btn_full_next")) {
                     Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = Color.White, modifier = Modifier.size(30.dp))
                 }
+                IconButton(onClick = state.onToggleRepeat, modifier = Modifier.size(48.dp).testTag("btn_full_repeat")) {
+                    Icon(
+                        imageVector = if (state.repeatMode == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                        contentDescription = "Repeat",
+                        tint = if (state.repeatMode != RepeatMode.OFF) synthPink else Color.White.copy(alpha = 0.78f),
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 ThemeActionHeartAndThemePair(
                     track = track,
                     onToggleFavorite = state.onToggleFavorite,
@@ -1250,7 +1258,6 @@ fun PampasCreamPlayerLayout(state: PlayerThemeUiState) {
     val track = state.track
     val totalMs = effectiveTrackDurationMs(state)
     val artist = cleanArtistName(track.artist)
-    val album = cleanAlbumName(track.album)
     val warmBrown = Color(0xFF8B5E2B)
     val creamCard = Color(0xFFF5ECD7).copy(alpha = 0.88f)
 
@@ -1278,7 +1285,7 @@ fun PampasCreamPlayerLayout(state: PlayerThemeUiState) {
             ThemedTopHeaderWithWallpaper(
                 state = state,
                 textColor = warmBrown,
-                subtitleText = album,
+                subtitleText = null,
                 accentTint = warmBrown
             )
 
@@ -1368,6 +1375,14 @@ fun PampasCreamPlayerLayout(state: PlayerThemeUiState) {
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        IconButton(onClick = state.onToggleShuffle, modifier = Modifier.size(48.dp).testTag("btn_full_shuffle")) {
+                            Icon(
+                                imageVector = Icons.Default.Shuffle,
+                                contentDescription = "Shuffle",
+                                tint = if (state.isShuffle) Color(0xFFB45309) else warmBrown.copy(alpha = 0.65f),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                         IconButton(onClick = state.onPrev, modifier = Modifier.size(48.dp).testTag("btn_full_prev")) {
                             Icon(Icons.Default.SkipPrevious, contentDescription = "Previous", tint = warmBrown, modifier = Modifier.size(28.dp))
                         }
@@ -1389,6 +1404,14 @@ fun PampasCreamPlayerLayout(state: PlayerThemeUiState) {
                         }
                         IconButton(onClick = state.onNext, modifier = Modifier.size(48.dp).testTag("btn_full_next")) {
                             Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = warmBrown, modifier = Modifier.size(28.dp))
+                        }
+                        IconButton(onClick = state.onToggleRepeat, modifier = Modifier.size(48.dp).testTag("btn_full_repeat")) {
+                            Icon(
+                                imageVector = if (state.repeatMode == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                                contentDescription = "Repeat",
+                                tint = if (state.repeatMode != RepeatMode.OFF) Color(0xFFB45309) else warmBrown.copy(alpha = 0.65f),
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
 

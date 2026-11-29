@@ -22,62 +22,69 @@ enum class EqPreset(val displayName: String) {
 
 @Serializable
 enum class AppTheme(val idStr: String, val displayName: String, val isProOnly: Boolean = false) {
-    // 2 Free Templates & Wallpapers
+    // 46 Free Wallpapers
     NATURE_FLOWER("nature-flower", "Nature Bellflower Meadow", false),
     DARK_AMOLED("dark-amoled", "Classic Player (AMOLED)", false),
 
-    // New Aesthetic Wallpaper Themes (Locked for Pro or Watch Ad)
-    DANDELION_SKY("dandelion-sky", "Dandelion Blue Sky", true),
-    WHEAT_CYAN("wheat-cyan", "Golden Wheat & Sky", true),
-    MARIGOLD_TEAL("marigold-teal", "Marigold Teal Glow", true),
-    DAISY_TURQUOISE("daisy-turquoise", "Daisy Meadow Mist", true),
-    PINK_ROSES("pink-roses", "Pink Rose Bokeh", true),
-    PEACH_BRANCH("peach-branch", "Minimal Peach Blossom", true),
-    MISTY_LAKE("misty-lake", "Misty Sunrise Lake", true),
-    VALLEY_RIVER("valley-river", "Green Valley River", true),
-    GRASS_HEADPHONES("grass-headphones", "Studio Grass Headphones", true),
-    MOSS_MUSHROOM("moss-mushroom", "Forest Moss Mushroom", true),
-    SUNSET_PEAKS("sunset-peaks", "Crimson Sunset Peaks", true),
-    GRASS_PUPPY("grass-puppy", "Sunny Grass Puppy", true),
-    GOLDEN_KITTEN("golden-kitten", "Golden Field Kitten", true),
+    DANDELION_SKY("dandelion-sky", "Dandelion Blue Sky", false),
+    WHEAT_CYAN("wheat-cyan", "Golden Wheat & Sky", false),
+    MARIGOLD_TEAL("marigold-teal", "Marigold Teal Glow", false),
+    DAISY_TURQUOISE("daisy-turquoise", "Daisy Meadow Mist", false),
+    PINK_ROSES("pink-roses", "Pink Rose Bokeh", false),
+    PEACH_BRANCH("peach-branch", "Minimal Peach Blossom", false),
+    MISTY_LAKE("misty-lake", "Misty Sunrise Lake", false),
+    VALLEY_RIVER("valley-river", "Green Valley River", false),
+    GRASS_HEADPHONES("grass-headphones", "Studio Grass Headphones", false),
+    MOSS_MUSHROOM("moss-mushroom", "Forest Moss Mushroom", false),
+    SUNSET_PEAKS("sunset-peaks", "Crimson Sunset Peaks", false),
+    GRASS_PUPPY("grass-puppy", "Sunny Grass Puppy", false),
+    GOLDEN_KITTEN("golden-kitten", "Golden Field Kitten", false),
 
-    // Template Themes (Locked for Pro or Watch Ad)
-    ANIMAL_PETS("animal-pets", "Meadow Puppy & Kitten", true),
+    ANIMAL_PETS("animal-pets", "Meadow Puppy & Kitten", false),
 
-    // Template Themes (Locked for Pro or Watch Ad)
-    DARK_SLATE("dark-slate", "Modern Slate & Cyan", true),
-    FROSTED_GLASS("frosted-glass", "Frosted Glass Studio", true),
-    CRIMSON_COUNTDOWN("crimson-countdown", "Red Gradient & Vinyl Retro", true),
-    MONOCHROME_SPOKE("monochrome-spoke", "Monochrome Spoke Turntable", true),
-    EMERALD_ARC("emerald-arc", "Emerald Arc Hi-Fi", true),
-    STUDIO_PIANO("studio-piano", "Studio Piano Acoustic", true),
-    AUTUMN_BOKEH("autumn-bokeh", "Golden Autumn Vibes", true),
-    ROCK_PLAYLIST("rock-playlist", "Rock Festival Stage", true),
-    MOUNTAIN_BLUR("mountain-blur", "Mountain Serenity Lo-Fi", true),
-    WEEKLY_BLUE("weekly-blue", "Weekly Blue Top Hits", true),
-    TROPICAL_DUSK("tropical-dusk", "Tropical Sunset Chill", true),
-    CAMPUS_SUNSHINE("campus-sunshine", "Sunshine Pop Beats", true),
-    SKY_BLOSSOM("sky-blossom", "Pink Minimalist Pastel", true),
-    BOHO_PAMPAS("boho-pampas", "Boho Acoustic Warmth", true),
-    ALPINE_LAKE("alpine-lake", "Alpine Vista Soundscape", true),
-    SYNTHWAVE_NEON("synthwave-neon", "Synthwave Neon Visualizer", true),
-    SUNSET_OCEAN("sunset-ocean", "Sunset Ocean Synth & Chill", true),
-    LIQUID_CHROME("liquid-chrome", "Holographic Liquid Chrome", true),
-    ROMANTIC_DREAMS("romantic-dreams", "Beige Minimalist & Warm Boho", true),
+    DARK_SLATE("dark-slate", "Modern Slate & Cyan", false),
+    FROSTED_GLASS("frosted-glass", "Frosted Glass Studio", false),
+    CRIMSON_COUNTDOWN("crimson-countdown", "Red Gradient & Vinyl Retro", false),
+    MONOCHROME_SPOKE("monochrome-spoke", "Monochrome Spoke Turntable", false),
+    EMERALD_ARC("emerald-arc", "Emerald Arc Hi-Fi", false),
+    STUDIO_PIANO("studio-piano", "Studio Piano Acoustic", false),
+    AUTUMN_BOKEH("autumn-bokeh", "Golden Autumn Vibes", false),
+    ROCK_PLAYLIST("rock-playlist", "Rock Festival Stage", false),
+    MOUNTAIN_BLUR("mountain-blur", "Mountain Serenity Lo-Fi", false),
+    WEEKLY_BLUE("weekly-blue", "Weekly Blue Top Hits", false),
+    TROPICAL_DUSK("tropical-dusk", "Tropical Sunset Chill", false),
+    CAMPUS_SUNSHINE("campus-sunshine", "Sunshine Pop Beats", false),
+    SKY_BLOSSOM("sky-blossom", "Pink Minimalist Pastel", false),
+    BOHO_PAMPAS("boho-pampas", "Boho Acoustic Warmth", false),
+    ALPINE_LAKE("alpine-lake", "Alpine Vista Soundscape", false),
+    SYNTHWAVE_NEON("synthwave-neon", "Synthwave Neon Visualizer", false),
+    SUNSET_OCEAN("sunset-ocean", "Sunset Ocean Synth & Chill", false),
+    LIQUID_CHROME("liquid-chrome", "Holographic Liquid Chrome", false),
+    ROMANTIC_DREAMS("romantic-dreams", "Beige Minimalist & Warm Boho", false),
 
-    // Classic & VIP Themes
-    CYBERPUNK("cyberpunk", "Cyberpunk Neon & Violet", true),
-    MIDNIGHT_BLUE("midnight-blue", "Midnight Sapphire Ocean", true),
-    SUNSET_WARM("sunset-warm", "Warm Sunset & Amber", true),
-    EMERALD_FOREST("emerald-forest", "Deep Emerald Forest", true),
-    CRIMSON_RUBY("crimson-ruby", "Velvet Crimson Ruby", true),
-    GOLDEN_LUXURY("golden-luxury", "Golden Royalty & Onyx", true),
-    LIGHT_MINIMAL("light-minimal", "Clean Studio Minimal", true),
-    ROYAL_AMETHYST("royal-amethyst", "VIP Royal Velvet Amethyst", true),
-    AURORA_BOREALIS("aurora-borealis", "VIP Nordic Aurora Glow", true),
-    CARBON_TITANIUM("carbon-titanium", "VIP Stealth Carbon Titanium", true),
-    ROSE_GOLD_LUXE("rose-gold-luxe", "VIP Rose Gold Champagne", true),
-    NEON_MATRIX("neon-matrix", "VIP Neon Green Matrix", true)
+    CYBERPUNK("cyberpunk", "Cyberpunk Neon & Violet", false),
+    MIDNIGHT_BLUE("midnight-blue", "Midnight Sapphire Ocean", false),
+    SUNSET_WARM("sunset-warm", "Warm Sunset & Amber", false),
+    EMERALD_FOREST("emerald-forest", "Deep Emerald Forest", false),
+    CRIMSON_RUBY("crimson-ruby", "Velvet Crimson Ruby", false),
+    GOLDEN_LUXURY("golden-luxury", "Golden Royalty & Onyx", false),
+    LIGHT_MINIMAL("light-minimal", "Clean Studio Minimal", false),
+    ROYAL_AMETHYST("royal-amethyst", "Royal Velvet Amethyst", false),
+    AURORA_BOREALIS("aurora-borealis", "Nordic Aurora Glow", false),
+    CARBON_TITANIUM("carbon-titanium", "Stealth Carbon Titanium", false),
+    ROSE_GOLD_LUXE("rose-gold-luxe", "Rose Gold Champagne", false),
+    NEON_MATRIX("neon-matrix", "Neon Green Matrix", false),
+
+    // 9 Exclusive PRO Wildlife Wallpapers (accessible via PRO icon in Wallpaper dialog)
+    BISON_SUNSET("bison-sunset", "Prairie Bison Sunset", true),
+    GIRAFFE_SAVANNAH("giraffe-savannah", "Golden Savannah Giraffes", true),
+    FOX_MEADOW("fox-meadow", "Sunlit Meadow Fox", true),
+    DEER_FOREST("deer-forest", "Autumn Woodland Deer", true),
+    GIRAFFE_WATERFALL("giraffe-waterfall", "Waterfall Mist Giraffe", true),
+    HIGHLAND_MOON("highland-moon", "Highland Stag & Moon", true),
+    ELEPHANT_LOTUS("elephant-lotus", "Emerald River Elephant", true),
+    STAG_MAGNOLIA("stag-magnolia", "Magnolia Dusk Stag", true),
+    FOX_MAGNOLIA("fox-magnolia", "Cherry Blossom Fox", true)
 }
 
 @Serializable
@@ -220,7 +227,7 @@ data class PlayerSettings(
     val colorNotification: Boolean = false,
 
     // Lockscreen
-    val lockScreenPlaying: Boolean = false,
+    val lockScreenPlaying: Boolean = true,
     val lockScreenTimeFormat: String = "Auto",
     val lockScreenBackground: String = "Theme",
 

@@ -47,16 +47,14 @@ fun SidebarDrawer(
     onOpenSleepTimer: () -> Unit,
     onEnterDriveMode: () -> Unit,
     onEnterLyricsMode: () -> Unit,
-    onOpenWebBrowser: () -> Unit,
+    onOpenWidgets: () -> Unit = {},
     onOpenSettings: () -> Unit,
     isPro: Boolean = false,
     onOpenPro: () -> Unit = {},
     customWallpaperUri: String? = null,
     theme: ThemeConfig,
     onOpenVideos: () -> Unit = {},
-    onOpenFavorites: () -> Unit = {},
-    onRescanStorage: () -> Unit = {},
-    onPickAudioFile: () -> Unit = {}
+    onOpenFavorites: () -> Unit = {}
 ) {
     if (!isOpen) return
 
@@ -118,7 +116,7 @@ fun SidebarDrawer(
                     ) {
                         Image(
                             painter = painterResource(id = R.drawable.playstore_icon),
-                            contentDescription = "Sonance Music",
+                            contentDescription = "Music Player",
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop
                         )
@@ -128,7 +126,7 @@ fun SidebarDrawer(
 
                     Column {
                         Text(
-                            text = "Sonance Music",
+                            text = "Music Player",
                             color = theme.textPrimary,
                             fontWeight = FontWeight.Bold,
                             fontSize = 17.sp
@@ -193,7 +191,7 @@ fun SidebarDrawer(
 
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (isPro) "Sonance PRO Member" else "Upgrade to PRO",
+                                    text = if (isPro) "Music Player PRO Member" else "Upgrade to PRO",
                                     color = Color(0xFFFFD700),
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp
@@ -227,33 +225,14 @@ fun SidebarDrawer(
                         theme = theme
                     )
 
-                    // Web Browser
+                    // Home Screen Widgets (10 working widget styles)
                     SidebarItem(
-                        icon = Icons.Default.Language,
-                        title = "Web Browser",
+                        icon = Icons.Default.Widgets,
+                        title = "Widgets",
+                        badge = "10",
                         iconColor = Color(0xFF38BDF8),
-                        onClick = { onClose(); onOpenWebBrowser() },
-                        tag = "menu_web_browser",
-                        theme = theme
-                    )
-
-                    // Rescan Storage (moved cleanly from Home into side menu)
-                    SidebarItem(
-                        icon = Icons.Default.Refresh,
-                        title = "Rescan Storage",
-                        iconColor = Color(0xFF22C55E),
-                        onClick = { onClose(); onRescanStorage() },
-                        tag = "menu_rescan_storage",
-                        theme = theme
-                    )
-
-                    // Open Audio File (moved cleanly from Home into side menu)
-                    SidebarItem(
-                        icon = Icons.Default.FolderOpen,
-                        title = "Open Audio File",
-                        iconColor = Color(0xFFF59E0B),
-                        onClick = { onClose(); onPickAudioFile() },
-                        tag = "menu_open_audio_file",
+                        onClick = { onClose(); onOpenWidgets() },
+                        tag = "menu_widgets",
                         theme = theme
                     )
 
@@ -470,7 +449,7 @@ fun SidebarDrawer(
 
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(
-                        text = "Sonance v${com.sonance.musicplayer.BuildConfig.VERSION_NAME} • ${theme.theme.displayName}",
+                        text = "Music Player v${com.sonance.musicplayer.BuildConfig.VERSION_NAME} • ${theme.theme.displayName}",
                         color = theme.textSecondary.copy(alpha = 0.6f),
                         fontSize = 11.sp,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)

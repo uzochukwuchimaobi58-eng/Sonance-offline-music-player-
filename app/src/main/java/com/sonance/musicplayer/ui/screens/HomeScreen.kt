@@ -63,6 +63,7 @@ fun HomeScreen(
     isPlaying: Boolean = false,
     isScanning: Boolean = false,
     isKaraokeActive: Boolean = false,
+    isPro: Boolean = false,
     musicBassSettings: MusicBassSettings = MusicBassSettings(),
     eqSettings: EqualizerSettings = EqualizerSettings(),
     activeAudioEffect: TrendingAudioEffect = TrendingAudioEffect.OFF,
@@ -381,6 +382,7 @@ fun HomeScreen(
                     Box(modifier = Modifier.weight(1f)) {
                         StudioKaraokeModule(
                             isActive = isKaraokeActive,
+                            isPro = isPro,
                             onClick = onOpenKaraoke
                         )
                     }
@@ -785,9 +787,11 @@ private fun StudioMusicTrimModule(
 @Composable
 private fun StudioKaraokeModule(
     isActive: Boolean = false,
+    isPro: Boolean = false,
     onClick: () -> Unit
 ) {
     val accent = Color(0xFFFB7185)
+    val goldColor = Color(0xFFFFD700)
     Surface(
         modifier = Modifier
             .fillMaxWidth()
@@ -795,12 +799,12 @@ private fun StudioKaraokeModule(
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .border(
-                width = if (isActive) 1.5.dp else 1.dp,
-                color = if (isActive) accent.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.22f),
+                width = if (isActive && isPro) 1.5.dp else 1.dp,
+                color = if (isActive && isPro) accent.copy(alpha = 0.9f) else Color.White.copy(alpha = 0.22f),
                 shape = RoundedCornerShape(14.dp)
             )
             .testTag("card_karaoke_studio"),
-        color = if (isActive) Color(0xFFE11D48).copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.22f),
+        color = if (isActive && isPro) Color(0xFFE11D48).copy(alpha = 0.22f) else Color.Black.copy(alpha = 0.22f),
         shape = RoundedCornerShape(14.dp)
     ) {
         Column(
@@ -820,26 +824,53 @@ private fun StudioKaraokeModule(
                         .size(26.dp)
                         .clip(RoundedCornerShape(6.dp))
                         .background(
-                            if (isActive) Color(0xFFE11D48).copy(alpha = 0.45f) else Color(0xFFE11D48).copy(alpha = 0.22f)
+                            if (isActive && isPro) Color(0xFFE11D48).copy(alpha = 0.45f) else Color(0xFFE11D48).copy(alpha = 0.22f)
                         ),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.Mic,
                         contentDescription = null,
-                        tint = if (isActive) Color.White else accent,
+                        tint = if (isActive && isPro) Color.White else accent,
                         modifier = Modifier.size(15.dp)
                     )
                 }
 
-                // Live ON / OFF Status Badge
-                StudioStatusPill(
-                    isActive = isActive,
-                    activeLabel = "ON",
-                    inactiveLabel = "OFF",
-                    activeAccent = accent,
-                    tag = "badge_karaoke_status"
-                )
+                if (!isPro) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(goldColor.copy(alpha = 0.18f))
+                            .border(1.dp, goldColor.copy(alpha = 0.85f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .testTag("badge_karaoke_pro")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.WorkspacePremium,
+                            contentDescription = "PRO",
+                            tint = goldColor,
+                            modifier = Modifier.size(10.dp)
+                        )
+                        Text(
+                            text = "PRO",
+                            color = goldColor,
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.Black,
+                            letterSpacing = 0.5.sp
+                        )
+                    }
+                } else {
+                    // Live ON / OFF Status Badge
+                    StudioStatusPill(
+                        isActive = isActive,
+                        activeLabel = "ON",
+                        inactiveLabel = "OFF",
+                        activeAccent = accent,
+                        tag = "badge_karaoke_status"
+                    )
+                }
             }
 
             Column {

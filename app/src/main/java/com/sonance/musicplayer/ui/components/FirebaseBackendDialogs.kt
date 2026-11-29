@@ -46,8 +46,8 @@ fun FirebaseConsoleGuideDialog(
     val sampleJson = """
     {
       "announcement_enabled": true,
-      "announcement_title": "Sonance Studio Update",
-      "announcement_message": "Welcome to Sonance! Lossless 10-Band EQ & gapless playback are live.",
+      "announcement_title": "Music Player Update",
+      "announcement_message": "Welcome to Music Player! Lossless 10-Band EQ & gapless playback are live.",
       "announcement_type": "info",
       "announcement_action_url": "",
       "latest_version": "1.0.0",

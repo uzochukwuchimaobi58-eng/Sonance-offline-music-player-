@@ -2,7 +2,7 @@ package com.sonance.musicplayer.ui.screens
 
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,13 +21,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -106,7 +105,7 @@ fun PlayerThemePickerDialog(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = if (isPro) "All 15 player styles unlocked (PRO)" else "Switch between 3 free styles • Unlock 12 PRO themes",
+                            text = if (isPro) "All 17 player styles unlocked (PRO)" else "Switch between 5 free styles • Unlock 12 PRO themes",
                             color = if (isPro) goldColor else theme.textSecondary,
                             fontSize = 11.5.sp,
                             maxLines = 1,
@@ -150,7 +149,7 @@ fun PlayerThemePickerDialog(
                     }
                 }
 
-                // Grid of 15 Player Themes (3 Free + 12 PRO)
+                // Grid of 17 Player Themes (5 Free + 12 PRO)
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
                     modifier = Modifier
@@ -249,7 +248,7 @@ private fun PlayerThemePreviewCard(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .height(215.dp)
+            .height(256.dp)
             .clip(RoundedCornerShape(18.dp))
             .border(if (isSelected) 2.5.dp else 1.dp, borderColor, RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
@@ -258,53 +257,13 @@ private fun PlayerThemePreviewCard(
         color = Color(0xFF12161E)
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // Gradient backdrop mimicking the theme palette
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                playerTheme.previewTopColor,
-                                playerTheme.previewBottomColor
-                            )
-                        )
-                    )
+            // Exact theme reference preview image so users see everything before selecting
+            Image(
+                painter = painterResource(id = playerTheme.previewDrawableRes),
+                contentDescription = playerTheme.displayName,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
             )
-
-            // Mini vector wireframe matching the exact layout silhouette of each player theme
-            Canvas(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 16.dp, vertical = 22.dp)
-            ) {
-                val cardBg = Color.Black.copy(alpha = 0.25f)
-                val accent = playerTheme.previewAccentColor
-                val cx = size.width / 2f
-
-                when (playerTheme) {
-                    PlayerTheme.EMERALD_ARC, PlayerTheme.SYNTHWAVE_RING, PlayerTheme.BLUSH_ARCH -> {
-                        val r = size.width * 0.28f
-                        drawCircle(color = Color.White.copy(alpha = 0.24f), radius = r, center = Offset(cx, size.height * 0.30f))
-                        drawCircle(color = accent.copy(alpha = 0.78f), radius = r + 4.dp.toPx(), center = Offset(cx, size.height * 0.30f), style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx()))
-                        drawRoundRect(color = Color.White.copy(alpha = 0.70f), topLeft = Offset(cx - 28.dp.toPx(), size.height * 0.57f), size = Size(56.dp.toPx(), 4.dp.toPx()), cornerRadius = CornerRadius(2.dp.toPx()))
-                        drawRoundRect(color = accent, topLeft = Offset(12.dp.toPx(), size.height * 0.68f), size = Size(size.width - 24.dp.toPx(), 3.dp.toPx()), cornerRadius = CornerRadius(1.5.dp.toPx()))
-                        drawCircle(color = accent, radius = 11.dp.toPx(), center = Offset(cx, size.height * 0.80f))
-                    }
-                    PlayerTheme.TAUPE_ASYMMETRIC, PlayerTheme.PAMPAS_CREAM, PlayerTheme.LIQUID_CHROME, PlayerTheme.COBALT_BLOSSOM -> {
-                        drawRoundRect(color = Color.White.copy(alpha = 0.22f), topLeft = Offset(8.dp.toPx(), 10.dp.toPx()), size = Size(size.width - 16.dp.toPx(), size.height * 0.72f), cornerRadius = CornerRadius(12.dp.toPx()))
-                        drawRoundRect(color = Color.White.copy(alpha = 0.35f), topLeft = Offset(16.dp.toPx(), 18.dp.toPx()), size = Size(size.width - 32.dp.toPx(), size.height * 0.36f), cornerRadius = CornerRadius(10.dp.toPx()))
-                        drawRoundRect(color = accent, topLeft = Offset(18.dp.toPx(), size.height * 0.62f), size = Size(size.width - 36.dp.toPx(), 3.dp.toPx()), cornerRadius = CornerRadius(1.5.dp.toPx()))
-                        drawCircle(color = accent, radius = 10.dp.toPx(), center = Offset(cx, size.height * 0.74f))
-                    }
-                    else -> {
-                        drawRoundRect(color = cardBg, topLeft = Offset(6.dp.toPx(), size.height * 0.34f), size = Size(size.width - 12.dp.toPx(), size.height * 0.46f), cornerRadius = CornerRadius(12.dp.toPx()))
-                        drawRoundRect(color = Color.White.copy(alpha = 0.75f), topLeft = Offset(16.dp.toPx(), size.height * 0.42f), size = Size(size.width * 0.45f, 4.dp.toPx()), cornerRadius = CornerRadius(2.dp.toPx()))
-                        drawRoundRect(color = accent, topLeft = Offset(16.dp.toPx(), size.height * 0.56f), size = Size(size.width - 32.dp.toPx(), 3.dp.toPx()), cornerRadius = CornerRadius(1.5.dp.toPx()))
-                        drawCircle(color = accent, radius = 10.dp.toPx(), center = Offset(cx, size.height * 0.69f))
-                    }
-                }
-            }
 
             // Bottom info gradient & name
             Box(

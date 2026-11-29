@@ -36,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -66,12 +67,16 @@ class MainActivity : ComponentActivity() {
     private lateinit var repository: MusicRepository
     private lateinit var playbackManager: PlaybackManager
     private var latestViewIntent by mutableStateOf<Intent?>(null)
+    private var pendingWidgetSection by mutableStateOf<String?>(null)
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         if (intent.action == Intent.ACTION_VIEW && intent.data != null) {
             latestViewIntent = intent
+        }
+        intent.getStringExtra(com.sonance.musicplayer.widget.SonanceMusicWidgetProvider.EXTRA_WIDGET_SECTION)?.let { sec ->
+            pendingWidgetSection = sec
         }
     }
 
@@ -88,6 +93,9 @@ class MainActivity : ComponentActivity() {
 
         if (intent?.action == Intent.ACTION_VIEW && intent?.data != null) {
             latestViewIntent = intent
+        }
+        intent?.getStringExtra(com.sonance.musicplayer.widget.SonanceMusicWidgetProvider.EXTRA_WIDGET_SECTION)?.let { sec ->
+            pendingWidgetSection = sec
         }
 
         setContent {
@@ -168,7 +176,7 @@ class MainActivity : ComponentActivity() {
             var isThemePickerOpen by remember { mutableStateOf(false) }
             var isPlayerThemePickerOpen by remember { mutableStateOf(false) }
             var isSettingsOpen by remember { mutableStateOf(false) }
-            var isWebBrowserOpen by remember { mutableStateOf(false) }
+            var isWidgetsOpen by remember { mutableStateOf(false) }
             var isCreatePlaylistOpen by remember { mutableStateOf(false) }
             var isDriveModeOpen by remember { mutableStateOf(false) }
             var isLyricsModeOpen by remember { mutableStateOf(false) }
@@ -227,7 +235,7 @@ class MainActivity : ComponentActivity() {
                     isPlayerThemePickerOpen -> isPlayerThemePickerOpen = false
                     isThemePickerOpen -> isThemePickerOpen = false
                     isSleepTimerOpen -> isSleepTimerOpen = false
-                    isWebBrowserOpen -> isWebBrowserOpen = false
+                    isWidgetsOpen -> isWidgetsOpen = false
                     isCreatePlaylistOpen -> isCreatePlaylistOpen = false
                     isDriveModeOpen -> isDriveModeOpen = false
                     isLyricsModeOpen -> isLyricsModeOpen = false
@@ -279,6 +287,13 @@ class MainActivity : ComponentActivity() {
                     false
                 } else {
                     userSubscription.isPro
+                }
+            }
+
+            // Ensure Karaoke stays OFF for non-PRO users
+            LaunchedEffect(isProEffective, isKaraokeMode) {
+                if (!isProEffective && isKaraokeMode) {
+                    playbackManager.setKaraokeMode(false)
                 }
             }
 
@@ -505,6 +520,22 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+            LaunchedEffect(pendingWidgetSection) {
+                val section = pendingWidgetSection ?: return@LaunchedEffect
+                pendingWidgetSection = null
+                when (section) {
+                    com.sonance.musicplayer.widget.SonanceMusicWidgetProvider.SECTION_PLAYER -> {
+                        if (currentTrack != null) isFullPlayerOpen = true
+                    }
+                    com.sonance.musicplayer.widget.SonanceMusicWidgetProvider.SECTION_EQUALIZER -> {
+                        isEqualizerOpen = true
+                    }
+                    com.sonance.musicplayer.widget.SonanceMusicWidgetProvider.SECTION_LYRICS -> {
+                        isLyricsModeOpen = true
+                    }
+                }
+            }
+
             val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
             DisposableEffect(lifecycleOwner) {
                 val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
@@ -713,13 +744,17 @@ class MainActivity : ComponentActivity() {
                         },
                         isKaraokeMode = isKaraokeMode,
                         onToggleKaraoke = {
-                            playbackManager.toggleKaraokeMode()
-                            val isNowActive = playbackManager.isKaraokeMode.value
-                            android.widget.Toast.makeText(
-                                applicationContext,
-                                if (isNowActive) "🎤 Karaoke Mode ON: Center vocals attenuated" else "Karaoke Mode turned OFF",
-                                android.widget.Toast.LENGTH_SHORT
-                            ).show()
+                            if (!isProEffective) {
+                                isProUpgradeOpen = true
+                            } else {
+                                playbackManager.toggleKaraokeMode()
+                                val isNowActive = playbackManager.isKaraokeMode.value
+                                android.widget.Toast.makeText(
+                                    applicationContext,
+                                    if (isNowActive) "🎤 Karaoke Mode ON: Center vocals attenuated" else "Karaoke Mode turned OFF",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                            }
                         }
                     )
                 } else {
@@ -738,7 +773,7 @@ class MainActivity : ComponentActivity() {
                                 painter = androidx.compose.ui.res.painterResource(id = theme.coverDrawableRes),
                                 contentDescription = null,
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
+                                modifier = Modifier.fillMaxSize().scale(1.06f)
                             )
                             Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.28f)))
                         }
@@ -803,7 +838,7 @@ class MainActivity : ComponentActivity() {
                                     isThemePickerOpen ||
                                     isPlayerThemePickerOpen ||
                                     isSettingsOpen ||
-                                    isWebBrowserOpen
+                                    isWidgetsOpen
                                 if (activeView == ActiveView.VIDEOS) {
                                     if (!isVideoFullscreen) {
                                         Column(
@@ -916,6 +951,7 @@ class MainActivity : ComponentActivity() {
                                     isPlaying = isPlaying,
                                     isScanning = isScanning,
                                     isKaraokeActive = isKaraokeMode,
+                                    isPro = isProEffective,
                                     musicBassSettings = musicBassSettings,
                                     eqSettings = eqSettings,
                                     activeAudioEffect = audioEffect,
@@ -940,18 +976,20 @@ class MainActivity : ComponentActivity() {
                                         }
                                     },
                                     onOpenMusicTrim = {
-                                        executeWithInterstitialAd {
-                                            trimmingTrack = currentTrack ?: tracks.firstOrNull()
-                                        }
+                                        trimmingTrack = currentTrack ?: tracks.firstOrNull()
                                     },
                                     onOpenKaraoke = {
-                                        executeWithInterstitialAd { isKaraokeStudioOpen = true }
+                                        if (!isProEffective) {
+                                            isProUpgradeOpen = true
+                                        } else {
+                                            isKaraokeStudioOpen = true
+                                        }
                                     },
                                     onOpenMusicBass = {
-                                        executeWithInterstitialAd { isMusicBassOpen = true }
+                                        isMusicBassOpen = true
                                     },
                                     onOpenEqualizer = {
-                                        executeWithInterstitialAd { isEqualizerOpen = true }
+                                        isEqualizerOpen = true
                                     },
                                     recentTracks = recentPlayTracks,
                                     onPlayTrack = { tr, list ->
@@ -1084,7 +1122,7 @@ class MainActivity : ComponentActivity() {
                                         android.widget.Toast.makeText(applicationContext, "Added ${selTracks.size} songs to queue", android.widget.Toast.LENGTH_SHORT).show()
                                     },
                                     onOpenMusicTrim = { tr ->
-                                        executeWithInterstitialAd { trimmingTrack = tr }
+                                        trimmingTrack = tr
                                     },
                                     onOpenLyrics = { tr ->
                                         executeWithInterstitialAd { isLyricsModeOpen = true }
@@ -1138,7 +1176,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onOpenCreatePlaylist = { isCreatePlaylistOpen = true },
                     onOpenEqualizer = {
-                        executeWithInterstitialAd { isEqualizerOpen = true }
+                        isEqualizerOpen = true
                     },
                     onToggleRepeat = { playbackManager.cycleRepeatMode() },
                     onOpenThemes = { isThemePickerOpen = true },
@@ -1149,7 +1187,7 @@ class MainActivity : ComponentActivity() {
                     onEnterLyricsMode = {
                         executeWithInterstitialAd { isLyricsModeOpen = true }
                     },
-                    onOpenWebBrowser = { isWebBrowserOpen = true },
+                    onOpenWidgets = { isWidgetsOpen = true },
                     onOpenSettings = { isSettingsOpen = true },
                     isPro = isProEffective,
                     onOpenPro = { isProUpgradeOpen = true },
@@ -1161,31 +1199,6 @@ class MainActivity : ComponentActivity() {
                     },
                     onOpenFavorites = {
                         navigateTo(ActiveView.FAVORITE)
-                    },
-                    onRescanStorage = {
-                        if (!checkAudioPermission()) {
-                            requestAudioAccessOrOpenSettings()
-                        } else {
-                            android.widget.Toast.makeText(
-                                applicationContext,
-                                "Scanning storage in background...",
-                                android.widget.Toast.LENGTH_SHORT
-                            ).show()
-                            scope.launch(Dispatchers.IO) {
-                                val count = repository.scanMediaStore(force = true)
-                                videoRepo.scanDeviceVideos()
-                                withContext(Dispatchers.Main) {
-                                    android.widget.Toast.makeText(
-                                        applicationContext,
-                                        "Storage scan complete ($count songs)",
-                                        android.widget.Toast.LENGTH_SHORT
-                                    ).show()
-                                }
-                            }
-                        }
-                    },
-                    onPickAudioFile = {
-                        audioFilePickerLauncher.launch(arrayOf("audio/*"))
                     }
                 )
 
@@ -1215,13 +1228,17 @@ class MainActivity : ComponentActivity() {
                     onSetSpeed = { playbackManager.setSpeed(it) },
                     onSetAudioEffect = { playbackManager.setAudioEffect(it) },
                     onToggleKaraoke = {
-                        playbackManager.toggleKaraokeMode()
-                        val isNowActive = playbackManager.isKaraokeMode.value
-                        android.widget.Toast.makeText(
-                            applicationContext,
-                            if (isNowActive) "🎤 Karaoke Mode ON: Center vocals attenuated" else "Karaoke Mode turned OFF",
-                            android.widget.Toast.LENGTH_SHORT
-                        ).show()
+                        if (!isProEffective) {
+                            isProUpgradeOpen = true
+                        } else {
+                            playbackManager.toggleKaraokeMode()
+                            val isNowActive = playbackManager.isKaraokeMode.value
+                            android.widget.Toast.makeText(
+                                applicationContext,
+                                if (isNowActive) "🎤 Karaoke Mode ON: Center vocals attenuated" else "Karaoke Mode turned OFF",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
                     },
                     onOpenEqualizer = { isEqualizerOpen = true },
                     onOpenSleepTimer = { isSleepTimerOpen = true },
@@ -1372,7 +1389,7 @@ class MainActivity : ComponentActivity() {
                     rewardedAdUnitId = remoteSettings.admobRewardedUnitId
                 )
 
-                // Now Playing Player Theme Picker Dialog (3 free, 12 PRO)
+                // Now Playing Player Theme Picker Dialog (5 free, 12 PRO)
                 PlayerThemePickerDialog(
                     isOpen = isPlayerThemePickerOpen,
                     onClose = { isPlayerThemePickerOpen = false },
@@ -1412,11 +1429,26 @@ class MainActivity : ComponentActivity() {
                     admobEnabled = remoteSettings.admobEnabled
                 )
 
-                // Web Browser Dialog
-                WebBrowserDialog(
-                    isOpen = isWebBrowserOpen,
-                    onClose = { isWebBrowserOpen = false },
+                // Home Screen Widgets Gallery (10 Working Widgets)
+                WidgetsDialog(
+                    isOpen = isWidgetsOpen,
+                    onClose = { isWidgetsOpen = false },
+                    currentTrack = currentTrack,
+                    isPlaying = isPlaying,
+                    currentPosMs = currentPosMs,
+                    durationMs = durationMs,
+                    isShuffle = isShuffle,
+                    repeatMode = repeatMode,
+                    onTogglePlay = { playbackManager.togglePlayPause() },
+                    onPrev = { playbackManager.skipToPrevious() },
+                    onNext = { playbackManager.skipToNext() },
+                    onToggleFavorite = { trId -> playbackManager.toggleFavorite(trId) },
+                    onToggleShuffle = { playbackManager.toggleShuffle() },
+                    onToggleRepeat = { playbackManager.cycleRepeatMode() },
+                    onOpenEqualizer = { isEqualizerOpen = true },
+                    onOpenLyrics = { isLyricsModeOpen = true },
                     theme = theme,
+                    customWallpaperUri = customWallpaperUri,
                     isPro = isProEffective,
                     admobEnabled = remoteSettings.admobEnabled,
                     onOpenProUpgrade = { isProUpgradeOpen = true }
@@ -1478,7 +1510,7 @@ class MainActivity : ComponentActivity() {
                         onDismiss = { isVideoMoreSheetOpen = false },
                         onOpenEqualizer = {
                             isVideoMoreSheetOpen = false
-                            executeWithInterstitialAd { isEqualizerOpen = true }
+                            isEqualizerOpen = true
                         },
                         onOpenThemes = {
                             isVideoMoreSheetOpen = false
@@ -1515,6 +1547,7 @@ class MainActivity : ComponentActivity() {
             lastResumeScanTime = now
             lifecycleScope.launch(Dispatchers.IO) {
                 repository.scanMediaStore(force = true)
+                com.sonance.musicplayer.video.VideoRepository.getInstance(applicationContext).scanDeviceVideos()
             }
         }
     }

@@ -56,7 +56,6 @@ fun PalmDuskPlayerLayout(state: PlayerThemeUiState) {
     val track = state.track
     val totalMs = effectiveTrackDurationMs(state)
     val artist = cleanArtistName(track.artist)
-    val album = cleanAlbumName(track.album)
 
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF5D7B80))) {
         Image(
@@ -89,7 +88,7 @@ fun PalmDuskPlayerLayout(state: PlayerThemeUiState) {
             ThemedTopHeaderWithWallpaper(
                 state = state,
                 textColor = Color.White,
-                subtitleText = album,
+                subtitleText = null,
                 accentTint = Color(0xFF86EFAC)
             )
 
@@ -223,14 +222,6 @@ fun PalmDuskPlayerLayout(state: PlayerThemeUiState) {
             }
 
             Spacer(modifier = Modifier.height(14.dp))
-            Text(
-                text = "${artist} • ${album}",
-                color = Color.White.copy(alpha = 0.72f),
-                fontSize = 12.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(14.dp))
         }
     }
 }
@@ -242,7 +233,6 @@ fun EmeraldArcPlayerLayout(state: PlayerThemeUiState) {
     val totalMs = effectiveTrackDurationMs(state)
     val green = Color(0xFF22E575)
     val artist = cleanArtistName(track.artist)
-    val album = cleanAlbumName(track.album)
     val frac = (state.currentPosMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
 
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF101315))) {
@@ -286,7 +276,7 @@ fun EmeraldArcPlayerLayout(state: PlayerThemeUiState) {
             ThemedTopHeaderWithWallpaper(
                 state = state,
                 textColor = Color.White,
-                subtitleText = album,
+                subtitleText = null,
                 accentTint = green
             )
 
@@ -398,34 +388,36 @@ fun EmeraldArcPlayerLayout(state: PlayerThemeUiState) {
             Spacer(modifier = Modifier.height(10.dp))
 
             // Emerald title + crisp serif artist + ThemeLogoIcon next to Heart
-            Text(
-                text = track.title,
-                color = green,
-                fontSize = 21.sp,
-                fontWeight = FontWeight.Medium,
-                fontFamily = FontFamily.Serif,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = artist,
-                color = Color.White,
-                fontSize = 14.5.sp,
-                fontFamily = FontFamily.Serif,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(18.dp))
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
             ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = track.title,
+                        color = green,
+                        fontSize = 21.sp,
+                        fontWeight = FontWeight.Medium,
+                        fontFamily = FontFamily.Serif,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = artist,
+                        color = Color.White,
+                        fontSize = 14.5.sp,
+                        fontFamily = FontFamily.Serif,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
+                    )
+                }
                 ThemeActionHeartAndThemePair(
                     track = track,
                     onToggleFavorite = state.onToggleFavorite,
@@ -434,6 +426,23 @@ fun EmeraldArcPlayerLayout(state: PlayerThemeUiState) {
                     themeAccentTint = green,
                     activeHeartTint = green
                 )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = state.onToggleShuffle, modifier = Modifier.size(48.dp).testTag("btn_full_shuffle")) {
+                    Icon(
+                        imageVector = Icons.Default.Shuffle,
+                        contentDescription = "Shuffle",
+                        tint = if (state.isShuffle) green else Color.White.copy(alpha = 0.8f),
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
                 IconButton(onClick = state.onPrev, modifier = Modifier.size(48.dp).testTag("btn_full_prev")) {
                     Icon(Icons.Default.SkipPrevious, contentDescription = "Previous", tint = Color.White, modifier = Modifier.size(28.dp))
                 }
@@ -456,26 +465,17 @@ fun EmeraldArcPlayerLayout(state: PlayerThemeUiState) {
                 IconButton(onClick = state.onNext, modifier = Modifier.size(48.dp).testTag("btn_full_next")) {
                     Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = Color.White, modifier = Modifier.size(28.dp))
                 }
-                IconButton(onClick = state.onToggleShuffle, modifier = Modifier.size(48.dp).testTag("btn_full_shuffle")) {
+                IconButton(onClick = state.onToggleRepeat, modifier = Modifier.size(48.dp).testTag("btn_full_repeat")) {
                     Icon(
-                        imageVector = Icons.Default.Shuffle,
-                        contentDescription = "Shuffle",
-                        tint = if (state.isShuffle) green else Color.White.copy(alpha = 0.8f),
+                        imageVector = if (state.repeatMode == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                        contentDescription = "Repeat",
+                        tint = if (state.repeatMode != RepeatMode.OFF) green else Color.White.copy(alpha = 0.8f),
                         modifier = Modifier.size(22.dp)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
-            Text(
-                text = album,
-                color = Color.White.copy(alpha = 0.72f),
-                fontSize = 13.sp,
-                fontFamily = FontFamily.Serif,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(14.dp))
         }
     }
 }
@@ -486,7 +486,6 @@ fun StudioPianoPlayerLayout(state: PlayerThemeUiState) {
     val track = state.track
     val totalMs = effectiveTrackDurationMs(state)
     val artist = cleanArtistName(track.artist)
-    val album = cleanAlbumName(track.album)
 
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF1F2227))) {
         Image(
@@ -519,7 +518,7 @@ fun StudioPianoPlayerLayout(state: PlayerThemeUiState) {
             ThemedTopHeaderWithWallpaper(
                 state = state,
                 textColor = Color.White,
-                subtitleText = album,
+                subtitleText = null,
                 accentTint = Color(0xFFEF4444)
             )
 
@@ -644,7 +643,7 @@ fun StudioPianoPlayerLayout(state: PlayerThemeUiState) {
                 }
             }
 
-            // Signature white bottom LYRICS drawer tab
+            // Signature white bottom drawer tab (icon-only)
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -653,17 +652,17 @@ fun StudioPianoPlayerLayout(state: PlayerThemeUiState) {
                 color = Color.White
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.Center
                 ) {
-                    Text(
-                        text = if (state.showLyricsInline) "HIDE LYRICS" else "LYRICS",
-                        color = Color(0xFF1F2937),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = 0.8.sp
+                    Icon(
+                        imageVector = Icons.Default.Subtitles,
+                        contentDescription = "Lyrics",
+                        tint = Color(0xFF1F2937),
+                        modifier = Modifier.size(18.dp)
                     )
+                    Spacer(modifier = Modifier.width(6.dp))
                     Icon(
                         imageVector = if (state.showLyricsInline) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowUp,
                         contentDescription = "Toggle Lyrics",
@@ -682,7 +681,6 @@ fun MonochromeGlassPlayerLayout(state: PlayerThemeUiState) {
     val track = state.track
     val totalMs = effectiveTrackDurationMs(state)
     val artist = cleanArtistName(track.artist)
-    val album = cleanAlbumName(track.album)
     val bwFilter = remember { ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) }) }
 
     Box(modifier = Modifier.fillMaxSize().background(Color(0xFF262626))) {
@@ -731,25 +729,7 @@ fun MonochromeGlassPlayerLayout(state: PlayerThemeUiState) {
                         IconButton(onClick = state.onClose, modifier = Modifier.size(48.dp).testTag("btn_close_full_player")) {
                             Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Minimize", tint = Color.White)
                         }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(
-                                text = "PLAYING FROM PLAYLIST",
-                                color = Color.White.copy(alpha = 0.78f),
-                                fontSize = 9.5.sp,
-                                letterSpacing = 1.sp
-                            )
-                            Text(
-                                text = album,
-                                color = Color.White,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Spacer(modifier = Modifier.weight(1f))
                         WallpaperLogoIcon(
                             onClick = state.onOpenWallpapers,
                             tint = Color.White,
@@ -878,17 +858,16 @@ fun MonochromeGlassPlayerLayout(state: PlayerThemeUiState) {
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable { state.onOpenQueue() }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    IconButton(
+                        onClick = { state.onOpenQueue() },
+                        modifier = Modifier.size(48.dp)
                     ) {
-                        Icon(Icons.Default.SpeakerGroup, contentDescription = null, tint = Color.White.copy(alpha = 0.75f), modifier = Modifier.size(15.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Queue • ${track.bitrate}", color = Color.White.copy(alpha = 0.75f), fontSize = 11.sp)
+                        Icon(
+                            imageVector = Icons.Default.SpeakerGroup,
+                            contentDescription = "Queue",
+                            tint = Color.White.copy(alpha = 0.75f),
+                            modifier = Modifier.size(18.dp)
+                        )
                     }
                 }
             }
@@ -1002,6 +981,14 @@ fun MountainTaupePlayerLayout(state: PlayerThemeUiState) {
                         horizontalArrangement = Arrangement.SpaceEvenly,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        IconButton(onClick = state.onToggleShuffle, modifier = Modifier.size(48.dp).testTag("btn_full_shuffle")) {
+                            Icon(
+                                imageVector = Icons.Default.Shuffle,
+                                contentDescription = "Shuffle",
+                                tint = if (state.isShuffle) Color(0xFFFDE68A) else Color.White.copy(alpha = 0.78f),
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
                         IconButton(onClick = state.onPrev, modifier = Modifier.size(48.dp).testTag("btn_full_prev")) {
                             Icon(Icons.Default.SkipPrevious, contentDescription = "Previous", tint = Color.White, modifier = Modifier.size(30.dp))
                         }
@@ -1015,6 +1002,14 @@ fun MountainTaupePlayerLayout(state: PlayerThemeUiState) {
                         }
                         IconButton(onClick = state.onNext, modifier = Modifier.size(48.dp).testTag("btn_full_next")) {
                             Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = Color.White, modifier = Modifier.size(30.dp))
+                        }
+                        IconButton(onClick = state.onToggleRepeat, modifier = Modifier.size(48.dp).testTag("btn_full_repeat")) {
+                            Icon(
+                                imageVector = if (state.repeatMode == RepeatMode.ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                                contentDescription = "Repeat",
+                                tint = if (state.repeatMode != RepeatMode.OFF) Color(0xFFFDE68A) else Color.White.copy(alpha = 0.78f),
+                                modifier = Modifier.size(21.dp)
+                            )
                         }
                     }
 
@@ -1036,7 +1031,6 @@ fun CobaltBlossomPlayerLayout(state: PlayerThemeUiState) {
     val track = state.track
     val totalMs = effectiveTrackDurationMs(state)
     val artist = cleanArtistName(track.artist)
-    val quoteText = currentLyricExcerpt(state.lyricsState, state.activeLineIndex, track)
 
     Box(
         modifier = Modifier
@@ -1075,7 +1069,7 @@ fun CobaltBlossomPlayerLayout(state: PlayerThemeUiState) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.Start
                     ) {
                         Icon(
                             imageVector = Icons.Default.MoreHoriz,
@@ -1084,13 +1078,6 @@ fun CobaltBlossomPlayerLayout(state: PlayerThemeUiState) {
                             modifier = Modifier
                                 .size(28.dp)
                                 .clickable { state.onOpenEqualizer() }
-                        )
-                        Text(
-                            text = cleanAlbumName(track.album),
-                            color = Color.White.copy(alpha = 0.8f),
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
@@ -1201,20 +1188,7 @@ fun CobaltBlossomPlayerLayout(state: PlayerThemeUiState) {
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(14.dp))
-                    HorizontalDivider(color = Color.White.copy(alpha = 0.55f), thickness = 1.dp)
-                    Spacer(modifier = Modifier.height(14.dp))
-
-                    Text(
-                        text = quoteText.uppercase(),
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        lineHeight = 16.sp
-                    )
+                    Spacer(modifier = Modifier.height(4.dp))
                 }
             }
 
@@ -1393,17 +1367,16 @@ fun SunsetPillPlayerLayout(state: PlayerThemeUiState) {
                 IconButton(onClick = state.onOpenEqualizer, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.Tune, contentDescription = "Equalizer", tint = Color.White.copy(alpha = 0.85f))
                 }
-                Row(
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { state.onToggleInlineLyrics() }
-                        .padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                IconButton(
+                    onClick = { state.onToggleInlineLyrics() },
+                    modifier = Modifier.size(48.dp)
                 ) {
-                    Icon(Icons.Default.Subtitles, contentDescription = null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Lyrics", color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Icon(
+                        imageVector = Icons.Default.Subtitles,
+                        contentDescription = "Lyrics",
+                        tint = Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
                 IconButton(onClick = state.onOpenQueue, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Default.QueueMusic, contentDescription = "Queue", tint = Color.White.copy(alpha = 0.85f))

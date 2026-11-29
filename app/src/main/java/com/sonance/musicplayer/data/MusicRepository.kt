@@ -410,8 +410,7 @@ class MusicRepository(private val context: Context) {
         prefs.edit().putStringSet("unlocked_themes", updated).apply()
     }
     fun isThemeUnlocked(theme: AppTheme, isPro: Boolean): Boolean {
-        // All app wallpapers are unlocked for free for every user
-        return true
+        return !theme.isProOnly || isPro
     }
     fun updateTrackDuration(trackId: String, durationSec: Long) {
         val current = _tracks.value
@@ -588,7 +587,7 @@ class MusicRepository(private val context: Context) {
                     plan = if (current.plan == "free") "yearly" else current.plan,
                     price = if (current.price.isBlank()) "$1.00/yr" else current.price,
                     userEmail = if (current.userEmail.isBlank()) "subscriber@sonance.app" else current.userEmail,
-                    syncStatus = "Sonance PRO (Active)"
+                    syncStatus = "Music Player PRO (Active)"
                 )
             } else {
                 current.copy(

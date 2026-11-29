@@ -5,8 +5,8 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class RemoteBackendSettings(
     val announcementEnabled: Boolean = false,
-    val announcementTitle: String = "Sonance Studio Update",
-    val announcementMessage: String = "Welcome to Sonance Music Player! High-resolution audio engine and 10-band equalizer are active.",
+    val announcementTitle: String = "Music Player Update",
+    val announcementMessage: String = "Welcome to Music Player! High-resolution audio engine and 10-band equalizer are active.",
     val announcementType: String = "info", // "info", "promo", "alert", "update"
     val announcementActionUrl: String = "",
     val latestVersion: String = "1.0.0",

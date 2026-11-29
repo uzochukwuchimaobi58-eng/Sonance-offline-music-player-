@@ -98,7 +98,7 @@ fun HeaderBar(
                     ) {
                         Icon(
                             imageVector = Icons.Default.WorkspacePremium,
-                            contentDescription = if (isPro) "Sonance PRO VIP Active" else "Upgrade to PRO",
+                            contentDescription = if (isPro) "Music Player PRO VIP Active" else "Upgrade to PRO",
                             tint = if (isPro) Color.Black else goldColor,
                             modifier = Modifier.size(13.dp)
                         )

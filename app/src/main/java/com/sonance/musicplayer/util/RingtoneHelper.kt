@@ -62,7 +62,7 @@ object RingtoneHelper {
             withContext(Dispatchers.Main) {
                 Toast.makeText(
                     appContext,
-                    "Please allow 'Modify system settings' so Sonance can set your ringtone",
+                    "Please allow 'Modify system settings' so Music Player can set your ringtone",
                     Toast.LENGTH_LONG
                 ).show()
                 requestWriteSettingsPermission(appContext)
@@ -157,7 +157,7 @@ object RingtoneHelper {
             withContext(Dispatchers.Main) {
                 Toast.makeText(
                     appContext,
-                    "Please allow 'Modify system settings' so Sonance can set your ${toneType.label}",
+                    "Please allow 'Modify system settings' so Music Player can set your ${toneType.label}",
                     Toast.LENGTH_LONG
                 ).show()
                 requestWriteSettingsPermission(appContext)

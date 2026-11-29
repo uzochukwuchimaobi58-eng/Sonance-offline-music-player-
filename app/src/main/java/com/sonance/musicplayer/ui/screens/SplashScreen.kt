@@ -91,7 +91,7 @@ fun SplashScreen(
                 )
                 Image(
                     painter = painterResource(id = R.drawable.playstore_icon),
-                    contentDescription = "Sonance Music App Logo",
+                    contentDescription = "Music Player App Logo",
                     modifier = Modifier
                         .size(118.dp)
                         .clip(RoundedCornerShape(26.dp))
@@ -101,7 +101,7 @@ fun SplashScreen(
             Spacer(modifier = Modifier.height(28.dp))
 
             Text(
-                text = "Sonance Music",
+                text = "Music Player",
                 color = Color.White,
                 fontSize = 26.sp,
                 fontWeight = FontWeight.Bold,

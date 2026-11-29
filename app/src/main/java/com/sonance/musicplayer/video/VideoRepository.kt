@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Log
@@ -253,7 +254,7 @@ class VideoRepository(private val context: Context) {
         // Primary external video storage
         queryVideoCollection(MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
 
-        // On Android Q+, also check any external SD cards or mounted volumes
+        // On Android Q+, also check any external SD cards or mounted volumes and MediaStore.Downloads
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
                 val volumes = MediaStore.getExternalVolumeNames(context)
@@ -265,16 +266,88 @@ class VideoRepository(private val context: Context) {
             } catch (e: Exception) {
                 Log.w("VideoRepository", "Failed scanning external volumes for videos", e)
             }
+
+            // Query MediaStore.Downloads for video files accessible to the app
+            try {
+                val dlProjection = arrayOf(
+                    MediaStore.Downloads._ID,
+                    MediaStore.Downloads.TITLE,
+                    MediaStore.Downloads.DISPLAY_NAME,
+                    MediaStore.Downloads.DATA,
+                    MediaStore.Downloads.SIZE,
+                    MediaStore.Downloads.DATE_ADDED
+                )
+                context.contentResolver.query(
+                    MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                    dlProjection,
+                    "${MediaStore.MediaColumns.MIME_TYPE} LIKE ?",
+                    arrayOf("video/%"),
+                    "${MediaStore.Downloads.DATE_ADDED} DESC"
+                )?.use { cursor ->
+                    val idCol = cursor.getColumnIndex(MediaStore.Downloads._ID)
+                    val titleCol = cursor.getColumnIndex(MediaStore.Downloads.TITLE)
+                    val nameCol = cursor.getColumnIndex(MediaStore.Downloads.DISPLAY_NAME)
+                    val dataCol = cursor.getColumnIndex(MediaStore.Downloads.DATA)
+                    val sizeCol = cursor.getColumnIndex(MediaStore.Downloads.SIZE)
+                    val dateAddedCol = cursor.getColumnIndex(MediaStore.Downloads.DATE_ADDED)
+                    while (cursor.moveToNext()) {
+                        val id = if (idCol != -1) cursor.getLong(idCol) else continue
+                        if (deletedIds.contains(id.toString())) continue
+                        val path = if (dataCol != -1) cursor.getString(dataCol) ?: "" else ""
+                        if (isSystemOnlyVideo(path)) continue
+                        val name = if (nameCol != -1) cursor.getString(nameCol) ?: "" else ""
+                        var title = if (titleCol != -1) cursor.getString(titleCol) ?: "" else ""
+                        if (title.isBlank() && name.isNotBlank()) title = name.substringBeforeLast(".")
+                        if (title.isBlank()) title = "Video_$id"
+                        val sizeBytes = if (sizeCol != -1) cursor.getLong(sizeCol) else 0L
+                        val dateAdded = if (dateAddedCol != -1) cursor.getLong(dateAddedCol) else System.currentTimeMillis() / 1000
+                        val contentUri = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, id)
+                        mediaStoreVideos.add(
+                            VideoItem(
+                                id = id,
+                                title = title,
+                                path = path.ifBlank { contentUri.toString() },
+                                uri = contentUri,
+                                durationMs = 0L,
+                                sizeBytes = sizeBytes,
+                                width = 1920,
+                                height = 1080,
+                                dateAdded = dateAdded
+                            )
+                        )
+                    }
+                }
+            } catch (e: SecurityException) {
+                Log.w("VideoRepository", "Permission notice querying Downloads videos", e)
+            } catch (e: Exception) {
+                Log.w("VideoRepository", "Failed querying Downloads videos", e)
+            }
         }
 
         // Combine with user custom/picked videos
         val customVideos = loadSavedCustomVideos().filter { !deletedIds.contains(it.id.toString()) }
         val allMap = linkedMapOf<String, VideoItem>()
+        val seenPaths = mutableSetOf<String>()
 
         // Put custom videos first
-        customVideos.forEach { allMap[it.uri.toString()] = it }
+        customVideos.forEach {
+            allMap[it.uri.toString()] = it
+            if (it.path.isNotBlank()) seenPaths.add(it.path)
+        }
         // Then merge MediaStore videos
-        mediaStoreVideos.forEach { allMap[it.uri.toString()] = it }
+        mediaStoreVideos.forEach {
+            allMap[it.uri.toString()] = it
+            if (it.path.isNotBlank()) seenPaths.add(it.path)
+        }
+
+        // Scan any SAF video folders previously authorized by the user (auto-discovers new videos on Android 13+)
+        for (treeUriStr in getPersistedTreeUris()) {
+            runCatching {
+                scanSafTreeVideos(Uri.parse(treeUriStr), deletedIds, allMap)
+            }.onFailure {
+                Log.w("VideoRepository", "SAF folder scan skipped for $treeUriStr: ${it.message}")
+            }
+        }
 
         // Direct storage folder scanning (bounded recursive) for accessible offline videos in subfolders
         val directDirs = listOfNotNull(
@@ -319,10 +392,11 @@ class VideoRepository(private val context: Context) {
                         scanDirectoryRecursive(file, depth + 1)
                     } else if (file.isFile && isVideoExtension(file.extension)) {
                         val uri = Uri.fromFile(file)
-                        if (!allMap.containsKey(uri.toString()) && !allMap.containsKey(file.absolutePath)) {
+                        if (!allMap.containsKey(uri.toString()) && !seenPaths.contains(file.absolutePath)) {
                             val item = extractVideoMetadata(uri, file.nameWithoutExtension, file)
                             if (!deletedIds.contains(item.id.toString())) {
                                 allMap[uri.toString()] = item
+                                seenPaths.add(file.absolutePath)
                             }
                         }
                     }
@@ -468,7 +542,99 @@ class VideoRepository(private val context: Context) {
         _videos.value = merged
     }
 
+    private fun getPersistedTreeUris(): Set<String> {
+        return prefs.getStringSet(KEY_VIDEO_TREE_URIS, emptySet()) ?: emptySet()
+    }
+
+    fun hasPersistedVideoFolders(): Boolean = getPersistedTreeUris().isNotEmpty()
+
+    suspend fun addVideoFolderTree(treeUri: Uri) = withContext(Dispatchers.IO) {
+        val current = getPersistedTreeUris().toMutableSet()
+        current.add(treeUri.toString())
+        prefs.edit().putStringSet(KEY_VIDEO_TREE_URIS, current).apply()
+        scanDeviceVideos()
+    }
+
+    private fun scanSafTreeVideos(
+        treeUri: Uri,
+        deletedIds: Set<String>,
+        allMap: LinkedHashMap<String, VideoItem>
+    ) {
+        val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+        val visitedDocIds = mutableSetOf<String>()
+        val folderDisplayPath = treeUri.lastPathSegment?.substringAfter(':', "")?.ifBlank { "Videos" } ?: "Videos"
+
+        fun walkDocumentTree(parentDocId: String, currentFolderPath: String, depth: Int) {
+            if (depth > 4 || !visitedDocIds.add(parentDocId)) return
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+            val projection = arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED
+            )
+            context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                val sizeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE)
+                val modCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+
+                while (cursor.moveToNext()) {
+                    val docId = if (idCol != -1) cursor.getString(idCol) else continue
+                    val displayName = if (nameCol != -1) cursor.getString(nameCol) ?: "" else ""
+                    if (displayName.startsWith(".")) continue
+                    val mime = if (mimeCol != -1) cursor.getString(mimeCol) ?: "" else ""
+
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        val subFolder = if (displayName.isNotBlank()) "$currentFolderPath/$displayName" else currentFolderPath
+                        walkDocumentTree(docId, subFolder, depth + 1)
+                    } else if (mime.startsWith("video/") || isVideoExtension(displayName.substringAfterLast('.', ""))) {
+                        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                        if (allMap.containsKey(docUri.toString())) continue
+
+                        val stableId = kotlin.math.abs(docUri.toString().hashCode().toLong()) + 300_000L
+                        if (deletedIds.contains(stableId.toString())) continue
+
+                        val sizeBytes = if (sizeCol != -1) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
+                        val lastMod = if (modCol != -1) (cursor.getLong(modCol) / 1000L) else 0L
+                        val title = displayName.substringBeforeLast('.').ifBlank { "Video" }
+                        var durationMs = 0L
+                        var width = 1280
+                        var height = 720
+                        try {
+                            val retriever = MediaMetadataRetriever()
+                            retriever.setDataSource(context, docUri)
+                            durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                            width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 1280
+                            height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 720
+                            retriever.release()
+                        } catch (_: Exception) {
+                        }
+
+                        allMap[docUri.toString()] = VideoItem(
+                            id = stableId,
+                            title = title,
+                            path = "$currentFolderPath/$displayName",
+                            uri = docUri,
+                            durationMs = durationMs,
+                            sizeBytes = sizeBytes,
+                            width = if (width > 0) width else 1280,
+                            height = if (height > 0) height else 720,
+                            dateAdded = if (lastMod > 0L) lastMod else System.currentTimeMillis() / 1000L
+                        )
+                    }
+                }
+            }
+        }
+
+        walkDocumentTree(rootDocId, folderDisplayPath, 0)
+    }
+
     companion object {
+        private const val KEY_VIDEO_TREE_URIS = "saf_video_tree_uris"
+
         @Volatile
         private var instance: VideoRepository? = null
 

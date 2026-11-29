@@ -128,7 +128,18 @@ class PlaybackManager(
     val visualizerFft: StateFlow<ByteArray> = _visualizerFft.asStateFlow()
 
     private var currentEqSettings: EqualizerSettings = EqualizerSettings(enabled = false)
+    @Volatile
     private var playerSettings: PlayerSettings = PlayerSettings()
+
+    @Volatile private var lastBassEnabled: Boolean? = null
+    @Volatile private var lastBassStrength: Short? = null
+    @Volatile private var lastVirtEnabled: Boolean? = null
+    @Volatile private var lastVirtStrength: Short? = null
+    @Volatile private var lastDpEnabled: Boolean? = null
+    @Volatile private var lastDpThreshold: Float? = null
+    @Volatile private var lastDpRatio: Float? = null
+    @Volatile private var lastEqEnabled: Boolean? = null
+    @Volatile private var lastEqBands: List<Short>? = null
 
     private var sensorManager: SensorManager? = null
     private var shakeListener: SensorEventListener? = null
@@ -309,6 +320,8 @@ class PlaybackManager(
         playerSettings = settings
         updateShakeDetection(settings.shakeToPlayNext)
     }
+
+    fun getPlayerSettings(): PlayerSettings = playerSettings
 
     private fun setupHeadsetReceiver() {
         headsetReceiver = object : BroadcastReceiver() {
@@ -586,26 +599,43 @@ class PlaybackManager(
                                 repository?.updateTrackDuration(track.id, pDur / 1000L)
                             }
                             applySpeedInternal(preparedPlayer, _playbackSpeed.value)
-                            applyVolumeInternal(preparedPlayer, _volume.value)
                             if (startPositionMs > 0L) {
                                 try {
                                     preparedPlayer.seekTo(startPositionMs.toInt())
                                     _currentPositionMs.value = startPositionMs
                                 } catch (_: Throwable) {}
                             }
+
+                            // Mute initially, attach DSP effects BEFORE starting playback so raw audio
+                            // (e.g. unattenuated vocals in Karaoke mode) never leaks before effects engage.
+                            try {
+                                preparedPlayer.setVolume(0f, 0f)
+                            } catch (_: Throwable) {}
+
+                            repository?.let { currentEqSettings = it.equalizerSettings.value }
+                            val sessionId = try { preparedPlayer.audioSessionId } catch (_: Throwable) { 0 }
+                            attachAudioEffects(sessionId)
+
                             requestAudioFocus()
                             preparedPlayer.start()
                             _isPlaying.value = true
+
+                            // Brief settle & smooth ramp so DSP engage never clicks or pops on next track
+                            delay(25L)
+                            if (mediaPlayer === preparedPlayer) {
+                                applyVolumeInternal(preparedPlayer, _volume.value * 0.35f)
+                                delay(20L)
+                            }
+                            if (mediaPlayer === preparedPlayer) {
+                                applyVolumeInternal(preparedPlayer, _volume.value)
+                            }
+
                             val updatedTrack = track.copy(
                                 duration = if (safeDuration > 0L) safeDuration / 1000L else track.duration,
                                 lastPlayed = System.currentTimeMillis()
                             )
                             _currentTrack.value = updatedTrack
                             notificationManager.updateNotification(updatedTrack, true, if (startPositionMs > 0L) startPositionMs else 0L, safeDuration)
-
-                            repository?.let { currentEqSettings = it.equalizerSettings.value }
-                            val sessionId = try { preparedPlayer.audioSessionId } catch (_: Throwable) { 0 }
-                            attachAudioEffects(sessionId)
                         } catch (t: Throwable) {
                             Log.e(tag, "Error starting prepared player for ${track.title}", t)
                             _isPlaying.value = false
@@ -902,6 +932,7 @@ class PlaybackManager(
 
     fun setRepeatMode(mode: RepeatMode) {
         _repeatMode.value = mode
+        com.sonance.musicplayer.widget.SonanceMusicWidgetProvider.updateFromPlaybackManager(context, this)
     }
 
     fun toggleRepeat() {
@@ -910,10 +941,12 @@ class PlaybackManager(
             RepeatMode.ALL -> RepeatMode.ONE
             RepeatMode.ONE -> RepeatMode.OFF
         }
+        com.sonance.musicplayer.widget.SonanceMusicWidgetProvider.updateFromPlaybackManager(context, this)
     }
 
     fun toggleShuffle() {
         _isShuffle.value = !_isShuffle.value
+        com.sonance.musicplayer.widget.SonanceMusicWidgetProvider.updateFromPlaybackManager(context, this)
     }
 
     fun setVolume(vol: Float) {
@@ -1041,20 +1074,28 @@ class PlaybackManager(
         // 1. Hardware BassBoost Engine: Active in Karaoke (mapped to Bass Volume), Music Bass, or EQ
         bassBoost?.let { bb ->
             try {
+                val targetEnabled: Boolean
+                val targetStrength: Short
                 if (karaokeActive) {
-                    bb.enabled = true
-                    val str = ((karaokeHighAir / 100f) * 1000).toInt().coerceIn(0, 1000).toShort()
-                    bb.setStrength(str)
+                    targetEnabled = true
+                    targetStrength = ((karaokeHighAir / 100f) * 1000).toInt().coerceIn(0, 1000).toShort()
                 } else if (bassSettings.enabled) {
-                    bb.enabled = true
-                    val strength = ((bassSettings.bassBoost / 100f) * 1000).toInt().coerceIn(200, 1000).toShort()
-                    bb.setStrength(strength)
+                    targetEnabled = true
+                    targetStrength = ((bassSettings.bassBoost / 100f) * 1000).toInt().coerceIn(0, 1000).toShort()
                 } else if (eqEnabled && currentEqSettings.bassBoost > 0) {
-                    bb.enabled = true
-                    val str = ((currentEqSettings.bassBoost / 100f) * 1000).toInt().coerceIn(0, 1000).toShort()
-                    bb.setStrength(str)
+                    targetEnabled = true
+                    targetStrength = ((currentEqSettings.bassBoost / 100f) * 1000).toInt().coerceIn(0, 1000).toShort()
                 } else {
-                    bb.enabled = false
+                    targetEnabled = false
+                    targetStrength = 0
+                }
+                if (lastBassEnabled != targetEnabled) {
+                    bb.enabled = targetEnabled
+                    lastBassEnabled = targetEnabled
+                }
+                if (targetEnabled && lastBassStrength != targetStrength) {
+                    bb.setStrength(targetStrength)
+                    lastBassStrength = targetStrength
                 }
             } catch (t: Throwable) {
                 Log.w(tag, "Failed to apply bass boost: ${t.message}")
@@ -1064,19 +1105,28 @@ class PlaybackManager(
         // 2. Hardware 3D Virtualizer: In Bass Virtualizer OR Karaoke mode OR (Equalizer is enabled and spatialReverb > 0)
         virtualizer?.let { vz ->
             try {
+                val targetEnabled: Boolean
+                val targetStrength: Short
                 if (bassSettings.virtualizerEnabled) {
-                    vz.enabled = true
-                    val strength = ((bassSettings.virtualizerStrength / 100f) * 1000).toInt().coerceIn(100, 1000).toShort()
-                    vz.setStrength(strength)
+                    targetEnabled = true
+                    targetStrength = ((bassSettings.virtualizerStrength / 100f) * 1000).toInt().coerceIn(0, 1000).toShort()
                 } else if (karaokeActive) {
-                    vz.enabled = true
-                    vz.setStrength(850.toShort())
+                    targetEnabled = true
+                    targetStrength = 850.toShort()
                 } else if (eqEnabled && currentEqSettings.spatialReverb > 0) {
-                    vz.enabled = true
-                    val strength = ((currentEqSettings.spatialReverb / 100f) * 1000).toInt().coerceIn(0, 1000)
-                    vz.setStrength(strength.toShort())
+                    targetEnabled = true
+                    targetStrength = ((currentEqSettings.spatialReverb / 100f) * 1000).toInt().coerceIn(0, 1000).toShort()
                 } else {
-                    vz.enabled = false
+                    targetEnabled = false
+                    targetStrength = 0
+                }
+                if (lastVirtEnabled != targetEnabled) {
+                    vz.enabled = targetEnabled
+                    lastVirtEnabled = targetEnabled
+                }
+                if (targetEnabled && lastVirtStrength != targetStrength) {
+                    vz.setStrength(targetStrength)
+                    lastVirtStrength = targetStrength
                 }
             } catch (t: Throwable) {
                 Log.w(tag, "Failed to apply virtualizer: ${t.message}")
@@ -1091,25 +1141,32 @@ class PlaybackManager(
             dynamicsProcessing?.let { dp ->
                 try {
                     val hasAnyBoost = eqEnabled || bassSettings.enabled || karaokeActive
-                    dp.enabled = hasAnyBoost
+                    if (lastDpEnabled != hasAnyBoost) {
+                        dp.enabled = hasAnyBoost
+                        lastDpEnabled = hasAnyBoost
+                    }
                     if (hasAnyBoost) {
                         val maxPositiveDb = if (eqEnabled) {
                             (currentEqSettings.bands.values.maxOrNull()?.coerceAtLeast(0) ?: 0)
                         } else 0
                         val thresholdDb = if (maxPositiveDb >= 9) -2.2f else -1.5f
                         val ratio = if (maxPositiveDb >= 9) 10.0f else 8.0f
-                        dp.setLimiterAllChannelsTo(
-                            DynamicsProcessing.Limiter(
-                                true,
-                                true,
-                                0,
-                                2.0f,
-                                60.0f,
-                                ratio,
-                                thresholdDb,
-                                0.0f
+                        if (lastDpThreshold != thresholdDb || lastDpRatio != ratio) {
+                            dp.setLimiterAllChannelsTo(
+                                DynamicsProcessing.Limiter(
+                                    true,
+                                    true,
+                                    0,
+                                    2.0f,
+                                    60.0f,
+                                    ratio,
+                                    thresholdDb,
+                                    0.0f
+                                )
                             )
-                        )
+                            lastDpThreshold = thresholdDb
+                            lastDpRatio = ratio
+                        }
                     }
                 } catch (t: Throwable) {
                     Log.w(tag, "Failed to update DynamicsProcessing soft limiter: ${t.message}")
@@ -1121,21 +1178,32 @@ class PlaybackManager(
         equalizer?.let { eq ->
             try {
                 if (!eqEnabled && !karaokeActive) {
-                    eq.enabled = false
-                    val numBands = eq.numberOfBands
-                    for (i in 0 until numBands) {
-                        try {
-                            eq.setBandLevel(i.toShort(), 0)
-                        } catch (_: Throwable) {}
+                    if (lastEqEnabled != false) {
+                        eq.enabled = false
+                        lastEqEnabled = false
+                        val numBands = eq.numberOfBands
+                        val zeroList = List(numBands.toInt()) { 0.toShort() }
+                        if (lastEqBands != zeroList) {
+                            for (i in 0 until numBands) {
+                                try {
+                                    eq.setBandLevel(i.toShort(), 0)
+                                } catch (_: Throwable) {}
+                            }
+                            lastEqBands = zeroList
+                        }
                     }
                     return@let
                 }
 
-                eq.enabled = true
+                if (lastEqEnabled != true) {
+                    eq.enabled = true
+                    lastEqEnabled = true
+                }
                 val numBands = eq.numberOfBands
                 val levelRange = eq.bandLevelRange
                 val minLevel = levelRange[0]
                 val maxLevel = levelRange[1]
+                val targetLevels = ArrayList<Short>(numBands.toInt())
 
                 if (eqEnabled) {
                     val maxPositiveDb = currentEqSettings.bands.values.maxOrNull()?.coerceAtLeast(0) ?: 0
@@ -1151,15 +1219,14 @@ class PlaybackManager(
                     for (i in 0 until numBands) {
                         val centerFreqHz = eq.getCenterFreq(i.toShort()) / 1000
                         val targetGain = currentEqSettings.bands.minByOrNull { Math.abs(it.key - centerFreqHz) }?.value ?: 0
-                        // Soft knee compression on extreme +9..+12 dB boosts to preserve clarity without harsh clipping
                         val softGain = if (targetGain > 6) {
                             6f + (targetGain - 6f) * 0.85f
                         } else {
                             targetGain.toFloat()
                         }
                         val scaledLevel = (((softGain / 12f) * maxLevel).toInt() - headroomOffsetMb)
-                            .coerceIn(minLevel.toInt(), maxLevel.toInt())
-                        eq.setBandLevel(i.toShort(), scaledLevel.toShort())
+                            .coerceIn(minLevel.toInt(), maxLevel.toInt()).toShort()
+                        targetLevels.add(scaledLevel)
                     }
                 } else if (karaokeActive) {
                     val cutRatio = (karaokeVocalReduction / 100f).coerceIn(0.2f, 1.0f)
@@ -1175,8 +1242,17 @@ class PlaybackManager(
                             centerFreqHz in 250..4500 -> vocalCutLevel
                             else -> (minLevel * 0.4f).toInt().coerceIn(minLevel.toInt(), maxLevel.toInt()).toShort()
                         }
-                        eq.setBandLevel(i.toShort(), bandLevel)
+                        targetLevels.add(bandLevel)
                     }
+                }
+
+                if (lastEqBands != targetLevels) {
+                    for (i in targetLevels.indices) {
+                        if (lastEqBands?.getOrNull(i) != targetLevels[i]) {
+                            eq.setBandLevel(i.toShort(), targetLevels[i])
+                        }
+                    }
+                    lastEqBands = targetLevels
                 }
             } catch (t: Throwable) {
                 Log.w(tag, "Failed to apply combined audio effects: ${t.message}")
@@ -1246,16 +1322,36 @@ class PlaybackManager(
             if (equalizer == null) {
                 val sid = try { mediaPlayer?.audioSessionId ?: 0 } catch (_: Throwable) { 0 }
                 if (sid != 0) {
-                    attachAudioEffects(sid)
-                    return@launch
+                    try {
+                        equalizer = Equalizer(0, sid).apply {
+                            enabled = settings.enabled || _isKaraokeMode.value
+                        }
+                        lastEqEnabled = null
+                        lastEqBands = null
+                    } catch (e: Throwable) {
+                        Log.w(tag, "Lazy Equalizer init skipped: ${e.message}")
+                    }
                 }
             }
             applyEffectiveAudioEffectsInternal()
         }
     }
 
+    private fun resetEffectCaches() {
+        lastBassEnabled = null
+        lastBassStrength = null
+        lastVirtEnabled = null
+        lastVirtStrength = null
+        lastDpEnabled = null
+        lastDpThreshold = null
+        lastDpRatio = null
+        lastEqEnabled = null
+        lastEqBands = null
+    }
+
     private fun attachAudioEffects(audioSessionId: Int) {
         if (audioSessionId == 0) return
+        resetEffectCaches()
 
         try {
             equalizer?.release()
@@ -1434,6 +1530,9 @@ class PlaybackManager(
                                         _queueIndex.value
                                     )
                                 }
+                                if (com.sonance.musicplayer.widget.SonanceMusicWidgetProvider.hasAnyPinnedWidgets(context)) {
+                                    com.sonance.musicplayer.widget.SonanceMusicWidgetProvider.updateFromPlaybackManager(context, this@PlaybackManager)
+                                }
                             }
                         }
                     }
@@ -1530,6 +1629,7 @@ class PlaybackManager(
     }
 
     private fun releasePlayerSync() {
+        resetEffectCaches()
         val oldPlayer = mediaPlayer
         mediaPlayer = null
         val oldEq = equalizer

@@ -31,6 +31,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -72,6 +73,7 @@ fun ThemeDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var showAccentColorDialog by remember { mutableStateOf(false) }
+    var showProWallpapersDialog by remember { mutableStateOf(false) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -168,9 +170,22 @@ fun ThemeDialog(
         )
     }
 
+    val proWildlifeThemes = remember {
+        listOf(
+            AppTheme.BISON_SUNSET,
+            AppTheme.GIRAFFE_SAVANNAH,
+            AppTheme.FOX_MEADOW,
+            AppTheme.DEER_FOREST,
+            AppTheme.GIRAFFE_WATERFALL,
+            AppTheme.HIGHLAND_MOON,
+            AppTheme.ELEPHANT_LOTUS,
+            AppTheme.STAG_MAGNOLIA,
+            AppTheme.FOX_MAGNOLIA
+        )
+    }
+
     fun isThemeUnlocked(item: AppTheme): Boolean {
-        // All app wallpapers are free for every user
-        return true
+        return !item.isProOnly || isPro
     }
 
     Dialog(
@@ -200,7 +215,7 @@ fun ThemeDialog(
                     painter = painterResource(id = theme.coverDrawableRes),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize().scale(1.06f)
                 )
                 Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.50f)))
             }
@@ -248,25 +263,56 @@ fun ThemeDialog(
                         }
                     }
 
-                    // Top color icon on wallpaper section: interacts with settings color section
-                    IconButton(
-                        onClick = { showAccentColorDialog = true },
-                        modifier = Modifier.testTag("btn_theme_color_picker")
+                    // Top icons: Color Picker + PRO Wildlife Wallpapers Pack beside it
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .background(theme.accentColor)
-                                .border(2.dp, Color.White, CircleShape),
-                            contentAlignment = Alignment.Center
+                        IconButton(
+                            onClick = { showAccentColorDialog = true },
+                            modifier = Modifier.testTag("btn_theme_color_picker")
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.ColorLens,
-                                contentDescription = "Accent Colors",
-                                tint = Color.Black,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(theme.accentColor)
+                                    .border(2.dp, Color.White, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ColorLens,
+                                    contentDescription = "Accent Colors",
+                                    tint = Color.Black,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+
+                        // PRO Wallpaper Pack icon directly beside the color icon
+                        IconButton(
+                            onClick = { showProWallpapersDialog = true },
+                            modifier = Modifier.testTag("btn_wallpaper_pro_pack")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(Color(0xFFFFD700), Color(0xFFF59E0B))
+                                        )
+                                    )
+                                    .border(2.dp, Color.White, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.WorkspacePremium,
+                                    contentDescription = "PRO Wallpapers",
+                                    tint = Color(0xFF1F1606),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -409,6 +455,155 @@ fun ThemeDialog(
             }
         )
     }
+
+    // PRO Wildlife Wallpapers Selector Dialog (Images 1–9)
+    if (showProWallpapersDialog) {
+        val goldColor = Color(0xFFFFD700)
+        Dialog(
+            onDismissRequest = { showProWallpapersDialog = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth(0.94f)
+                    .fillMaxHeight(0.84f)
+                    .clip(RoundedCornerShape(22.dp))
+                    .border(1.2.dp, goldColor.copy(alpha = 0.55f), RoundedCornerShape(22.dp))
+                    .testTag("dialog_pro_wallpapers"),
+                color = Color(0xFF11151E)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(14.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(CircleShape)
+                                    .background(goldColor.copy(alpha = 0.18f))
+                                    .border(1.dp, goldColor, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.WorkspacePremium,
+                                    contentDescription = null,
+                                    tint = goldColor,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "PRO Wallpapers",
+                                    color = Color.White,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(
+                                    text = if (isPro) "9 Exclusive PRO Wallpapers Unlocked" else "Exclusive for PRO Members",
+                                    color = goldColor,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = { showProWallpapersDialog = false },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Close",
+                                tint = Color.White.copy(alpha = 0.8f)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    LazyVerticalGrid(
+                        columns = GridCells.Fixed(3),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    ) {
+                        items(proWildlifeThemes) { item ->
+                            val cfg = ThemeRepository.getTheme(item)
+                            val isCurrentlyActive = (item == currentTheme && customWallpaperUri == null)
+                            val unlocked = isThemeUnlocked(item)
+
+                            ThemeWallpaperCard(
+                                theme = item,
+                                cfg = cfg,
+                                isActive = isCurrentlyActive,
+                                isUnlocked = unlocked,
+                                onClick = {
+                                    if (!unlocked) {
+                                        Toast.makeText(
+                                            context,
+                                            "${item.displayName} is a PRO Wallpaper",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                        showProWallpapersDialog = false
+                                        onOpenProUpgrade()
+                                    } else {
+                                        if (customWallpaperUri != null) {
+                                            onSetCustomWallpaperUri(null)
+                                        }
+                                        onSelectTheme(item)
+                                        showProWallpapersDialog = false
+                                        Toast.makeText(context, "${item.displayName} wallpaper applied!", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            )
+                        }
+                    }
+
+                    if (!isPro) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = {
+                                showProWallpapersDialog = false
+                                onOpenProUpgrade()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("btn_pro_wallpapers_unlock"),
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(containerColor = goldColor)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.WorkspacePremium,
+                                contentDescription = null,
+                                tint = Color(0xFF1F1606),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Unlock All 9 PRO Wallpapers",
+                                color = Color(0xFF1F1606),
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /**
@@ -512,13 +707,13 @@ private fun ThemeWallpaperCard(
             .clickable(onClick = onClick)
             .testTag("theme_card_${theme.name}")
     ) {
-        // Full bleed background picture
+        // Full bleed background picture (slight scale crops screenshot edge borders cleanly)
         if (cfg.coverDrawableRes != null) {
             Image(
                 painter = painterResource(id = cfg.coverDrawableRes),
                 contentDescription = theme.displayName,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize().scale(1.06f)
             )
         } else {
             // Elegant gradient composition for themes without a photographic asset
@@ -573,21 +768,43 @@ private fun ThemeWallpaperCard(
             }
         }
 
-        // Clean FREE badge on wallpapers (all wallpapers free for every user)
+        // Badge: PRO crown for PRO wallpapers, FREE badge for all free wallpapers
+        val badgeBg = if (theme.isProOnly) Color(0xFFFFD700).copy(alpha = 0.94f) else Color(0xFF10B981).copy(alpha = 0.90f)
+        val badgeTextColor = if (theme.isProOnly) Color(0xFF1F1606) else Color.White
         Surface(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(5.dp),
             shape = RoundedCornerShape(4.dp),
-            color = Color(0xFF10B981).copy(alpha = 0.90f)
+            color = badgeBg
         ) {
             Text(
-                text = "FREE",
-                color = Color.White,
+                text = if (theme.isProOnly) "PRO" else "FREE",
+                color = badgeTextColor,
                 fontSize = 8.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
             )
+        }
+
+        if (!isUnlocked) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(5.dp)
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.65f))
+                    .border(1.dp, Color(0xFFFFD700).copy(alpha = 0.8f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Lock,
+                    contentDescription = "PRO Locked",
+                    tint = Color(0xFFFFD700),
+                    modifier = Modifier.size(11.dp)
+                )
+            }
         }
 
         // Bottom Title Scrim

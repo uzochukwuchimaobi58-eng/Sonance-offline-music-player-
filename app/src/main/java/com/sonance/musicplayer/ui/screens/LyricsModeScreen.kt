@@ -171,14 +171,19 @@ fun LyricsModeScreen(
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
-                // Karaoke Mode Toggle Chip in Lyrics Screen
+                // Karaoke Mode Toggle Chip in Lyrics Screen (PRO only)
                 if (onToggleKaraoke != null) {
+                    val karaokeOnForPro = isKaraokeMode && isPro
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = if (isKaraokeMode) Color(0xFFFB7185) else theme.headerBg.copy(alpha = 0.8f),
+                        color = if (karaokeOnForPro) Color(0xFFFB7185) else theme.headerBg.copy(alpha = 0.8f),
                         border = androidx.compose.foundation.BorderStroke(
                             1.dp,
-                            if (isKaraokeMode) Color(0xFFFB7185) else theme.headerBorder
+                            when {
+                                karaokeOnForPro -> Color(0xFFFB7185)
+                                !isPro -> Color(0xFFFFD700).copy(alpha = 0.75f)
+                                else -> theme.headerBorder
+                            }
                         ),
                         modifier = Modifier
                             .clickable { onToggleKaraoke() }
@@ -192,13 +197,25 @@ fun LyricsModeScreen(
                             Icon(
                                 imageVector = Icons.Default.Mic,
                                 contentDescription = null,
-                                tint = if (isKaraokeMode) Color.White else theme.textSecondary,
+                                tint = when {
+                                    karaokeOnForPro -> Color.White
+                                    !isPro -> Color(0xFFFFD700)
+                                    else -> theme.textSecondary
+                                },
                                 modifier = Modifier.size(14.dp)
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = if (isKaraokeMode) "Karaoke ON" else "Karaoke",
-                                color = if (isKaraokeMode) Color.White else theme.textPrimary,
+                                text = when {
+                                    karaokeOnForPro -> "Karaoke ON"
+                                    isPro -> "Karaoke"
+                                    else -> "Karaoke • PRO"
+                                },
+                                color = when {
+                                    karaokeOnForPro -> Color.White
+                                    !isPro -> Color(0xFFFFD700)
+                                    else -> theme.textPrimary
+                                },
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
                             )

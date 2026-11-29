@@ -1,7 +1,5 @@
 package com.sonance.musicplayer.ui.screens
 
-import android.app.Activity
-import android.content.Context
 import android.view.HapticFeedbackConstants
 import android.widget.Toast
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -27,9 +25,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Headphones
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.PlayCircle
-import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -61,7 +56,6 @@ import com.sonance.musicplayer.model.Track
 import com.sonance.musicplayer.player.PlaybackManager
 import com.sonance.musicplayer.ui.components.AdMobBanner
 import com.sonance.musicplayer.ui.components.PRODUCTION_REWARDED_UNIT_ID
-import com.sonance.musicplayer.ui.components.RewardedAdController
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -69,22 +63,16 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-private const val VIP_BASS_PREFS = "sonance_music_prefs"
-private const val KEY_VIP_BASS_UNTIL = "vip_bass_unlocked_until_ms"
-private const val FREE_BASS_LIMIT = 50
-private const val VIP_AD_DURATION_MS = 24L * 60L * 60L * 1000L
-
 private enum class BassPresetOption(
     val label: String,
     val bass: Int,
     val virtEnabled: Boolean,
-    val virt: Int,
-    val isProOnly: Boolean
+    val virt: Int
 ) {
-    NORMAL("Normal", 30, false, 0, false),
-    DEEP("Deep", 50, false, 0, false),
-    EXTREME("Extreme", 88, false, 0, true),
-    CLUB("Club", 100, true, 75, true)
+    NORMAL("Normal", 30, false, 0),
+    DEEP("Deep", 50, false, 0),
+    EXTREME("Extreme", 88, false, 0),
+    CLUB("Club", 100, true, 75)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -106,22 +94,6 @@ fun MusicBassDialog(
 
     val context = LocalContext.current
     val view = LocalView.current
-    val activity = context as? Activity
-
-    val vipPrefs = remember(context) {
-        context.applicationContext.getSharedPreferences(VIP_BASS_PREFS, Context.MODE_PRIVATE)
-    }
-    var vipAdUnlockedUntil by remember {
-        mutableLongStateOf(vipPrefs.getLong(KEY_VIP_BASS_UNTIL, 0L))
-    }
-    val isTempVipUnlocked = System.currentTimeMillis() < vipAdUnlockedUntil
-    val hasFullVipAccess = isPro || isTempVipUnlocked
-
-    LaunchedEffect(isOpen, hasFullVipAccess) {
-        if (!hasFullVipAccess && admobEnabled) {
-            RewardedAdController.loadRewardedAd(context, rewardedAdUnitId)
-        }
-    }
 
     val currentBassSettings by playbackManager?.musicBassSettings?.collectAsState()
         ?: remember { mutableStateOf(MusicBassSettings()) }
@@ -131,16 +103,15 @@ fun MusicBassDialog(
         ?: remember { mutableStateOf(ByteArray(64)) }
 
     var isBassEnabled by remember(currentBassSettings.enabled) { mutableStateOf(currentBassSettings.enabled) }
-    var bassBoostVal by remember(currentBassSettings.bassBoost, hasFullVipAccess) {
-        val raw = currentBassSettings.bassBoost.coerceIn(0, 100)
-        mutableFloatStateOf((if (!hasFullVipAccess) raw.coerceAtMost(FREE_BASS_LIMIT) else raw).toFloat())
+    var bassBoostVal by remember(currentBassSettings.bassBoost) {
+        mutableFloatStateOf(currentBassSettings.bassBoost.coerceIn(0, 100).toFloat())
     }
     var activePresetName by remember(currentBassSettings.presetName) {
         mutableStateOf(currentBassSettings.presetName)
     }
 
-    var isVirtEnabled by remember(currentBassSettings.virtualizerEnabled, hasFullVipAccess) {
-        mutableStateOf(currentBassSettings.virtualizerEnabled && hasFullVipAccess)
+    var isVirtEnabled by remember(currentBassSettings.virtualizerEnabled) {
+        mutableStateOf(currentBassSettings.virtualizerEnabled)
     }
     var virtVal by remember(currentBassSettings.virtualizerStrength) {
         mutableFloatStateOf(currentBassSettings.virtualizerStrength.coerceIn(0, 100).toFloat())
@@ -169,10 +140,16 @@ fun MusicBassDialog(
 
     val computedLeftBalance = if (balancePan <= 0f) 100f else (100f - balancePan).coerceIn(0f, 100f)
     val computedRightBalance = if (balancePan >= 0f) 100f else (100f + balancePan).coerceIn(0f, 100f)
+    var lastTurnOnToastMs by remember { mutableLongStateOf(0L) }
+    fun showTurnOnToast(message: String) {
+        val now = System.currentTimeMillis()
+        if (now - lastTurnOnToastMs > 1200L) {
+            lastTurnOnToastMs = now
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
+    }
 
-    var showVipUnlockDialog by remember { mutableStateOf<String?>(null) }
-
-    // Live real-time audio effects application
+    // Live real-time audio effects application (skip no-op initial emission)
     LaunchedEffect(
         isBassEnabled,
         bassBoostVal,
@@ -183,18 +160,20 @@ fun MusicBassDialog(
         computedRightBalance,
         activePresetName
     ) {
-        playbackManager?.applyMusicBass(
-            MusicBassSettings(
-                enabled = isBassEnabled,
-                bassBoost = bassBoostVal.toInt().coerceIn(0, 100),
-                presetName = activePresetName,
-                virtualizerEnabled = isVirtEnabled,
-                virtualizerStrength = virtVal.toInt().coerceIn(0, 100),
-                soundBalanceEnabled = isBalanceEnabled,
-                soundBalanceLeft = computedLeftBalance,
-                soundBalanceRight = computedRightBalance
-            )
+        val pm = playbackManager ?: return@LaunchedEffect
+        val desired = currentBassSettings.copy(
+            enabled = isBassEnabled,
+            bassBoost = bassBoostVal.toInt().coerceIn(0, 100),
+            presetName = activePresetName,
+            virtualizerEnabled = isVirtEnabled,
+            virtualizerStrength = virtVal.toInt().coerceIn(0, 100),
+            soundBalanceEnabled = isBalanceEnabled,
+            soundBalanceLeft = computedLeftBalance,
+            soundBalanceRight = computedRightBalance
         )
+        if (desired != currentBassSettings) {
+            pm.applyMusicBass(desired)
+        }
     }
 
     // Visual palette (Deep Gradient Slate + Brand Green + Neon Purple + PRO Gold)
@@ -213,36 +192,6 @@ fun MusicBassDialog(
             Color(0xFF0E1119)
         )
     )
-
-    fun unlock24HoursViaAd(featureLabel: String) {
-        if (activity == null || !admobEnabled) {
-            Toast.makeText(context, "Upgrade to PRO to unlock $featureLabel", Toast.LENGTH_SHORT).show()
-            onOpenProUpgrade()
-            return
-        }
-        RewardedAdController.showRewardedAd(
-            activity = activity,
-            adUnitId = rewardedAdUnitId,
-            onUserEarnedReward = {
-                val expiresAt = System.currentTimeMillis() + VIP_AD_DURATION_MS
-                vipPrefs.edit().putLong(KEY_VIP_BASS_UNTIL, expiresAt).apply()
-                vipAdUnlockedUntil = expiresAt
-                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                Toast.makeText(
-                    context,
-                    "Full Bass & Virtualizer unlocked for 24 hours!",
-                    Toast.LENGTH_LONG
-                ).show()
-            },
-            onAdUnavailable = {
-                Toast.makeText(
-                    context,
-                    "Rewarded ad is loading. Try again in a moment or Go PRO.",
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-        )
-    }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -308,12 +257,6 @@ fun MusicBassDialog(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (hasFullVipAccess) {
-                                    ProBadgePill(
-                                        label = if (isPro) "PRO" else "24H VIP",
-                                        goldColor = proGold
-                                    )
-                                }
                             }
                             if (track != null) {
                                 Text(
@@ -366,7 +309,7 @@ fun MusicBassDialog(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.Top
                     ) {
-                        // Card 1: Bass Boost (Green Accent + 0-50% Free, 50-100% Gold PRO Zone)
+                        // Card 1: Bass Boost (100% Free, full 0-100%, requires ON switch)
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
@@ -389,28 +332,13 @@ fun MusicBassDialog(
                                     .padding(vertical = 12.dp, horizontal = 8.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                // Label + PRO/Crown indicator + Switch ABOVE knob
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center
-                                ) {
-                                    Text(
-                                        text = "BASS BOOST",
-                                        color = if (isBassEnabled) Color.White else Color(0xFF94A3B8),
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Black,
-                                        letterSpacing = 0.8.sp
-                                    )
-                                    if (!hasFullVipAccess) {
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Icon(
-                                            imageVector = Icons.Default.WorkspacePremium,
-                                            contentDescription = "PRO Boost Zone",
-                                            tint = proGold,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                    }
-                                }
+                                Text(
+                                    text = "BASS BOOST",
+                                    color = if (isBassEnabled) Color.White else Color(0xFF94A3B8),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Black,
+                                    letterSpacing = 0.8.sp
+                                )
 
                                 Spacer(modifier = Modifier.height(6.dp))
 
@@ -437,35 +365,22 @@ fun MusicBassDialog(
                                     activeColor = bassGreen,
                                     activeGlowColor = bassGreenGlow,
                                     proGoldColor = proGold,
-                                    freeLimitPercent = if (hasFullVipAccess) null else FREE_BASS_LIMIT,
-                                    onTurnOn = {
-                                        isBassEnabled = true
-                                        if (bassBoostVal == 0f) bassBoostVal = 35f
+                                    freeLimitPercent = null,
+                                    isWholeKnobLocked = false,
+                                    onTurnOn = null,
+                                    onDisabledInteract = {
+                                        showTurnOnToast("Turn ON Bass Boost switch first")
                                     },
                                     onValueChange = { newVal ->
-                                        isBassEnabled = true
-                                        if (!hasFullVipAccess && newVal > FREE_BASS_LIMIT) {
-                                            bassBoostVal = FREE_BASS_LIMIT.toFloat()
-                                            activePresetName = "Deep"
-                                            if (showVipUnlockDialog == null) {
-                                                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                                                showVipUnlockDialog = "Extreme Bass (50%–100%)"
-                                            }
-                                        } else {
-                                            bassBoostVal = newVal.toFloat()
-                                            activePresetName = "Custom"
-                                        }
-                                    },
-                                    onLockedZoneTapped = {
-                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                        showVipUnlockDialog = "Extreme Bass (50%–100%)"
+                                        bassBoostVal = newVal.toFloat()
+                                        activePresetName = "Custom"
                                     },
                                     modifier = Modifier.testTag("knob_bass_boost")
                                 )
                             }
                         }
 
-                        // Card 2: Virtualizer (Purple Accent + Gold Crown PRO badge)
+                        // Card 2: Virtualizer (100% Free, full 0-100%, requires ON switch)
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
@@ -479,11 +394,7 @@ fun MusicBassDialog(
                             color = Color(0xFF1F2636).copy(alpha = 0.85f),
                             border = BorderStroke(
                                 width = if (isVirtEnabled) 1.3.dp else 1.dp,
-                                color = when {
-                                    isVirtEnabled -> virtPurple.copy(alpha = 0.65f)
-                                    !hasFullVipAccess -> proGold.copy(alpha = 0.28f)
-                                    else -> Color.White.copy(alpha = 0.10f)
-                                }
+                                color = if (isVirtEnabled) virtPurple.copy(alpha = 0.65f) else Color.White.copy(alpha = 0.10f)
                             )
                         ) {
                             Column(
@@ -492,24 +403,13 @@ fun MusicBassDialog(
                                     .padding(vertical = 12.dp, horizontal = 8.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center
-                                ) {
-                                    Text(
-                                        text = "VIRTUALIZER",
-                                        color = if (isVirtEnabled) Color.White else Color(0xFF94A3B8),
-                                        fontSize = 10.5.sp,
-                                        fontWeight = FontWeight.Black,
-                                        letterSpacing = 0.7.sp
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    ProBadgePill(
-                                        label = "PRO",
-                                        goldColor = proGold,
-                                        compact = true
-                                    )
-                                }
+                                Text(
+                                    text = "VIRTUALIZER",
+                                    color = if (isVirtEnabled) Color.White else Color(0xFF94A3B8),
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Black,
+                                    letterSpacing = 0.7.sp
+                                )
 
                                 Spacer(modifier = Modifier.height(6.dp))
 
@@ -517,13 +417,9 @@ fun MusicBassDialog(
                                     checked = isVirtEnabled,
                                     onCheckedChange = { checked ->
                                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                        if (!hasFullVipAccess) {
-                                            showVipUnlockDialog = "3D Virtualizer"
-                                        } else {
-                                            isVirtEnabled = checked
-                                            if (checked && virtVal == 0f) {
-                                                virtVal = 55f
-                                            }
+                                        isVirtEnabled = checked
+                                        if (checked && virtVal == 0f) {
+                                            virtVal = 55f
                                         }
                                     },
                                     activeColor = virtPurple,
@@ -540,26 +436,14 @@ fun MusicBassDialog(
                                     activeColor = virtPurple,
                                     activeGlowColor = virtPurpleGlow,
                                     proGoldColor = proGold,
-                                    isWholeKnobLocked = !hasFullVipAccess,
-                                    onTurnOn = {
-                                        if (hasFullVipAccess) {
-                                            isVirtEnabled = true
-                                            if (virtVal == 0f) virtVal = 55f
-                                        }
+                                    freeLimitPercent = null,
+                                    isWholeKnobLocked = false,
+                                    onTurnOn = null,
+                                    onDisabledInteract = {
+                                        showTurnOnToast("Turn ON Virtualizer switch first")
                                     },
                                     onValueChange = { newVal ->
-                                        if (!hasFullVipAccess) {
-                                            if (showVipUnlockDialog == null) {
-                                                showVipUnlockDialog = "3D Virtualizer"
-                                            }
-                                        } else {
-                                            isVirtEnabled = true
-                                            virtVal = newVal.toFloat()
-                                        }
-                                    },
-                                    onLockedZoneTapped = {
-                                        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                        showVipUnlockDialog = "3D Virtualizer"
+                                        virtVal = newVal.toFloat()
                                     },
                                     modifier = Modifier.testTag("knob_virtualizer")
                                 )
@@ -570,8 +454,8 @@ fun MusicBassDialog(
                     Spacer(modifier = Modifier.height(12.dp))
 
                     // ==========================================
-                    // SECTION 1B: BASS PRESET CHIPS
-                    // Normal • Deep • Extreme (PRO) • Club (PRO)
+                    // SECTION 1B: BASS PRESET CHIPS (All Free)
+                    // Normal • Deep • Extreme • Club
                     // ==========================================
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -580,19 +464,8 @@ fun MusicBassDialog(
                         BassPresetOption.entries.forEach { preset ->
                             val isSelected = isBassEnabled &&
                                 activePresetName.equals(preset.label, ignoreCase = true)
-                            val isLocked = preset.isProOnly && !hasFullVipAccess
-                            val chipBg = when {
-                                isSelected && preset.isProOnly -> proAmber.copy(alpha = 0.22f)
-                                isSelected -> bassGreen.copy(alpha = 0.20f)
-                                isLocked -> Color(0xFF1F2433)
-                                else -> Color(0xFF1F2636)
-                            }
-                            val chipBorder = when {
-                                isSelected && preset.isProOnly -> proGold
-                                isSelected -> bassGreen
-                                isLocked -> proGold.copy(alpha = 0.42f)
-                                else -> Color.White.copy(alpha = 0.14f)
-                            }
+                            val chipBg = if (isSelected) bassGreen.copy(alpha = 0.20f) else Color(0xFF1F2636)
+                            val chipBorder = if (isSelected) bassGreen else Color.White.copy(alpha = 0.14f)
 
                             Surface(
                                 modifier = Modifier
@@ -601,17 +474,13 @@ fun MusicBassDialog(
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable {
                                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                        if (isLocked) {
-                                            showVipUnlockDialog = "${preset.label} Bass Preset"
+                                        if (!isBassEnabled) {
+                                            showTurnOnToast("Turn ON Bass Boost switch first")
                                         } else {
-                                            isBassEnabled = true
                                             bassBoostVal = preset.bass.toFloat()
                                             activePresetName = preset.label
-                                            if (preset.virtEnabled) {
-                                                isVirtEnabled = true
+                                            if (preset.virtEnabled && isVirtEnabled) {
                                                 virtVal = preset.virt.toFloat()
-                                            } else if (preset == BassPresetOption.NORMAL) {
-                                                isVirtEnabled = false
                                             }
                                         }
                                     }
@@ -627,23 +496,9 @@ fun MusicBassDialog(
                                     horizontalArrangement = Arrangement.Center,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (preset.isProOnly) {
-                                        Icon(
-                                            imageVector = if (isLocked) Icons.Default.Lock else Icons.Default.WorkspacePremium,
-                                            contentDescription = "PRO Preset",
-                                            tint = proGold,
-                                            modifier = Modifier.size(11.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(3.dp))
-                                    }
                                     Text(
                                         text = preset.label,
-                                        color = when {
-                                            isSelected && preset.isProOnly -> proGold
-                                            isSelected -> bassGreenGlow
-                                            isLocked -> Color(0xFFFDE68A)
-                                            else -> Color(0xFFE2E8F0)
-                                        },
+                                        color = if (isSelected) bassGreenGlow else Color(0xFFE2E8F0),
                                         fontSize = 11.sp,
                                         fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
                                         maxLines = 1,
@@ -746,8 +601,10 @@ fun MusicBassDialog(
                                 pan = if (isBalanceEnabled) balancePan else 0f,
                                 isOn = isBalanceEnabled,
                                 activeColor = balanceCyan,
+                                onDisabledInteract = {
+                                    showTurnOnToast("Turn ON Sound Balance switch first")
+                                },
                                 onPanChange = { newPan ->
-                                    if (!isBalanceEnabled) isBalanceEnabled = true
                                     val prevBucket = (balancePan / 10f).roundToInt()
                                     val newBucket = (newPan / 10f).roundToInt()
                                     if (prevBucket != newBucket || (abs(newPan) < 1f && abs(balancePan) >= 1f)) {
@@ -824,56 +681,6 @@ fun MusicBassDialog(
             )
             }
         }
-    }
-
-    // VIP Unlock Dialog (Rewarded Ad for 24h OR Go PRO)
-    showVipUnlockDialog?.let { featureName ->
-        VipBassUnlockDialog(
-            featureName = featureName,
-            goldColor = proGold,
-            greenColor = bassGreen,
-            onDismiss = { showVipUnlockDialog = null },
-            onWatchAdUnlock24h = {
-                showVipUnlockDialog = null
-                unlock24HoursViaAd(featureName)
-            },
-            onUpgradePro = {
-                showVipUnlockDialog = null
-                onClose()
-                onOpenProUpgrade()
-            }
-        )
-    }
-}
-
-@Composable
-private fun ProBadgePill(
-    label: String,
-    goldColor: Color,
-    compact: Boolean = false
-) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(goldColor.copy(alpha = 0.16f))
-            .border(0.9.dp, goldColor.copy(alpha = 0.75f), RoundedCornerShape(6.dp))
-            .padding(horizontal = if (compact) 4.dp else 6.dp, vertical = if (compact) 1.5.dp else 2.dp)
-    ) {
-        Icon(
-            imageVector = Icons.Default.WorkspacePremium,
-            contentDescription = null,
-            tint = goldColor,
-            modifier = Modifier.size(if (compact) 9.dp else 11.dp)
-        )
-        Spacer(modifier = Modifier.width(2.dp))
-        Text(
-            text = label,
-            color = goldColor,
-            fontSize = if (compact) 8.5.sp else 9.5.sp,
-            fontWeight = FontWeight.ExtraBold,
-            letterSpacing = 0.4.sp
-        )
     }
 }
 
@@ -973,10 +780,13 @@ private fun HorizontalBalanceSlider(
     pan: Float, // -100f (Left) .. 0f (Center) .. +100f (Right)
     isOn: Boolean,
     activeColor: Color,
+    onDisabledInteract: (() -> Unit)? = null,
     onPanChange: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val currentOnPanChange by rememberUpdatedState(onPanChange)
+    val currentIsOn by rememberUpdatedState(isOn)
+    val currentOnDisabledInteract by rememberUpdatedState(onDisabledInteract)
 
     Column(modifier = modifier.fillMaxWidth()) {
         // L ◄──●──► R label guide row
@@ -1016,8 +826,15 @@ private fun HorizontalBalanceSlider(
                 .height(48.dp)
                 .pointerInput(Unit) {
                     awaitEachGesture {
-                        val down = awaitFirstDown(pass = PointerEventPass.Main)
+                        val down = awaitFirstDown(
+                            pass = PointerEventPass.Initial,
+                            requireUnconsumed = false
+                        )
                         down.consume()
+                        if (!currentIsOn) {
+                            currentOnDisabledInteract?.invoke()
+                            return@awaitEachGesture
+                        }
                         val trackPad = 14.dp.toPx()
                         fun updateFromX(x: Float) {
                             val usable = (size.width - trackPad * 2).coerceAtLeast(1f)
@@ -1029,7 +846,7 @@ private fun HorizontalBalanceSlider(
                         }
                         updateFromX(down.position.x)
                         while (true) {
-                            val event = awaitPointerEvent(pass = PointerEventPass.Main)
+                            val event = awaitPointerEvent(pass = PointerEventPass.Initial)
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (!change.pressed) break
                             change.consume()
@@ -1189,14 +1006,17 @@ private fun StudioRotaryKnob(
     freeLimitPercent: Int? = null,
     isWholeKnobLocked: Boolean = false,
     onTurnOn: (() -> Unit)? = null,
+    onDisabledInteract: (() -> Unit)? = null,
     onValueChange: (Int) -> Unit,
     onLockedZoneTapped: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
     val currentValue by rememberUpdatedState(value)
+    val currentIsOn by rememberUpdatedState(isOn)
     val currentOnValueChange by rememberUpdatedState(onValueChange)
     val currentOnTurnOn by rememberUpdatedState(onTurnOn)
+    val currentOnDisabledInteract by rememberUpdatedState(onDisabledInteract)
     val currentOnLockedZoneTapped by rememberUpdatedState(onLockedZoneTapped)
 
     Box(
@@ -1204,7 +1024,10 @@ private fun StudioRotaryKnob(
             .size(knobSize)
             .pointerInput(isWholeKnobLocked, freeLimitPercent) {
                 awaitEachGesture {
-                    val down = awaitFirstDown(pass = PointerEventPass.Main, requireUnconsumed = true)
+                    val down = awaitFirstDown(
+                        pass = PointerEventPass.Initial,
+                        requireUnconsumed = false
+                    )
                     val activePointerId = down.id
                     down.consume()
 
@@ -1214,11 +1037,16 @@ private fun StudioRotaryKnob(
                     val ryDown = down.position.y - centerY
                     val outerRingHitDist = size.width * 0.34f
 
-                    // Check if user tapped directly on the locked 50-100% right/bottom-right gold arc
                     if (isWholeKnobLocked) {
                         currentOnLockedZoneTapped?.invoke()
                         return@awaitEachGesture
                     }
+
+                    if (!currentIsOn && currentOnTurnOn == null) {
+                        currentOnDisabledInteract?.invoke()
+                        return@awaitEachGesture
+                    }
+
                     if (freeLimitPercent != null && hypot(rxDown, ryDown) >= outerRingHitDist) {
                         var deg = Math.toDegrees(kotlin.math.atan2(ryDown.toDouble(), rxDown.toDouble())).toFloat()
                         if (deg < 135f) deg += 360f
@@ -1235,9 +1063,25 @@ private fun StudioRotaryKnob(
                     var accum = currentValue.toFloat()
                     var lastHapticStep = (currentValue / 5)
 
+                    // Direct jump if user taps along the outer arc ring
+                    if (hypot(rxDown, ryDown) >= outerRingHitDist) {
+                        var deg = Math.toDegrees(kotlin.math.atan2(ryDown.toDouble(), rxDown.toDouble())).toFloat()
+                        if (deg < 135f) deg += 360f
+                        if (deg in 135f..415f) {
+                            val tappedFrac = ((deg - 135f) / 270f).coerceIn(0f, 1f)
+                            val maxAllowed = (freeLimitPercent ?: 100).toFloat()
+                            val jumped = (tappedFrac * 100f).coerceIn(0f, maxAllowed)
+                            accum = jumped
+                            val roundedJump = jumped.roundToInt()
+                            lastHapticStep = roundedJump / 5
+                            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            currentOnValueChange(roundedJump)
+                        }
+                    }
+
                     try {
                         while (true) {
-                            val event = awaitPointerEvent(pass = PointerEventPass.Main)
+                            val event = awaitPointerEvent(pass = PointerEventPass.Initial)
                             val change = event.changes.firstOrNull { it.id == activePointerId } ?: break
                             if (!change.pressed) break
                             change.consume()
@@ -1472,19 +1316,10 @@ private fun StudioRotaryKnob(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            if (isWholeKnobLocked) {
-                Icon(
-                    imageVector = Icons.Default.Lock,
-                    contentDescription = "PRO Locked",
-                    tint = proGoldColor,
-                    modifier = Modifier.size(13.dp)
-                )
-            }
             Text(
                 text = if (!isOn) "0%" else if (value >= 100) "100%" else "$value%",
                 color = when {
                     isOn -> activeGlowColor
-                    isWholeKnobLocked -> proGoldColor.copy(alpha = 0.85f)
                     else -> Color(0xFF64748B)
                 },
                 fontSize = 12.sp,
@@ -1493,117 +1328,6 @@ private fun StudioRotaryKnob(
             )
         }
     }
-}
-
-@Composable
-private fun VipBassUnlockDialog(
-    featureName: String,
-    goldColor: Color,
-    greenColor: Color,
-    onDismiss: () -> Unit,
-    onWatchAdUnlock24h: () -> Unit,
-    onUpgradePro: () -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = Color(0xFF171C28),
-        shape = RoundedCornerShape(22.dp),
-        icon = {
-            Box(
-                modifier = Modifier
-                    .size(48.dp)
-                    .clip(CircleShape)
-                    .background(goldColor.copy(alpha = 0.16f))
-                    .border(1.2.dp, goldColor.copy(alpha = 0.65f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.WorkspacePremium,
-                    contentDescription = null,
-                    tint = goldColor,
-                    modifier = Modifier.size(26.dp)
-                )
-            }
-        },
-        title = {
-            Text(
-                text = "Unlock $featureName",
-                color = Color.White,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.ExtraBold,
-                textAlign = TextAlign.Center
-            )
-        },
-        text = {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(
-                    text = "Watch a short video ad to unlock Full Bass (50%–100%), Virtualizer, and Club presets for 24 hours—or go PRO forever.",
-                    color = Color(0xFFCBD5E1),
-                    fontSize = 12.5.sp,
-                    textAlign = TextAlign.Center,
-                    lineHeight = 18.sp
-                )
-
-                Button(
-                    onClick = onWatchAdUnlock24h,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = greenColor,
-                        contentColor = Color.Black
-                    ),
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("btn_watch_ad_unlock_bass")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.PlayCircle,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Watch Ad • Free 24h",
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 13.sp
-                    )
-                }
-
-                OutlinedButton(
-                    onClick = onUpgradePro,
-                    border = BorderStroke(1.2.dp, goldColor),
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("btn_go_pro_from_bass")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.WorkspacePremium,
-                        contentDescription = null,
-                        tint = goldColor,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "GO PRO • Forever",
-                        color = goldColor,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 13.sp
-                    )
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Keep 50% Free", color = Color(0xFF94A3B8), fontSize = 12.sp)
-            }
-        }
-    )
 }
 
 /**

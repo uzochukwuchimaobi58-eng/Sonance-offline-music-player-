@@ -94,7 +94,24 @@ fun KaraokeStudioDialog(
     val context = LocalContext.current
     val view = LocalView.current
 
+    if (!isPro) {
+        LaunchedEffect(isOpen) {
+            Toast.makeText(context, "Karaoke Studio is a PRO feature", Toast.LENGTH_SHORT).show()
+            onClose()
+            onOpenProUpgrade()
+        }
+        return
+    }
+
     var localIsKaraokeActive by remember(isKaraokeActive) { mutableStateOf(isKaraokeActive) }
+    var lastTurnOnToastMs by remember { mutableLongStateOf(0L) }
+    fun showTurnOnKaraokeToast() {
+        val now = System.currentTimeMillis()
+        if (now - lastTurnOnToastMs > 1200L) {
+            lastTurnOnToastMs = now
+            Toast.makeText(context, "Turn ON AI Vocal Remover switch first", Toast.LENGTH_SHORT).show()
+        }
+    }
     var vocalReduction by remember(isOpen) {
         mutableFloatStateOf(
             (playbackManager?.getKaraokeVocalReduction() ?: 70f).coerceIn(0f, 100f)
@@ -109,10 +126,16 @@ fun KaraokeStudioDialog(
     val visualizerBytes by playbackManager?.visualizerFft?.collectAsState()
         ?: remember { mutableStateOf(ByteArray(64)) }
 
-    // Apply real-time DSP changes whenever active or levels change
+    // Apply real-time DSP changes only when active parameters actually differ from current state
     LaunchedEffect(localIsKaraokeActive, vocalReduction, musicVolume) {
+        val pm = playbackManager ?: return@LaunchedEffect
         if (localIsKaraokeActive) {
-            playbackManager?.setKaraokeMode(true, vocalReduction, musicVolume)
+            val alreadyMatches = pm.isKaraokeMode.value &&
+                abs(pm.getKaraokeVocalReduction() - vocalReduction) < 0.5f &&
+                abs(pm.getKaraokeMusicVolume() - musicVolume) < 0.5f
+            if (!alreadyMatches) {
+                pm.setKaraokeMode(true, vocalReduction, musicVolume)
+            }
         }
     }
 
@@ -321,11 +344,7 @@ fun KaraokeStudioDialog(
                             accentColor = cyanAccent,
                             glowColor = cyanGlow,
                             cardColor = cardColor,
-                            onTurnOn = {
-                                if (!localIsKaraokeActive) {
-                                    localIsKaraokeActive = true
-                                }
-                            },
+                            onDisabledInteract = { showTurnOnKaraokeToast() },
                             onValueChange = { newVal ->
                                 vocalReduction = newVal.toFloat()
                             },
@@ -343,11 +362,7 @@ fun KaraokeStudioDialog(
                             accentColor = cyanAccent,
                             glowColor = cyanGlow,
                             cardColor = cardColor,
-                            onTurnOn = {
-                                if (!localIsKaraokeActive) {
-                                    localIsKaraokeActive = true
-                                }
-                            },
+                            onDisabledInteract = { showTurnOnKaraokeToast() },
                             onValueChange = { newVal ->
                                 musicVolume = newVal.toFloat()
                             },
@@ -373,14 +388,17 @@ fun KaraokeStudioDialog(
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable {
                                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                        localIsKaraokeActive = true
-                                        vocalReduction = preset.vocalReduction.toFloat()
-                                        musicVolume = preset.musicVolume.toFloat()
-                                        playbackManager?.setKaraokeMode(
-                                            true,
-                                            preset.vocalReduction.toFloat(),
-                                            preset.musicVolume.toFloat()
-                                        )
+                                        if (!localIsKaraokeActive) {
+                                            showTurnOnKaraokeToast()
+                                        } else {
+                                            vocalReduction = preset.vocalReduction.toFloat()
+                                            musicVolume = preset.musicVolume.toFloat()
+                                            playbackManager?.setKaraokeMode(
+                                                true,
+                                                preset.vocalReduction.toFloat(),
+                                                preset.musicVolume.toFloat()
+                                            )
+                                        }
                                     }
                                     .testTag("chip_karaoke_preset_${preset.label.lowercase()}"),
                                 shape = RoundedCornerShape(12.dp),
@@ -500,8 +518,6 @@ fun KaraokeStudioDialog(
                                 Button(
                                     onClick = {
                                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-                                        localIsKaraokeActive = true
-                                        playbackManager?.setKaraokeMode(true, vocalReduction, musicVolume)
                                         if (!isPlaying) {
                                             if (track != null) playbackManager?.resume()
                                             else onPlayTrack?.invoke(activeSong)
@@ -741,7 +757,7 @@ private fun KaraokeKnobCard(
     accentColor: Color,
     glowColor: Color,
     cardColor: Color,
-    onTurnOn: () -> Unit,
+    onDisabledInteract: () -> Unit,
     onValueChange: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -777,7 +793,7 @@ private fun KaraokeKnobCard(
                 isActive = isActive,
                 accentColor = accentColor,
                 glowColor = glowColor,
-                onTurnOn = onTurnOn,
+                onDisabledInteract = onDisabledInteract,
                 onValueChange = onValueChange
             )
         }
@@ -791,12 +807,13 @@ private fun KaraokeRotaryKnob(
     isActive: Boolean,
     accentColor: Color,
     glowColor: Color,
-    onTurnOn: () -> Unit,
+    onDisabledInteract: () -> Unit,
     onValueChange: (Int) -> Unit
 ) {
     val view = LocalView.current
     val currentValue by rememberUpdatedState(value)
-    val currentOnTurnOn by rememberUpdatedState(onTurnOn)
+    val currentIsActive by rememberUpdatedState(isActive)
+    val currentOnDisabledInteract by rememberUpdatedState(onDisabledInteract)
     val currentOnValueChange by rememberUpdatedState(onValueChange)
 
     val dialBrush = remember {
@@ -814,10 +831,13 @@ private fun KaraokeRotaryKnob(
             .size(knobSize)
             .pointerInput(Unit) {
                 awaitEachGesture {
-                    val down = awaitFirstDown(pass = PointerEventPass.Main, requireUnconsumed = true)
+                    val down = awaitFirstDown(pass = PointerEventPass.Initial, requireUnconsumed = false)
                     val activePointerId = down.id
                     down.consume()
-                    currentOnTurnOn()
+                    if (!currentIsActive) {
+                        currentOnDisabledInteract()
+                        return@awaitEachGesture
+                    }
 
                     val centerX = size.width / 2f
                     val centerY = size.height / 2f
@@ -842,7 +862,7 @@ private fun KaraokeRotaryKnob(
                     }
 
                     while (true) {
-                        val event = awaitPointerEvent(pass = PointerEventPass.Main)
+                        val event = awaitPointerEvent(pass = PointerEventPass.Initial)
                         val change = event.changes.firstOrNull { it.id == activePointerId } ?: break
                         if (!change.pressed) break
                         change.consume()

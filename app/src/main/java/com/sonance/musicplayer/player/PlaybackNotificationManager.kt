@@ -42,7 +42,7 @@ class PlaybackNotificationManager(private val context: Context) {
         private const val TAG = "PlaybackNotification"
         const val CHANNEL_ID = "sonance_music_playback"
         const val NOTIFICATION_ID = 1001
-        private const val ART_MAX_SIZE_PX = 192
+        private const val ART_MAX_SIZE_PX = 384
 
         @Volatile
         var cachedNotification: Notification? = null
@@ -58,7 +58,7 @@ class PlaybackNotificationManager(private val context: Context) {
                     val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
                     val channel = NotificationChannel(
                         CHANNEL_ID,
-                        "Sonance Music Playback",
+                        "Music Playback",
                         NotificationManager.IMPORTANCE_LOW
                     ).apply {
                         description = "Active music playback controls and media notification"
@@ -80,7 +80,7 @@ class PlaybackNotificationManager(private val context: Context) {
             return NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification_play)
                 .setContentTitle("Playing Music")
-                .setContentText("Sonance Music Player")
+                .setContentText("Music Player")
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -335,7 +335,7 @@ class PlaybackNotificationManager(private val context: Context) {
             .setSmallIcon(R.drawable.ic_notification_play)
             .setContentTitle(track.title)
             .setContentText(artistText)
-            .setSubText(track.album.ifBlank { "Sonance" })
+            .setSubText(track.album.ifBlank { "Music Player" })
             .setContentIntent(openAppPendingIntent)
             .setDeleteIntent(closePendingIntent)
             .setOngoing(isPlaying)
@@ -373,11 +373,16 @@ class PlaybackNotificationManager(private val context: Context) {
                 Log.w(TAG, "Could not post notification: ${t.message}")
             }
         }
+        val progressPct = if (safeDuration > 0L) ((safePos * 100L) / safeDuration).toInt().coerceIn(0, 100) else 0
         SonanceMusicWidgetProvider.updateWidgets(
-            appContext,
-            track.title,
-            track.artist,
-            isPlaying
+            context = appContext,
+            title = track.title,
+            artist = track.artist,
+            isPlaying = isPlaying,
+            isFavorite = track.isFavorite,
+            progressPercent = progressPct,
+            artBitmap = artBitmap,
+            track = track
         )
     }
 

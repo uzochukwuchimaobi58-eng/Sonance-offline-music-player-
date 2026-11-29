@@ -1,17 +1,59 @@
 package com.sonance.musicplayer.player
 
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.util.Log
+import androidx.core.content.ContextCompat
 
 class MusicPlaybackService : Service() {
+
+    private var screenOffReceiver: BroadcastReceiver? = null
 
     override fun onCreate() {
         super.onCreate()
         PlaybackNotificationManager.ensureChannel(applicationContext)
+        registerScreenOffReceiver()
+    }
+
+    private fun registerScreenOffReceiver() {
+        if (screenOffReceiver != null) return
+        screenOffReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                    val pm = PlaybackManager.peekInstance() ?: return
+                    if (pm.isPlaying.value && pm.currentTrack.value != null && pm.getPlayerSettings().lockScreenPlaying) {
+                        try {
+                            val lockIntent = Intent(this@MusicPlaybackService, LockScreenPlayerActivity::class.java).apply {
+                                addFlags(
+                                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                                        Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                        Intent.FLAG_ACTIVITY_NO_USER_ACTION
+                                )
+                            }
+                            startActivity(lockIntent)
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "Lockscreen player launch skipped by system: ${t.message}")
+                        }
+                    }
+                }
+            }
+        }
+        try {
+            ContextCompat.registerReceiver(
+                this,
+                screenOffReceiver,
+                IntentFilter(Intent.ACTION_SCREEN_OFF),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed registering screenOffReceiver: ${t.message}")
+        }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -90,6 +132,10 @@ class MusicPlaybackService : Service() {
 
     override fun onDestroy() {
         isForegroundRunning = false
+        try {
+            screenOffReceiver?.let { unregisterReceiver(it) }
+        } catch (_: Throwable) {}
+        screenOffReceiver = null
         super.onDestroy()
         Log.i(TAG, "MusicPlaybackService destroyed")
     }

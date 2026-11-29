@@ -902,8 +902,8 @@ class FirebaseBackendService(private val context: Context) {
 
             return RemoteBackendSettings(
                 announcementEnabled = getBoolean("announcement_enabled", false),
-                announcementTitle = getString("announcement_title", "Sonance Studio Update"),
-                announcementMessage = getString("announcement_message", "Welcome to Sonance Music Player!"),
+                announcementTitle = getString("announcement_title", "Music Player Update"),
+                announcementMessage = getString("announcement_message", "Welcome to Music Player!"),
                 announcementType = getString("announcement_type", "info"),
                 announcementActionUrl = getString("announcement_action_url", ""),
                 latestVersion = getString("latest_version", "1.0.0"),

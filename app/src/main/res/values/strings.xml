@@ -1,7 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Sonance</string>
-    <string name="widget_description">Quick music controls and now playing bar</string>
+    <string name="app_name">Music Player</string>
+    <string name="widget_description">Classic Pill: Quick music controls and now playing bar</string>
+    <string name="widget_label_classic_pill">Music • Classic Pill (4×1)</string>
+    <string name="widget_label_glass_deck">Music • Glass Deck (4×2)</string>
+    <string name="widget_desc_glass_deck">Vibrant frosted glass player with progress, favorite, shuffle and repeat</string>
+    <string name="widget_label_vinyl">Music • Vinyl Turntable (2×2)</string>
+    <string name="widget_desc_vinyl">Circular vinyl disc artwork with quick playback controls</string>
+    <string name="widget_label_neon_cyan">Music • Neon Studio (4×2)</string>
+    <string name="widget_desc_neon_cyan">Glowing cyan studio deck with Equalizer shortcut and progress bar</string>
+    <string name="widget_label_minimal_light">Music • Minimal White (4×1)</string>
+    <string name="widget_desc_minimal_light">Crisp light editorial bar designed for bright wallpapers</string>
+    <string name="widget_label_gold_luxe">Music • 24K Gold Luxe (4×2)</string>
+    <string name="widget_desc_gold_luxe">Luxury obsidian and gold widget with full controls and Equalizer link</string>
+    <string name="widget_label_square_mini">Music • Square Cover (2×2)</string>
+    <string name="widget_desc_square_mini">Full-bleed square album art tile with playback overlay</string>
+    <string name="widget_label_waveform">Music • Emerald Bar (4×1)</string>
+    <string name="widget_desc_waveform">Slim emerald studio bar with direct Equalizer button</string>
+    <string name="widget_label_sunset">Music • Sunset Vibes (4×2)</string>
+    <string name="widget_desc_sunset">Warm coral gradient card with favorite heart and Lyrics shortcut</string>
+    <string name="widget_label_amoled">Music • AMOLED Black (4×2)</string>
+    <string name="widget_desc_amoled">True black battery-saving OLED player with full controls</string>
     <string name="google_app_id">1:4528506733:android:sonancemusicplayer</string>
     <string name="gcm_defaultSenderId">4528506733</string>
     <string name="default_web_client_id">4528506733-318e2.apps.googleusercontent.com</string>

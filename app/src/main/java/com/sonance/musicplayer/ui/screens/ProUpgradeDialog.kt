@@ -4,7 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -21,23 +21,24 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.sonance.musicplayer.R
 import com.sonance.musicplayer.billing.GooglePlayBillingManager
 import com.sonance.musicplayer.model.ThemeConfig
 import com.sonance.musicplayer.model.UserSubscription
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 @Composable
 fun ProUpgradeDialog(
@@ -68,7 +69,7 @@ fun ProUpgradeDialog(
     LaunchedEffect(subscription.isPro, isProcessing) {
         if (isProcessing && subscription.isPro) {
             isProcessing = false
-            Toast.makeText(context, "Sonance PRO VIP Activated! All ads removed.", Toast.LENGTH_LONG).show()
+            Toast.makeText(context, "Music Player PRO VIP Activated! All ads removed.", Toast.LENGTH_LONG).show()
             onClose()
         }
     }
@@ -138,20 +139,31 @@ fun ProUpgradeDialog(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(Color(0xFF2A2012).copy(alpha = 0.6f), Color(0xFF0C0B0E)),
-                            center = Offset(800f, 200f),
-                            radius = 900f
-                        )
-                    )
+                    .background(Color(0xFF0C0B0E))
             ) {
-                // Top-right Vinyl Record Turntable graphic
-                VinylTurntableIllustration(
+                // Full-bleed Payment Screen Background Image (Image 10)
+                Image(
+                    painter = painterResource(id = R.drawable.img_payment_pro_bg),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alignment = Alignment.TopCenter,
                     modifier = Modifier
-                        .size(310.dp)
-                        .align(Alignment.TopEnd)
-                        .offset(x = 90.dp, y = (-40).dp)
+                        .fillMaxSize()
+                        .scale(1.08f)
+                )
+
+                // Dark scrim fading downward so the portrait shines at top & payment controls stay razor-sharp
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.Black.copy(alpha = 0.24f),
+                                0.34f to Color(0xFF0C0B0E).copy(alpha = 0.62f),
+                                0.68f to Color(0xFF0C0B0E).copy(alpha = 0.88f),
+                                1.0f to Color(0xFF0C0B0E).copy(alpha = 0.96f)
+                            )
+                        )
                 )
 
                 // Scrollable main content
@@ -212,15 +224,15 @@ fun ProUpgradeDialog(
 
                     Spacer(modifier = Modifier.height(24.dp))
 
-                    // Brand: SONANCE [PRO]
+                    // Brand: MUSIC PLAYER [PRO]
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.padding(horizontal = 4.dp)
                     ) {
                         Text(
-                            text = "SONANCE",
+                            text = "MUSIC PLAYER",
                             color = Color.White,
-                            fontSize = 28.sp,
+                            fontSize = 24.sp,
                             fontWeight = FontWeight.Black,
                             letterSpacing = 1.sp
                         )
@@ -248,7 +260,7 @@ fun ProUpgradeDialog(
                     if (subscription.isPro && !showPlansForActivePro) {
                         // --- PRO ACTIVE SCREEN ---
                         Text(
-                            text = "Sonance PRO VIP Active",
+                            text = "Music Player PRO VIP Active",
                             color = Color(0xFFF7F3EB),
                             fontSize = 32.sp,
                             fontWeight = FontWeight.ExtraBold,
@@ -743,102 +755,6 @@ private fun ProBenefitRow(
             contentDescription = "Included",
             tint = Color(0xFFF3C78B),
             modifier = Modifier.size(22.dp)
-        )
-    }
-}
-
-@Composable
-private fun VinylTurntableIllustration(modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val center = Offset(size.width * 0.55f, size.height * 0.45f)
-        val outerRadius = size.minDimension * 0.46f
-
-        // Ambient golden halo
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(Color(0xFFFFDF9E).copy(alpha = 0.18f), Color.Transparent),
-                center = center,
-                radius = outerRadius * 1.35f
-            ),
-            radius = outerRadius * 1.35f,
-            center = center
-        )
-
-        // Vinyl outer disc
-        drawCircle(
-            color = Color(0xFF141315),
-            radius = outerRadius,
-            center = center
-        )
-        drawCircle(
-            color = Color(0xFFE5B56E).copy(alpha = 0.5f),
-            radius = outerRadius,
-            center = center,
-            style = Stroke(width = 2.5f)
-        )
-
-        // Vinyl grooves
-        for (i in 1..8) {
-            val r = outerRadius * (0.42f + i * 0.065f)
-            drawCircle(
-                color = Color(0xFF2C2A30).copy(alpha = 0.7f),
-                radius = r,
-                center = center,
-                style = Stroke(width = 1.2f)
-            )
-        }
-
-        // Golden center label
-        val labelRadius = outerRadius * 0.38f
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(Color(0xFFFDE4B0), Color(0xFFD49E4B)),
-                center = center,
-                radius = labelRadius
-            ),
-            radius = labelRadius,
-            center = center
-        )
-
-        // Center spindle hole
-        drawCircle(
-            color = Color(0xFF0C0B0E),
-            radius = labelRadius * 0.18f,
-            center = center
-        )
-        drawCircle(
-            color = Color(0xFFFAF7F2),
-            radius = labelRadius * 0.18f,
-            center = center,
-            style = Stroke(width = 1.5f)
-        )
-
-        // Tonearm / Needle pointing to record
-        val armStart = Offset(size.width * 0.88f, size.height * 0.15f)
-        val armPivot = Offset(size.width * 0.78f, size.height * 0.35f)
-        val armHead = Offset(center.x + labelRadius * 1.15f, center.y + labelRadius * 0.55f)
-
-        drawLine(
-            color = Color(0xFFD49E4B),
-            start = armStart,
-            end = armPivot,
-            strokeWidth = 4f
-        )
-        drawLine(
-            color = Color(0xFFFAF7F2),
-            start = armPivot,
-            end = armHead,
-            strokeWidth = 3f
-        )
-        drawCircle(
-            color = Color(0xFFE5B56E),
-            radius = 6f,
-            center = armPivot
-        )
-        drawCircle(
-            color = Color(0xFFFAF7F2),
-            radius = 4f,
-            center = armHead
         )
     }
 }

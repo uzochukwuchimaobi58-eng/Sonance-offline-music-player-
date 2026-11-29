@@ -1144,6 +1144,231 @@ object ThemeRepository {
         styleDescription = "Curious blue-eyed kitten peeking through warm golden grass"
     )
 
+    private val bisonSunset = ThemeConfig(
+        theme = AppTheme.BISON_SUNSET,
+        isDark = true,
+        accentColor = Color(0xFFFB923C),
+        bgCanvas = Color(0xFF21140E),
+        headerBg = Color(0xFF311E15),
+        headerBorder = Color(0xFF4D2F21),
+        miniPlayerBg = Color(0xFF281911),
+        miniPlayerBorder = Color(0xFF4D2F21),
+        sidebarBg = Color(0xFF311E15),
+        textPrimary = Color(0xFFFFF7ED),
+        textSecondary = Color(0xFFFED7AA),
+        cardBorder = Color(0x33FB923C),
+        libraryCard = CardTheme(Color(0xFF2563EB), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF16A34A), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFFB923C),
+        coverDrawableRes = R.drawable.img_wallpaper_pro_bison,
+        previewTag = "PRO WILD",
+        styleDescription = "Prairie bison grazing beneath a fiery golden sunset sky"
+    )
+
+    private val giraffeSavannah = ThemeConfig(
+        theme = AppTheme.GIRAFFE_SAVANNAH,
+        isDark = true,
+        accentColor = Color(0xFFFBBF24),
+        bgCanvas = Color(0xFF241B0D),
+        headerBg = Color(0xFF362914),
+        headerBorder = Color(0xFF543F1F),
+        miniPlayerBg = Color(0xFF2C2110),
+        miniPlayerBorder = Color(0xFF543F1F),
+        sidebarBg = Color(0xFF362914),
+        textPrimary = Color(0xFFFFFBEB),
+        textSecondary = Color(0xFFFDE68A),
+        cardBorder = Color(0x33FBBF24),
+        libraryCard = CardTheme(Color(0xFF2563EB), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF65A30D), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFFBBF24),
+        coverDrawableRes = R.drawable.img_wallpaper_pro_giraffe_savannah,
+        previewTag = "PRO WILD",
+        styleDescription = "Giraffe family standing in sunlit golden savannah grass"
+    )
+
+    private val foxMeadow = ThemeConfig(
+        theme = AppTheme.FOX_MEADOW,
+        isDark = true,
+        accentColor = Color(0xFFF97316),
+        bgCanvas = Color(0xFF1F170F),
+        headerBg = Color(0xFF2E2216),
+        headerBorder = Color(0xFF473522),
+        miniPlayerBg = Color(0xFF261C12),
+        miniPlayerBorder = Color(0xFF473522),
+        sidebarBg = Color(0xFF2E2216),
+        textPrimary = Color(0xFFFFF7ED),
+        textSecondary = Color(0xFFFDBA74),
+        cardBorder = Color(0x33F97316),
+        libraryCard = CardTheme(Color(0xFF2563EB), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFEA580C), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF16A34A), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFF97316),
+        coverDrawableRes = R.drawable.img_wallpaper_pro_fox_meadow,
+        previewTag = "PRO WILD",
+        styleDescription = "Red fox portrait glowing in a tall golden sunset meadow"
+    )
+
+    private val deerForest = ThemeConfig(
+        theme = AppTheme.DEER_FOREST,
+        isDark = true,
+        accentColor = Color(0xFFEAB308),
+        bgCanvas = Color(0xFF141B12),
+        headerBg = Color(0xFF1E291B),
+        headerBorder = Color(0xFF2F402A),
+        miniPlayerBg = Color(0xFF192217),
+        miniPlayerBorder = Color(0xFF2F402A),
+        sidebarBg = Color(0xFF1E291B),
+        textPrimary = Color(0xFFFEFCE8),
+        textSecondary = Color(0xFFFDE047),
+        cardBorder = Color(0x33EAB308),
+        libraryCard = CardTheme(Color(0xFF0D9488), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF16A34A), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFEAB308),
+        coverDrawableRes = R.drawable.img_wallpaper_pro_deer_forest,
+        previewTag = "PRO WILD",
+        styleDescription = "Gentle woodland deer amid sun-drenched amber forest foliage"
+    )
+
+    private val giraffeWaterfall = ThemeConfig(
+        theme = AppTheme.GIRAFFE_WATERFALL,
+        isDark = true,
+        accentColor = Color(0xFF38BDF8),
+        bgCanvas = Color(0xFF0E1D21),
+        headerBg = Color(0xFF152C32),
+        headerBorder = Color(0xFF21444D),
+        miniPlayerBg = Color(0xFF112429),
+        miniPlayerBorder = Color(0xFF21444D),
+        sidebarBg = Color(0xFF152C32),
+        textPrimary = Color(0xFFF0F9FF),
+        textSecondary = Color(0xFFBAE6FD),
+        cardBorder = Color(0x3338BDF8),
+        libraryCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0EA5E9), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF10B981), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFF38BDF8),
+        coverDrawableRes = R.drawable.img_wallpaper_pro_giraffe_waterfall,
+        previewTag = "PRO WILD",
+        styleDescription = "Majestic giraffe framed by lush green cliffs & waterfall mist"
+    )
+
+    private val highlandMoon = ThemeConfig(
+        theme = AppTheme.HIGHLAND_MOON,
+        isDark = true,
+        accentColor = Color(0xFFF59E0B),
+        bgCanvas = Color(0xFF141821),
+        headerBg = Color(0xFF1E2432),
+        headerBorder = Color(0xFF2E384D),
+        miniPlayerBg = Color(0xFF191E29),
+        miniPlayerBorder = Color(0xFF2E384D),
+        sidebarBg = Color(0xFF1E2432),
+        textPrimary = Color(0xFFF8FAFC),
+        textSecondary = Color(0xFFCBD5E1),
+        cardBorder = Color(0x33F59E0B),
+        libraryCard = CardTheme(Color(0xFF2563EB), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF16A34A), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFF59E0B),
+        coverDrawableRes = R.drawable.img_wallpaper_pro_highland_moon,
+        previewTag = "PRO WILD",
+        styleDescription = "Noble highland stag beside a glowing full moon at dusk"
+    )
+
+    private val elephantLotus = ThemeConfig(
+        theme = AppTheme.ELEPHANT_LOTUS,
+        isDark = true,
+        accentColor = Color(0xFF34D399),
+        bgCanvas = Color(0xFF0D211A),
+        headerBg = Color(0xFF143328),
+        headerBorder = Color(0xFF1F4D3D),
+        miniPlayerBg = Color(0xFF102A21),
+        miniPlayerBorder = Color(0xFF1F4D3D),
+        sidebarBg = Color(0xFF143328),
+        textPrimary = Color(0xFFECFDF5),
+        textSecondary = Color(0xFFA7F3D0),
+        cardBorder = Color(0x3334D399),
+        libraryCard = CardTheme(Color(0xFF0D9488), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFEC4899), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF10B981), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFF34D399),
+        coverDrawableRes = R.drawable.img_wallpaper_pro_elephant_lotus,
+        previewTag = "PRO WILD",
+        styleDescription = "Royal elephant walking through tranquil pink lotus waters"
+    )
+
+    private val stagMagnolia = ThemeConfig(
+        theme = AppTheme.STAG_MAGNOLIA,
+        isDark = true,
+        accentColor = Color(0xFFF472B6),
+        bgCanvas = Color(0xFF161A26),
+        headerBg = Color(0xFF212738),
+        headerBorder = Color(0xFF333B54),
+        miniPlayerBg = Color(0xFF1B202E),
+        miniPlayerBorder = Color(0xFF333B54),
+        sidebarBg = Color(0xFF212738),
+        textPrimary = Color(0xFFFDF2F8),
+        textSecondary = Color(0xFFFBCFE8),
+        cardBorder = Color(0x33F472B6),
+        libraryCard = CardTheme(Color(0xFF4F46E5), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFDB2777), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF16A34A), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFF472B6),
+        coverDrawableRes = R.drawable.img_wallpaper_pro_stag_magnolia,
+        previewTag = "PRO WILD",
+        styleDescription = "Twilight forest stag crowned with soft pink magnolia blooms"
+    )
+
+    private val foxMagnolia = ThemeConfig(
+        theme = AppTheme.FOX_MAGNOLIA,
+        isDark = true,
+        accentColor = Color(0xFFFB7185),
+        bgCanvas = Color(0xFF21161C),
+        headerBg = Color(0xFF33212B),
+        headerBorder = Color(0xFF4D3241),
+        miniPlayerBg = Color(0xFF291B23),
+        miniPlayerBorder = Color(0xFF4D3241),
+        sidebarBg = Color(0xFF33212B),
+        textPrimary = Color(0xFFFFF1F2),
+        textSecondary = Color(0xFFFECDD3),
+        cardBorder = Color(0x33FB7185),
+        libraryCard = CardTheme(Color(0xFF2563EB), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF16A34A), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFFB7185),
+        coverDrawableRes = R.drawable.img_wallpaper_pro_fox_magnolia,
+        previewTag = "PRO WILD",
+        styleDescription = "Serene red fox framed by spring cherry blossoms"
+    )
+
     fun getTheme(theme: AppTheme): ThemeConfig {
         return when (theme) {
             AppTheme.NATURE_FLOWER -> natureFlower
@@ -1193,6 +1418,15 @@ object ThemeRepository {
             AppTheme.CARBON_TITANIUM -> carbonTitanium
             AppTheme.ROSE_GOLD_LUXE -> roseGoldLuxe
             AppTheme.NEON_MATRIX -> neonMatrix
+            AppTheme.BISON_SUNSET -> bisonSunset
+            AppTheme.GIRAFFE_SAVANNAH -> giraffeSavannah
+            AppTheme.FOX_MEADOW -> foxMeadow
+            AppTheme.DEER_FOREST -> deerForest
+            AppTheme.GIRAFFE_WATERFALL -> giraffeWaterfall
+            AppTheme.HIGHLAND_MOON -> highlandMoon
+            AppTheme.ELEPHANT_LOTUS -> elephantLotus
+            AppTheme.STAG_MAGNOLIA -> stagMagnolia
+            AppTheme.FOX_MAGNOLIA -> foxMagnolia
         }
     }
 }

@@ -24,7 +24,7 @@
             android:padding="10dp"
             android:scaleType="centerInside"
             android:src="@drawable/ic_app_music_note"
-            android:contentDescription="Open Sonance Music" />
+            android:contentDescription="Open Music Player" />
     </FrameLayout>
 
     <LinearLayout
@@ -40,7 +40,7 @@
             android:id="@+id/widget_brand"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="SONANCE"
+            android:text="MUSIC PLAYER"
             android:textColor="#FF38BDF8"
             android:textSize="9sp"
             android:textStyle="bold"

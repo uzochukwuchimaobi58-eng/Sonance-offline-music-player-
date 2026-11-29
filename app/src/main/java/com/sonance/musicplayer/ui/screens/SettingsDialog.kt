@@ -486,7 +486,7 @@ fun SettingsDialog(
                     )
 
                     SettingSwitchItem(
-                        title = "Allow others playing music while Sonance plays",
+                        title = "Allow others playing music while Music Player plays",
                         subtitle = "Mix audio or ignore audio focus losses",
                         checked = settings.allowOthersPlaying,
                         onCheckedChange = { onUpdateSettings(settings.copy(allowOthersPlaying = it)) },
@@ -690,7 +690,7 @@ fun SettingsDialog(
 
                     SettingActionItem(
                         title = "Rate for us",
-                        subtitle = "Support Sonance with a 5-star rating on Google Play",
+                        subtitle = "Support Music Player with a 5-star rating on Google Play",
                         onClick = {
                             val activity = context as? android.app.Activity
                             if (activity != null) {
@@ -703,7 +703,7 @@ fun SettingsDialog(
                     )
 
                     SettingActionItem(
-                        title = if (userSubscription.isPro) "Sonance PRO Active" else "Upgrade to Sonance PRO",
+                        title = if (userSubscription.isPro) "Music Player PRO Active" else "Upgrade to Music Player PRO",
                         subtitle = if (userSubscription.isPro) "PRO subscription active • Lifetime VIP & Zero Ads" else "Remove all ads, unlock all themes & VIP features",
                         onClick = {
                             onOpenProUpgrade()
@@ -736,7 +736,7 @@ fun SettingsDialog(
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "Sonance Music Player v${com.sonance.musicplayer.BuildConfig.VERSION_NAME}",
+                            text = "Music Player v${com.sonance.musicplayer.BuildConfig.VERSION_NAME}",
                             color = theme.textSecondary.copy(alpha = 0.8f),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Medium
@@ -793,7 +793,7 @@ fun SettingsDialog(
                         fontSize = 14.sp
                     )
                     Text(
-                        text = "To guarantee uninterrupted, seamless music playback, set Sonance to 'Unrestricted' battery usage.",
+                        text = "To guarantee uninterrupted, seamless music playback, set Music Player to 'Unrestricted' battery usage.",
                         color = theme.textPrimary,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium
@@ -1263,7 +1263,7 @@ fun SettingsDialog(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = if (hasNewer) "Update Available: v${remoteSettings.latestVersion}" else "Sonance Music Player v$currentVersion",
+                                text = if (hasNewer) "Update Available: v${remoteSettings.latestVersion}" else "Music Player v$currentVersion",
                                 color = theme.textPrimary,
                                 fontWeight = FontWeight.Bold
                             )
@@ -1288,7 +1288,7 @@ fun SettingsDialog(
                                 }
                             }
                         } else {
-                            Text("You are using the latest version of Sonance Music Player.", color = theme.textSecondary, fontSize = 14.sp)
+                            Text("You are using the latest version of Music Player.", color = theme.textSecondary, fontSize = 14.sp)
                         }
                     }
                 }
@@ -1330,7 +1330,7 @@ fun SettingsDialog(
     if (showFaqDialog) {
         val faqs = listOf(
             "Why does playback stop when the screen turns off?" to "Enable 'Unrestricted' battery access in system settings to prevent Android power saving from killing background playback.",
-            "What audio formats are supported?" to "Sonance supports MP3, FLAC, AAC, WAV, OGG, M4A, OPUS, and standard high-resolution Android audio formats.",
+            "What audio formats are supported?" to "Music Player supports MP3, FLAC, AAC, WAV, OGG, M4A, OPUS, and standard high-resolution Android audio formats.",
             "How does the 10-Band Equalizer work?" to "The high-precision 10-Band EQ allows adjusting frequencies from 31Hz up to 16kHz with customizable presets like Bass Boost and Virtualizer.",
             "How can I add songs to playlists?" to "Tap the three-dots menu on any track, album, or folder and choose 'Add to Playlist'. You can configure whether tracks are added to the top or end of playlists.",
             "How do I scan newly added songs?" to "Open the navigation drawer and tap 'Scan Library' to auto-detect new songs from your device storage."
@@ -1388,7 +1388,7 @@ fun SettingsDialog(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("We'd love to hear how we can improve Sonance:", color = theme.textSecondary, fontSize = 14.sp)
+                    Text("We'd love to hear how we can improve Music Player:", color = theme.textSecondary, fontSize = 14.sp)
                     
                     // Star Rating
                     Row(
