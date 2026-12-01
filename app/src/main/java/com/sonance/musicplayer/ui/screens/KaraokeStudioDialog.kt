@@ -20,6 +20,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
@@ -93,24 +94,34 @@ fun KaraokeStudioDialog(
 
     val context = LocalContext.current
     val view = LocalView.current
+    val isLocked = !isPro
+    val proGold = Color(0xFFFFD700)
 
-    if (!isPro) {
-        LaunchedEffect(isOpen) {
-            Toast.makeText(context, "Karaoke Studio is a PRO feature", Toast.LENGTH_SHORT).show()
-            onClose()
-            onOpenProUpgrade()
+    LaunchedEffect(isOpen) {
+        if (isOpen) {
+            playbackManager?.notifyStudioModalOpened()
         }
-        return
     }
 
-    var localIsKaraokeActive by remember(isKaraokeActive) { mutableStateOf(isKaraokeActive) }
-    var lastTurnOnToastMs by remember { mutableLongStateOf(0L) }
+    var localIsKaraokeActive by remember(isKaraokeActive, isPro) {
+        mutableStateOf(isPro && isKaraokeActive)
+    }
+    var lastToastMs by remember { mutableLongStateOf(0L) }
     fun showTurnOnKaraokeToast() {
         val now = System.currentTimeMillis()
-        if (now - lastTurnOnToastMs > 1200L) {
-            lastTurnOnToastMs = now
+        if (now - lastToastMs > 1200L) {
+            lastToastMs = now
             Toast.makeText(context, "Turn ON AI Vocal Remover switch first", Toast.LENGTH_SHORT).show()
         }
+    }
+    fun promptProUnlock() {
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        val now = System.currentTimeMillis()
+        if (now - lastToastMs > 1400L) {
+            lastToastMs = now
+            Toast.makeText(context, "Karaoke Studio is a PRO feature", Toast.LENGTH_SHORT).show()
+        }
+        onOpenProUpgrade()
     }
     var vocalReduction by remember(isOpen) {
         mutableFloatStateOf(
@@ -126,14 +137,16 @@ fun KaraokeStudioDialog(
     val visualizerBytes by playbackManager?.visualizerFft?.collectAsState()
         ?: remember { mutableStateOf(ByteArray(64)) }
 
-    // Apply real-time DSP changes only when active parameters actually differ from current state
-    LaunchedEffect(localIsKaraokeActive, vocalReduction, musicVolume) {
+    // Apply real-time DSP changes only for unlocked PRO users when active parameters actually differ
+    LaunchedEffect(localIsKaraokeActive, vocalReduction, musicVolume, isPro) {
+        if (!isPro) return@LaunchedEffect
         val pm = playbackManager ?: return@LaunchedEffect
         if (localIsKaraokeActive) {
             val alreadyMatches = pm.isKaraokeMode.value &&
                 abs(pm.getKaraokeVocalReduction() - vocalReduction) < 0.5f &&
                 abs(pm.getKaraokeMusicVolume() - musicVolume) < 0.5f
             if (!alreadyMatches) {
+                pm.notifyStudioModalOpened()
                 pm.setKaraokeMode(true, vocalReduction, musicVolume)
             }
         }
@@ -209,22 +222,66 @@ fun KaraokeStudioDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Karaoke Studio",
+                                    color = Color.White,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.2.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                if (isLocked) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = proGold.copy(alpha = 0.16f),
+                                        border = BorderStroke(1.dp, proGold.copy(alpha = 0.7f)),
+                                        modifier = Modifier
+                                            .clickable { promptProUnlock() }
+                                            .testTag("badge_karaoke_locked")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Lock,
+                                                contentDescription = "PRO feature locked",
+                                                tint = proGold,
+                                                modifier = Modifier.size(11.dp)
+                                            )
+                                            Text(
+                                                text = "PRO",
+                                                color = proGold,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Black,
+                                                letterSpacing = 0.6.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                             Text(
-                                text = "Karaoke Studio",
-                                color = Color.White,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 0.2.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "AI Vocal Remover",
-                                color = if (localIsKaraokeActive) cyanGlow else Color(0xFF94A3B8),
+                                text = if (isLocked) {
+                                    "AI Vocal Remover • Locked (Upgrade to PRO)"
+                                } else {
+                                    "AI Vocal Remover"
+                                },
+                                color = when {
+                                    isLocked -> proGold.copy(alpha = 0.85f)
+                                    localIsKaraokeActive -> cyanGlow
+                                    else -> Color(0xFF94A3B8)
+                                },
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 letterSpacing = 0.4.sp,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
@@ -250,10 +307,12 @@ fun KaraokeStudioDialog(
                         visualizerBytes = visualizerBytes,
                         isPlaying = isPlaying,
                         isKaraokeActive = localIsKaraokeActive,
+                        isLocked = isLocked,
                         vocalReduction = vocalReduction,
                         musicVolume = musicVolume,
                         cyanAccent = cyanAccent,
-                        cyanGlow = cyanGlow
+                        cyanGlow = cyanGlow,
+                        proGold = proGold
                     )
 
                     Spacer(modifier = Modifier.height(12.dp))
@@ -264,9 +323,14 @@ fun KaraokeStudioDialog(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
                             .clickable {
+                                if (isLocked) {
+                                    promptProUnlock()
+                                    return@clickable
+                                }
                                 view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                 val newState = !localIsKaraokeActive
                                 localIsKaraokeActive = newState
+                                playbackManager?.notifyStudioModalOpened()
                                 playbackManager?.setKaraokeMode(newState, vocalReduction, musicVolume)
                                 Toast.makeText(
                                     context,
@@ -279,7 +343,11 @@ fun KaraokeStudioDialog(
                         color = cardColor,
                         border = BorderStroke(
                             width = if (localIsKaraokeActive) 1.2.dp else 1.dp,
-                            color = if (localIsKaraokeActive) cyanAccent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.09f)
+                            color = when {
+                                isLocked -> proGold.copy(alpha = 0.36f)
+                                localIsKaraokeActive -> cyanAccent.copy(alpha = 0.55f)
+                                else -> Color.White.copy(alpha = 0.09f)
+                            }
                         )
                     ) {
                         Row(
@@ -290,19 +358,36 @@ fun KaraokeStudioDialog(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Text(
+                                        text = "AI Vocal Remover",
+                                        color = Color.White,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    if (isLocked) {
+                                        Icon(
+                                            imageVector = Icons.Default.Lock,
+                                            contentDescription = "Locked",
+                                            tint = proGold,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
                                 Text(
-                                    text = "AI Vocal Remover",
-                                    color = Color.White,
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = if (localIsKaraokeActive) {
-                                        "ON • Vocals isolated & reduced"
-                                    } else {
-                                        "OFF • Original stereo audio"
+                                    text = when {
+                                        isLocked -> "PRO Locked • Tap to unlock Karaoke"
+                                        localIsKaraokeActive -> "ON • Vocals isolated & reduced"
+                                        else -> "OFF • Original stereo audio"
                                     },
-                                    color = if (localIsKaraokeActive) cyanGlow else Color(0xFF94A3B8),
+                                    color = when {
+                                        isLocked -> proGold.copy(alpha = 0.85f)
+                                        localIsKaraokeActive -> cyanGlow
+                                        else -> Color(0xFF94A3B8)
+                                    },
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Medium
                                 )
@@ -310,9 +395,16 @@ fun KaraokeStudioDialog(
 
                             KaraokeOnOffSwitch(
                                 checked = localIsKaraokeActive,
+                                isLocked = isLocked,
+                                proGold = proGold,
                                 onCheckedChange = { checked ->
+                                    if (isLocked) {
+                                        promptProUnlock()
+                                        return@KaraokeOnOffSwitch
+                                    }
                                     view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                     localIsKaraokeActive = checked
+                                    playbackManager?.notifyStudioModalOpened()
                                     playbackManager?.setKaraokeMode(checked, vocalReduction, musicVolume)
                                     Toast.makeText(
                                         context,
@@ -329,7 +421,7 @@ fun KaraokeStudioDialog(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // TWO KNOBS: VOCAL REDUCTION & MUSIC VOLUME (No OK button)
+                    // TWO KNOBS: VOCAL REDUCTION & MUSIC VOLUME (Locked when non-PRO)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -341,12 +433,18 @@ fun KaraokeStudioDialog(
                             value = vocalReduction.roundToInt(),
                             knobSize = knobSize,
                             isActive = localIsKaraokeActive,
+                            isLocked = isLocked,
                             accentColor = cyanAccent,
                             glowColor = cyanGlow,
+                            proGold = proGold,
                             cardColor = cardColor,
-                            onDisabledInteract = { showTurnOnKaraokeToast() },
+                            onDisabledInteract = {
+                                if (isLocked) promptProUnlock() else showTurnOnKaraokeToast()
+                            },
                             onValueChange = { newVal ->
-                                vocalReduction = newVal.toFloat()
+                                if (!isLocked) {
+                                    vocalReduction = newVal.toFloat()
+                                }
                             },
                             modifier = Modifier
                                 .weight(1f)
@@ -359,12 +457,18 @@ fun KaraokeStudioDialog(
                             value = musicVolume.roundToInt(),
                             knobSize = knobSize,
                             isActive = localIsKaraokeActive,
+                            isLocked = isLocked,
                             accentColor = cyanAccent,
                             glowColor = cyanGlow,
+                            proGold = proGold,
                             cardColor = cardColor,
-                            onDisabledInteract = { showTurnOnKaraokeToast() },
+                            onDisabledInteract = {
+                                if (isLocked) promptProUnlock() else showTurnOnKaraokeToast()
+                            },
                             onValueChange = { newVal ->
-                                musicVolume = newVal.toFloat()
+                                if (!isLocked) {
+                                    musicVolume = newVal.toFloat()
+                                }
                             },
                             modifier = Modifier
                                 .weight(1f)
@@ -374,23 +478,28 @@ fun KaraokeStudioDialog(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // PRESET CHIPS: Light, Medium, Full
+                    // PRESET CHIPS: Light, Medium, Full (Locked when non-PRO)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         KaraokePreset.entries.forEach { preset ->
-                            val isSelected = localIsKaraokeActive && activePreset == preset
+                            val isSelected = !isLocked && localIsKaraokeActive && activePreset == preset
                             Surface(
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 48.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable {
+                                        if (isLocked) {
+                                            promptProUnlock()
+                                            return@clickable
+                                        }
                                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                         if (!localIsKaraokeActive) {
                                             showTurnOnKaraokeToast()
                                         } else {
+                                            playbackManager?.notifyStudioModalOpened()
                                             vocalReduction = preset.vocalReduction.toFloat()
                                             musicVolume = preset.musicVolume.toFloat()
                                             playbackManager?.setKaraokeMode(
@@ -405,16 +514,34 @@ fun KaraokeStudioDialog(
                                 color = if (isSelected) cyanAccent.copy(alpha = 0.18f) else cardColor,
                                 border = BorderStroke(
                                     width = if (isSelected) 1.4.dp else 1.dp,
-                                    color = if (isSelected) cyanAccent else Color.White.copy(alpha = 0.12f)
+                                    color = when {
+                                        isLocked -> proGold.copy(alpha = 0.30f)
+                                        isSelected -> cyanAccent
+                                        else -> Color.White.copy(alpha = 0.12f)
+                                    }
                                 )
                             ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
                                 ) {
+                                    if (isLocked) {
+                                        Icon(
+                                            imageVector = Icons.Default.Lock,
+                                            contentDescription = "Locked",
+                                            tint = proGold,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                    }
                                     Text(
                                         text = preset.label,
-                                        color = if (isSelected) cyanGlow else Color(0xFFE2E8F0),
+                                        color = when {
+                                            isLocked -> Color(0xFF94A3B8)
+                                            isSelected -> cyanGlow
+                                            else -> Color(0xFFE2E8F0)
+                                        },
                                         fontSize = 12.5.sp,
                                         fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
                                         maxLines = 1
@@ -486,6 +613,10 @@ fun KaraokeStudioDialog(
 
                                 IconButton(
                                     onClick = {
+                                        if (isLocked) {
+                                            promptProUnlock()
+                                            return@IconButton
+                                        }
                                         if (track != null) {
                                             if (isPlaying) playbackManager?.pause() else playbackManager?.resume()
                                         } else if (activeSong != null) {
@@ -500,14 +631,17 @@ fun KaraokeStudioDialog(
                                         modifier = Modifier
                                             .size(38.dp)
                                             .clip(CircleShape)
-                                            .background(cyanDeep),
+                                            .background(if (isLocked) proGold.copy(alpha = 0.2f) else cyanDeep)
+                                            .then(
+                                                if (isLocked) Modifier.border(1.dp, proGold.copy(alpha = 0.7f), CircleShape) else Modifier
+                                            ),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
-                                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                            contentDescription = if (isPlaying) "Pause" else "Play",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(20.dp)
+                                            imageVector = if (isLocked) Icons.Default.Lock else if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                            contentDescription = if (isLocked) "Unlock PRO to control Karaoke playback" else if (isPlaying) "Pause" else "Play",
+                                            tint = if (isLocked) proGold else Color.White,
+                                            modifier = Modifier.size(19.dp)
                                         )
                                     }
                                 }
@@ -517,6 +651,10 @@ fun KaraokeStudioDialog(
                                 Spacer(modifier = Modifier.height(10.dp))
                                 Button(
                                     onClick = {
+                                        if (isLocked) {
+                                            promptProUnlock()
+                                            return@Button
+                                        }
                                         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                         if (!isPlaying) {
                                             if (track != null) playbackManager?.resume()
@@ -531,20 +669,21 @@ fun KaraokeStudioDialog(
                                         .testTag("btn_sing_synced_lyrics"),
                                     shape = CircleShape,
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = cyanAccent,
-                                        contentColor = Color(0xFF04222A)
-                                    )
+                                        containerColor = if (isLocked) Color(0xFF282012) else cyanAccent,
+                                        contentColor = if (isLocked) proGold else Color(0xFF04222A)
+                                    ),
+                                    border = if (isLocked) BorderStroke(1.2.dp, proGold.copy(alpha = 0.75f)) else null
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Mic,
+                                        imageVector = if (isLocked) Icons.Default.Lock else Icons.Default.Mic,
                                         contentDescription = null,
-                                        tint = Color(0xFF04222A),
+                                        tint = if (isLocked) proGold else Color(0xFF04222A),
                                         modifier = Modifier.size(19.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "Sing with Synced Lyrics",
-                                        color = Color(0xFF04222A),
+                                        text = if (isLocked) "Unlock PRO to Sing with Lyrics" else "Sing with Synced Lyrics",
+                                        color = if (isLocked) proGold else Color(0xFF04222A),
                                         fontSize = 14.5.sp,
                                         fontWeight = FontWeight.ExtraBold,
                                         letterSpacing = 0.2.sp
@@ -578,10 +717,12 @@ private fun KaraokeWaveformMeter30Fps(
     visualizerBytes: ByteArray,
     isPlaying: Boolean,
     isKaraokeActive: Boolean,
+    isLocked: Boolean,
     vocalReduction: Float,
     musicVolume: Float,
     cyanAccent: Color,
-    cyanGlow: Color
+    cyanGlow: Color,
+    proGold: Color
 ) {
     val barCount = 24
     val barLevels = remember { FloatArray(barCount) { 0.14f } }
@@ -695,12 +836,17 @@ private fun KaraokeWaveformMeter30Fps(
                     )
                     Text(
                         text = when {
+                            isLocked -> "PRO LOCKED • PREVIEW"
                             isPlaying && isKaraokeActive -> "LIVE • VOCALS REDUCED"
                             isPlaying -> "LIVE • ORIGINAL AUDIO"
                             isKaraokeActive -> "ARMED • READY TO SING"
                             else -> "STANDBY"
                         },
-                        color = if (isKaraokeActive) cyanGlow else Color(0xFF94A3B8),
+                        color = when {
+                            isLocked -> proGold
+                            isKaraokeActive -> cyanGlow
+                            else -> Color(0xFF94A3B8)
+                        },
                         fontSize = 9.5.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 0.8.sp
@@ -708,8 +854,8 @@ private fun KaraokeWaveformMeter30Fps(
                 }
 
                 Text(
-                    text = if (isPlaying) "$avgLevel%" else "0%",
-                    color = if (isKaraokeActive && isPlaying) cyanGlow else Color(0xFF64748B),
+                    text = if (isLocked) "LOCKED" else if (isPlaying) "$avgLevel%" else "0%",
+                    color = if (isLocked) proGold else if (isKaraokeActive && isPlaying) cyanGlow else Color(0xFF64748B),
                     fontSize = 10.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
@@ -754,8 +900,10 @@ private fun KaraokeKnobCard(
     value: Int,
     knobSize: Dp,
     isActive: Boolean,
+    isLocked: Boolean,
     accentColor: Color,
     glowColor: Color,
+    proGold: Color,
     cardColor: Color,
     onDisabledInteract: () -> Unit,
     onValueChange: (Int) -> Unit,
@@ -766,8 +914,12 @@ private fun KaraokeKnobCard(
         shape = RoundedCornerShape(20.dp),
         color = cardColor,
         border = BorderStroke(
-            width = if (isActive) 1.2.dp else 1.dp,
-            color = if (isActive) accentColor.copy(alpha = 0.52f) else Color.White.copy(alpha = 0.09f)
+            width = if (isActive && !isLocked) 1.2.dp else 1.dp,
+            color = when {
+                isLocked -> proGold.copy(alpha = 0.34f)
+                isActive -> accentColor.copy(alpha = 0.52f)
+                else -> Color.White.copy(alpha = 0.09f)
+            }
         )
     ) {
         Column(
@@ -776,14 +928,27 @@ private fun KaraokeKnobCard(
                 .padding(vertical = 12.dp, horizontal = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(
-                text = title,
-                color = if (isActive) Color.White else Color(0xFF94A3B8),
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = title,
+                    color = if (isActive && !isLocked) Color.White else Color(0xFF94A3B8),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (isLocked) {
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = "Locked",
+                        tint = proGold,
+                        modifier = Modifier.size(12.dp)
+                    )
+                }
+            }
 
             Spacer(modifier = Modifier.height(10.dp))
 
@@ -791,8 +956,10 @@ private fun KaraokeKnobCard(
                 value = value,
                 knobSize = knobSize,
                 isActive = isActive,
+                isLocked = isLocked,
                 accentColor = accentColor,
                 glowColor = glowColor,
+                proGold = proGold,
                 onDisabledInteract = onDisabledInteract,
                 onValueChange = onValueChange
             )
@@ -805,14 +972,17 @@ private fun KaraokeRotaryKnob(
     value: Int,
     knobSize: Dp,
     isActive: Boolean,
+    isLocked: Boolean,
     accentColor: Color,
     glowColor: Color,
+    proGold: Color,
     onDisabledInteract: () -> Unit,
     onValueChange: (Int) -> Unit
 ) {
     val view = LocalView.current
     val currentValue by rememberUpdatedState(value)
     val currentIsActive by rememberUpdatedState(isActive)
+    val currentIsLocked by rememberUpdatedState(isLocked)
     val currentOnDisabledInteract by rememberUpdatedState(onDisabledInteract)
     val currentOnValueChange by rememberUpdatedState(onValueChange)
 
@@ -834,7 +1004,7 @@ private fun KaraokeRotaryKnob(
                     val down = awaitFirstDown(pass = PointerEventPass.Initial, requireUnconsumed = false)
                     val activePointerId = down.id
                     down.consume()
-                    if (!currentIsActive) {
+                    if (currentIsLocked || !currentIsActive) {
                         currentOnDisabledInteract()
                         return@awaitEachGesture
                     }
@@ -996,27 +1166,50 @@ private fun KaraokeRotaryKnob(
             )
         }
 
-        // Single clean percentage inside the center
-        Text(
-            text = "${value}%",
-            color = if (isActive) glowColor else Color(0xFF64748B),
-            fontSize = 14.sp,
-            fontWeight = FontWeight.ExtraBold,
-            textAlign = TextAlign.Center
-        )
+        // Single clean center medallion (Lock icon + percentage when PRO-locked)
+        if (isLocked) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Lock,
+                    contentDescription = "Locked",
+                    tint = proGold,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "PRO",
+                    color = proGold,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.Black,
+                    textAlign = TextAlign.Center
+                )
+            }
+        } else {
+            Text(
+                text = "${value}%",
+                color = if (isActive) glowColor else Color(0xFF64748B),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.ExtraBold,
+                textAlign = TextAlign.Center
+            )
+        }
     }
 }
 
 @Composable
 private fun KaraokeOnOffSwitch(
     checked: Boolean,
+    isLocked: Boolean = false,
+    proGold: Color = Color(0xFFFFD700),
     onCheckedChange: (Boolean) -> Unit,
     activeColor: Color,
     activeDeepColor: Color,
     modifier: Modifier = Modifier
 ) {
     val thumbOffset by animateFloatAsState(
-        targetValue = if (checked) 22f else 0f,
+        targetValue = if (checked && !isLocked) 22f else 0f,
         animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
         label = "karaoke_switch_thumb"
     )
@@ -1029,8 +1222,8 @@ private fun KaraokeOnOffSwitch(
             .clickable { onCheckedChange(!checked) }
     ) {
         Text(
-            text = if (checked) "ON" else "OFF",
-            color = if (checked) activeColor else Color(0xFF64748B),
+            text = if (isLocked) "PRO" else if (checked) "ON" else "OFF",
+            color = if (isLocked) proGold else if (checked) activeColor else Color(0xFF64748B),
             fontSize = 11.5.sp,
             fontWeight = FontWeight.ExtraBold,
             letterSpacing = 0.6.sp
@@ -1041,10 +1234,20 @@ private fun KaraokeOnOffSwitch(
                 .width(48.dp)
                 .height(26.dp)
                 .clip(RoundedCornerShape(13.dp))
-                .background(if (checked) activeColor.copy(alpha = 0.28f) else Color(0xFF0D111A))
+                .background(
+                    when {
+                        isLocked -> Color(0xFF1F1A10)
+                        checked -> activeColor.copy(alpha = 0.28f)
+                        else -> Color(0xFF0D111A)
+                    }
+                )
                 .border(
                     1.3.dp,
-                    if (checked) activeColor else Color(0xFF334155),
+                    when {
+                        isLocked -> proGold.copy(alpha = 0.65f)
+                        checked -> activeColor
+                        else -> Color(0xFF334155)
+                    },
                     RoundedCornerShape(13.dp)
                 )
                 .padding(horizontal = 3.dp),
@@ -1055,9 +1258,25 @@ private fun KaraokeOnOffSwitch(
                     .offset(x = thumbOffset.dp)
                     .size(20.dp)
                     .clip(CircleShape)
-                    .background(if (checked) activeColor else Color(0xFF64748B))
-                    .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape)
-            )
+                    .background(
+                        when {
+                            isLocked -> proGold.copy(alpha = 0.78f)
+                            checked -> activeColor
+                            else -> Color(0xFF64748B)
+                        }
+                    )
+                    .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                if (isLocked) {
+                    Icon(
+                        imageVector = Icons.Default.Lock,
+                        contentDescription = null,
+                        tint = Color.Black,
+                        modifier = Modifier.size(11.dp)
+                    )
+                }
+            }
         }
     }
 }

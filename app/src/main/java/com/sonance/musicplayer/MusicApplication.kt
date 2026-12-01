@@ -67,6 +67,12 @@ class MusicApplication : Application(), ImageLoaderFactory {
 
             try {
                 com.google.android.gms.ads.MobileAds.initialize(this@MusicApplication) { initStatus ->
+                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+                        try {
+                            com.google.android.gms.ads.MobileAds.setAppMuted(true)
+                            com.google.android.gms.ads.MobileAds.setAppVolume(0f)
+                        } catch (_: Throwable) {}
+                    }
                     _isAdsInitialized.value = true
                     Log.d("AdMob", "Google Mobile Ads initialized successfully: $initStatus")
                 }

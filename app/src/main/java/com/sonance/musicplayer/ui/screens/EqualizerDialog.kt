@@ -53,6 +53,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -388,18 +389,29 @@ fun EqualizerDialog(
         contentWindowInsets = { WindowInsets(0) },
         modifier = Modifier.testTag("equalizer_dialog")
     ) {
-        Column(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
                 .statusBarsPadding()
                 .navigationBarsPadding()
+        ) {
+            val isCompactWidth = maxWidth < 360.dp
+            val isCompactHeight = maxHeight < 700.dp
+            val faderHeight = if (isCompactHeight) 104.dp else 124.dp
+            val knobSize = if (isCompactWidth) 82.dp else 96.dp
+
+        Column(
+            modifier = Modifier
+                .widthIn(max = 620.dp)
+                .align(Alignment.Center)
+                .fillMaxWidth()
         ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f, fill = false)
                 .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp)
+                .padding(start = if (isCompactWidth) 12.dp else 16.dp, end = if (isCompactWidth) 12.dp else 16.dp, top = 10.dp, bottom = 10.dp)
         ) {
             // Drag handle pill
             Box(
@@ -479,7 +491,9 @@ fun EqualizerDialog(
                         color = Color.White,
                         fontSize = 15.5.sp,
                         fontWeight = FontWeight.Black,
-                        letterSpacing = 1.6.sp
+                        letterSpacing = 1.4.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
 
                     Spacer(modifier = Modifier.height(3.dp))
@@ -546,7 +560,9 @@ fun EqualizerDialog(
                         color = if (currentSettings.enabled) neonCyan else Color(0xFF94A3B8),
                         fontSize = 8.5.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 0.3.sp
+                        letterSpacing = 0.3.sp,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
 
@@ -632,7 +648,9 @@ fun EqualizerDialog(
                                 text = preset.displayName,
                                 color = if (isSelected) neonCyan else Color(0xFFCBD5E1),
                                 fontSize = 11.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -732,7 +750,9 @@ fun EqualizerDialog(
                             text = "Save preset",
                             color = neonCyan,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -751,7 +771,12 @@ fun EqualizerDialog(
                     color = Color(0xFF94A3B8),
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.7.sp
+                    letterSpacing = 0.6.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 8.dp)
                 )
 
                 Text(
@@ -759,6 +784,8 @@ fun EqualizerDialog(
                     color = neonCyan,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier
                         .clip(RoundedCornerShape(6.dp))
                         .clickable {
@@ -834,7 +861,6 @@ fun EqualizerDialog(
                     Spacer(modifier = Modifier.height(4.dp))
 
                     // Row 2: 10 Sliders + Smooth Frequency Response Curve Canvas Overlay
-                    val faderHeight = 124.dp
                     val thumbHeight = 13.dp
                     val curvePath = remember { Path() }
                     val fillPath = remember { Path() }
@@ -1011,6 +1037,7 @@ fun EqualizerDialog(
                     onDisabledInteraction = promptTurnOnEq,
                     accentColor = neonCyan,
                     enabled = currentSettings.enabled,
+                    knobSize = knobSize,
                     modifier = Modifier.testTag("knob_bass_boost")
                 )
 
@@ -1029,6 +1056,7 @@ fun EqualizerDialog(
                     onDisabledInteraction = promptTurnOnEq,
                     accentColor = neonCyan,
                     enabled = currentSettings.enabled,
+                    knobSize = knobSize,
                     modifier = Modifier.testTag("knob_3d_surround")
                 )
             }
@@ -1060,6 +1088,7 @@ fun EqualizerDialog(
             onOpenProUpgrade = onOpenProUpgrade,
             theme = theme
         )
+        }
         }
     }
 
@@ -1208,7 +1237,7 @@ private fun NeonGlowingEqFader(
             val h = size.height
             val centerX = w / 2f
             val thumbHPx = thumbHeight.toPx()
-            val thumbWPx = thumbWidth.toPx()
+            val thumbWPx = minOf(thumbWidth.toPx(), (w * 0.78f).coerceAtLeast(12.dp.toPx()))
             val travel = (h - thumbHPx).coerceAtLeast(1f)
 
             val fraction = ((animatedGain + 12f) / 24f).coerceIn(0f, 1f)
@@ -1295,10 +1324,10 @@ private fun MetallicStudioKnob(
     onValueChange: (Int) -> Unit,
     accentColor: Color,
     enabled: Boolean,
+    knobSize: Dp = 96.dp,
     onDisabledInteraction: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val knobSize = 96.dp
     val currentValue by rememberUpdatedState(value)
     val currentOnValueChange by rememberUpdatedState(onValueChange)
     val currentOnDisabled by rememberUpdatedState(onDisabledInteraction)
@@ -1489,14 +1518,19 @@ private fun MetallicStudioKnob(
             color = Color.White,
             fontSize = 11.5.sp,
             fontWeight = FontWeight.Black,
-            letterSpacing = 0.9.sp
+            letterSpacing = 0.9.sp,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
         )
 
         Text(
             text = if (value == 0) "OFF" else if (value >= 100) "MAX" else "$value%",
             color = if (value > 0 && enabled) accentColor else Color(0xFF94A3B8),
             fontSize = 11.sp,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }

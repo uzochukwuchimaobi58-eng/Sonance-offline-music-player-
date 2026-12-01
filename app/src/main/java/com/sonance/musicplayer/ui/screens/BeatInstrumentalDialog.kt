@@ -149,6 +149,12 @@ fun MusicBassDialog(
         }
     }
 
+    LaunchedEffect(isOpen) {
+        if (isOpen) {
+            playbackManager?.notifyStudioModalOpened()
+        }
+    }
+
     // Live real-time audio effects application (skip no-op initial emission)
     LaunchedEffect(
         isBassEnabled,
@@ -172,6 +178,7 @@ fun MusicBassDialog(
             soundBalanceRight = computedRightBalance
         )
         if (desired != currentBassSettings) {
+            pm.notifyStudioModalOpened()
             pm.applyMusicBass(desired)
         }
     }
@@ -221,9 +228,11 @@ fun MusicBassDialog(
 
                     Column(
                         modifier = Modifier
+                            .widthIn(max = 620.dp)
+                            .align(Alignment.Center)
                             .fillMaxWidth()
                             .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 18.dp, vertical = 10.dp)
+                            .padding(horizontal = if (maxWidth < 360.dp) 12.dp else 18.dp, vertical = 10.dp)
                     ) {
                     // Drag handle pill
                     Box(
@@ -337,7 +346,9 @@ fun MusicBassDialog(
                                     color = if (isBassEnabled) Color.White else Color(0xFF94A3B8),
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Black,
-                                    letterSpacing = 0.8.sp
+                                    letterSpacing = 0.8.sp,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
 
                                 Spacer(modifier = Modifier.height(6.dp))
@@ -408,7 +419,9 @@ fun MusicBassDialog(
                                     color = if (isVirtEnabled) Color.White else Color(0xFF94A3B8),
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Black,
-                                    letterSpacing = 0.7.sp
+                                    letterSpacing = 0.7.sp,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
 
                                 Spacer(modifier = Modifier.height(6.dp))
@@ -535,6 +548,9 @@ fun MusicBassDialog(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
@@ -543,7 +559,9 @@ fun MusicBassDialog(
                                         color = Color.White,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Black,
-                                        letterSpacing = 0.9.sp
+                                        letterSpacing = 0.8.sp,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                     val balanceLabel = when {
                                         !isBalanceEnabled -> "Centered"
@@ -555,7 +573,9 @@ fun MusicBassDialog(
                                         text = balanceLabel,
                                         color = if (isBalanceEnabled) balanceCyan else Color(0xFF64748B),
                                         fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
 
@@ -569,6 +589,8 @@ fun MusicBassDialog(
                                             color = balanceCyan,
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false,
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(8.dp))
                                                 .clickable {

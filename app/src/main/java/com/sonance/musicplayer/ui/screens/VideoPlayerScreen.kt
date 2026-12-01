@@ -116,18 +116,9 @@ fun VideoPlayerScreen(
     var showSortMenu by remember { mutableStateOf(false) }
     var showHeaderToolsMenu by remember { mutableStateOf(false) }
 
-    // Interstitial ad states for Video Tools
-    var showInterstitialAd by remember { mutableStateOf(false) }
-    var interstitialPendingAction by remember { mutableStateOf<(() -> Unit)?>(null) }
-
-    fun runWithInterstitial(action: () -> Unit) {
-        if (com.sonance.musicplayer.ui.components.InterstitialAdController.shouldTriggerInterstitial(isPro, admobEnabled)) {
-            com.sonance.musicplayer.ui.components.InterstitialAdController.recordAdImpression()
-            interstitialPendingAction = action
-            showInterstitialAd = true
-        } else {
-            action()
-        }
+    // Interstitial ads disabled per user preference
+    fun runDirect(action: () -> Unit) {
+        action()
     }
 
     // Playback and UI states
@@ -161,6 +152,8 @@ fun VideoPlayerScreen(
     }
 
     var hasSelectedVideo by remember { mutableStateOf(false) }
+    var pendingAutoPlayUri by remember { mutableStateOf<Uri?>(null) }
+    val latestVideos by rememberUpdatedState(videos)
 
     // Single persistent ExoPlayer instance with proper audio attributes and focus handling
     val exoPlayer = remember {
@@ -183,11 +176,26 @@ fun VideoPlayerScreen(
         } else null
     }
 
+    // Switch video cleanly using native ExoPlayer seek
+    fun playVideoAtIndex(index: Int) {
+        val currentList = latestVideos
+        if (currentList.isEmpty()) return
+        val targetIdx = index.coerceIn(0, currentList.size - 1)
+        activeVideoIndex = targetIdx
+        hasSelectedVideo = true
+        onPauseMusic()
+        exoPlayer.seekTo(targetIdx, 0L)
+        exoPlayer.play()
+    }
+
     // Load full video playlist into ExoPlayer to ensure instant, seamless next/previous transitions
     LaunchedEffect(videos) {
         if (videos.isNotEmpty()) {
-            val validIndex = activeVideoIndex.coerceIn(0, videos.size - 1)
-            val currentPos = exoPlayer.currentPosition
+            val pendingIdx = pendingAutoPlayUri?.let { targetUri ->
+                videos.indexOfFirst { it.uri == targetUri }
+            } ?: -1
+            val validIndex = if (pendingIdx >= 0) pendingIdx else activeVideoIndex.coerceIn(0, videos.size - 1)
+            val currentPos = if (pendingIdx >= 0) 0L else exoPlayer.currentPosition
             val wasPlaying = exoPlayer.isPlaying
 
             val mediaItems = videos.map { v ->
@@ -198,36 +206,35 @@ fun VideoPlayerScreen(
             }
             exoPlayer.setMediaItems(mediaItems, validIndex, currentPos)
             exoPlayer.prepare()
-            if (hasSelectedVideo && wasPlaying) exoPlayer.play()
+            if (pendingIdx >= 0) {
+                pendingAutoPlayUri = null
+                activeVideoIndex = validIndex
+                hasSelectedVideo = true
+                onPauseMusic()
+                exoPlayer.play()
+            } else if (hasSelectedVideo && wasPlaying) {
+                exoPlayer.play()
+            }
         }
     }
 
-    // Switch video cleanly using native ExoPlayer seek
-    fun playVideoAtIndex(index: Int) {
-        if (videos.isEmpty()) return
-        val targetIdx = index.coerceIn(0, videos.size - 1)
-        activeVideoIndex = targetIdx
-        hasSelectedVideo = true
-        onPauseMusic()
-        exoPlayer.seekTo(targetIdx, 0L)
-        exoPlayer.play()
-    }
-
     fun playNextVideo() {
-        if (videos.isEmpty()) return
-        val nextIdx = (activeVideoIndex + 1) % videos.size
+        val currentList = latestVideos
+        if (currentList.isEmpty()) return
+        val nextIdx = (activeVideoIndex + 1) % currentList.size
         playVideoAtIndex(nextIdx)
-        showToastBadge("Next: ${videos[nextIdx].title}")
+        showToastBadge("Next: ${currentList[nextIdx].title}")
     }
 
     fun playPreviousVideo() {
-        if (videos.isEmpty()) return
+        val currentList = latestVideos
+        if (currentList.isEmpty()) return
         if (exoPlayer.currentPosition > 3000L) {
             exoPlayer.seekTo(0L)
         } else {
-            val prevIdx = if (activeVideoIndex > 0) activeVideoIndex - 1 else videos.size - 1
+            val prevIdx = if (activeVideoIndex > 0) activeVideoIndex - 1 else currentList.size - 1
             playVideoAtIndex(prevIdx)
-            showToastBadge("Prev: ${videos[prevIdx].title}")
+            showToastBadge("Prev: ${currentList[prevIdx].title}")
         }
     }
 
@@ -308,7 +315,7 @@ fun VideoPlayerScreen(
         }
     }
 
-    // Google Play compliant zero-permission system Video Picker
+    // Google Play compliant zero-permission Android Video Picker
     val videoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia()
     ) { uris: List<Uri> ->
@@ -324,9 +331,32 @@ fun VideoPlayerScreen(
                         Log.w("VideoPlayerScreen", "Persistable permission notice", e)
                     }
                 }
+                pendingAutoPlayUri = uris.first()
                 videoRepo.addCustomVideos(uris)
-                delay(200)
-                playVideoAtIndex(0)
+                showToastBadge("Added ${uris.size} video${if (uris.size > 1) "s" else ""}")
+            }
+        }
+    }
+
+    // SAF Document Video Picker (persistent across reboots for any local video folder/file)
+    val videoDocumentPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
+            scope.launch {
+                uris.forEach { uri ->
+                    try {
+                        context.contentResolver.takePersistableUriPermission(
+                            uri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    } catch (e: Exception) {
+                        Log.w("VideoPlayerScreen", "Persistable document permission notice", e)
+                    }
+                }
+                pendingAutoPlayUri = uris.first()
+                videoRepo.addCustomVideos(uris)
+                showToastBadge("Added ${uris.size} video${if (uris.size > 1) "s" else ""}")
             }
         }
     }
@@ -1010,6 +1040,25 @@ fun VideoPlayerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
+                        // 0. Quick Android Video Picker button (Always visible in portrait header)
+                        IconButton(
+                            onClick = {
+                                videoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                )
+                            },
+                            modifier = Modifier
+                                .size(40.dp)
+                                .testTag("btn_video_android_picker")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = "Select videos using Android Picker",
+                                tint = theme.accentColor,
+                                modifier = Modifier.size(23.dp)
+                            )
+                        }
+
                         // 1. Floating / PiP Video Toggle or Video Import
                         IconButton(
                             onClick = {
@@ -1151,21 +1200,29 @@ fun VideoPlayerScreen(
                                 modifier = Modifier.background(Color(0xFF161922))
                             ) {
                                 DropdownMenuItem(
-                                    text = { Text("Allow Video Folder (Auto-List)", color = Color.White) },
-                                    leadingIcon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null, tint = theme.accentColor) },
-                                    onClick = {
-                                        showHeaderToolsMenu = false
-                                        videoFolderLauncher.launch(null)
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Import Videos", color = Color.White) },
-                                    leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, tint = theme.accentColor) },
+                                    text = { Text("Select Videos (Android Picker)", color = Color.White) },
+                                    leadingIcon = { Icon(Icons.Default.VideoLibrary, contentDescription = null, tint = theme.accentColor) },
                                     onClick = {
                                         showHeaderToolsMenu = false
                                         videoPickerLauncher.launch(
                                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
                                         )
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Browse Video Files", color = Color.White) },
+                                    leadingIcon = { Icon(Icons.Default.Add, contentDescription = null, tint = theme.accentColor) },
+                                    onClick = {
+                                        showHeaderToolsMenu = false
+                                        videoDocumentPickerLauncher.launch(arrayOf("video/*"))
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Allow Video Folder (Auto-List)", color = Color.White) },
+                                    leadingIcon = { Icon(Icons.Default.CreateNewFolder, contentDescription = null, tint = theme.accentColor) },
+                                    onClick = {
+                                        showHeaderToolsMenu = false
+                                        videoFolderLauncher.launch(null)
                                     }
                                 )
                                 DropdownMenuItem(
@@ -1185,7 +1242,7 @@ fun VideoPlayerScreen(
                                     onClick = {
                                         showHeaderToolsMenu = false
                                         val target = activeVideo ?: filteredVideos.firstOrNull()
-                                        if (target != null) runWithInterstitial { trimmingVideo = target }
+                                        if (target != null) runDirect { trimmingVideo = target }
                                     }
                                 )
                                 DropdownMenuItem(
@@ -1193,7 +1250,7 @@ fun VideoPlayerScreen(
                                     leadingIcon = { Icon(Icons.Default.Transform, contentDescription = null, tint = Color(0xFFA855F7)) },
                                     onClick = {
                                         showHeaderToolsMenu = false
-                                        runWithInterstitial {
+                                        runDirect {
                                             convertingVideo = activeVideo ?: filteredVideos.firstOrNull()
                                             isConverterOpen = true
                                         }
@@ -1443,7 +1500,7 @@ fun VideoPlayerScreen(
                                 text = when {
                                     externalSearchQuery.isNotEmpty() -> "No matching videos"
                                     isScanning -> "Scanning Device Videos..."
-                                    else -> "No Videos Found"
+                                    else -> "Select Videos to Watch"
                                 },
                                 color = Color.White,
                                 fontSize = 17.sp,
@@ -1455,9 +1512,7 @@ fun VideoPlayerScreen(
                                 text = when {
                                     externalSearchQuery.isNotEmpty() -> "No videos match '$externalSearchQuery'"
                                     isScanning -> "Searching device storage for offline videos."
-                                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ->
-                                        "Allow a video folder (such as Movies or Download) once to auto-display all videos on every launch, or pick videos directly."
-                                    else -> "Scan your device storage or pick video files."
+                                    else -> "Use the Android Video Picker to select videos or choose a video folder without broad storage permissions."
                                 },
                                 color = Color.White.copy(alpha = 0.72f),
                                 fontSize = 13.sp,
@@ -1470,48 +1525,49 @@ fun VideoPlayerScreen(
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Button(
-                                        onClick = { videoFolderLauncher.launch(null) },
+                                        onClick = {
+                                            videoPickerLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                            )
+                                        },
                                         colors = ButtonDefaults.buttonColors(containerColor = theme.accentColor),
                                         shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.testTag("btn_empty_allow_video_folder")
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("btn_empty_import_videos")
                                     ) {
-                                        Icon(Icons.Default.CreateNewFolder, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Default.VideoLibrary, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Allow Video Folder", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        Text("Select Videos", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                                     }
 
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         OutlinedButton(
-                                            onClick = {
-                                                scope.launch {
-                                                    videoRepo.scanDeviceVideos()
-                                                    showToastBadge("Scanned: ${videos.size} videos found")
-                                                }
-                                            },
+                                            onClick = { videoDocumentPickerLauncher.launch(arrayOf("video/*")) },
                                             shape = RoundedCornerShape(12.dp),
                                             border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
                                             colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                                            modifier = Modifier.testTag("btn_empty_rescan_videos")
-                                        ) {
-                                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Scan Device", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                        }
-
-                                        OutlinedButton(
-                                            onClick = {
-                                                videoPickerLauncher.launch(
-                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                                                )
-                                            },
-                                            shape = RoundedCornerShape(12.dp),
-                                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
-                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                                            modifier = Modifier.testTag("btn_empty_import_videos")
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("btn_empty_browse_video_files")
                                         ) {
                                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                             Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Select Videos", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                            Text("Browse Files", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                        }
+
+                                        OutlinedButton(
+                                            onClick = { videoFolderLauncher.launch(null) },
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("btn_empty_allow_video_folder")
+                                        ) {
+                                            Icon(Icons.Default.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Select Folder", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                         }
                                     }
                                 }
@@ -1589,24 +1645,6 @@ fun VideoPlayerScreen(
                 }
             )
         }
-
-        com.sonance.musicplayer.ui.components.InterstitialAdDialog(
-            isOpen = showInterstitialAd,
-            onDismiss = {
-                showInterstitialAd = false
-                val pending = interstitialPendingAction
-                interstitialPendingAction = null
-                pending?.invoke()
-            },
-            onOpenPro = {
-                showInterstitialAd = false
-                val pending = interstitialPendingAction
-                interstitialPendingAction = null
-                pending?.invoke()
-                onOpenProUpgrade()
-            },
-            theme = theme
-        )
     }
 }
 

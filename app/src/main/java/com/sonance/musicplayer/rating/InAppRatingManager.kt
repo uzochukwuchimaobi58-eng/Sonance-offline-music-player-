@@ -126,6 +126,76 @@ class InAppRatingManager private constructor(private val context: Context) {
     }
 
     /**
+     * Automatically launch Google Play In-App Review flow after the user plays 1–2 music tracks,
+     * without leaving the app if Play Review is unavailable in the current environment.
+     */
+    fun launchInAppReviewOnly(activity: Activity, onCompleted: (() -> Unit)? = null) {
+        if (activity.isFinishing || activity.isDestroyed) {
+            onCompleted?.invoke()
+            return
+        }
+        val cached = preloadedReviewInfo
+        if (cached != null) {
+            try {
+                val flow = reviewManager.launchReviewFlow(activity, cached)
+                flow.addOnCompleteListener {
+                    preloadedReviewInfo = null
+                    preloadReviewInfo()
+                    onCompleted?.invoke()
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "Auto In-App Review launch skipped: ${t.message}")
+                onCompleted?.invoke()
+            }
+        } else {
+            try {
+                reviewManager.requestReviewFlow().addOnCompleteListener { task ->
+                    if (task.isSuccessful && !activity.isFinishing && !activity.isDestroyed) {
+                        val info = task.result
+                        try {
+                            reviewManager.launchReviewFlow(activity, info).addOnCompleteListener {
+                                onCompleted?.invoke()
+                            }
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "Auto In-App Review flow error: ${t.message}")
+                            onCompleted?.invoke()
+                        }
+                    } else {
+                        Log.d(TAG, "Google Play In-App Review unavailable for this session")
+                        onCompleted?.invoke()
+                    }
+                }
+            } catch (t: Throwable) {
+                Log.w(TAG, "Auto requestReviewFlow skipped: ${t.message}")
+                onCompleted?.invoke()
+            }
+        }
+    }
+
+    /**
+     * Called when user plays a track. After 2 music tracks played (1–2 songs), launches
+     * Google Play's native In-App Review sheet once without leaving the app.
+     */
+    fun onMusicTrackPlayedForReview(activity: Activity) {
+        val prefs = getPrefs()
+        val updatedCount = prefs.getInt(KEY_SONGS_PLAYED_FOR_REVIEW, 0) + 1
+        prefs.edit().putInt(KEY_SONGS_PLAYED_FOR_REVIEW, updatedCount).apply()
+
+        if (hasRated()) return
+        if (prefs.getBoolean(KEY_AUTO_REVIEW_TRIGGERED, false)) return
+        val now = System.currentTimeMillis()
+        if (now - getLastPromptTime() < THIRTY_DAYS_MS) return
+
+        if (updatedCount >= 2) {
+            prefs.edit()
+                .putBoolean(KEY_AUTO_REVIEW_TRIGGERED, true)
+                .putLong(KEY_LAST_PROMPT_TIME, now)
+                .apply()
+            launchInAppReviewOnly(activity)
+        }
+    }
+
+    /**
      * Checks if the rating dialog is eligible to be shown.
      * Rules:
      * 1. Never auto-prompt if user already rated.
@@ -168,6 +238,8 @@ class InAppRatingManager private constructor(private val context: Context) {
         private const val KEY_HAS_RATED = "has_rated"
         private const val KEY_LAST_PROMPT_TIME = "last_prompt_time"
         private const val KEY_STUDIO_EXIT_COUNT = "studio_exit_count"
+        private const val KEY_SONGS_PLAYED_FOR_REVIEW = "songs_played_for_review"
+        private const val KEY_AUTO_REVIEW_TRIGGERED = "auto_review_triggered_v1"
 
         // 30 Days in milliseconds (~1 month throttle to prevent annoying the user)
         const val THIRTY_DAYS_MS = 30L * 24L * 60L * 60L * 1000L

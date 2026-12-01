@@ -140,6 +140,18 @@ class PlaybackManager(
     @Volatile private var lastDpRatio: Float? = null
     @Volatile private var lastEqEnabled: Boolean? = null
     @Volatile private var lastEqBands: List<Short>? = null
+    @Volatile private var lastAppliedEffectiveVol: Float? = null
+    @Volatile private var lastAppliedBalanceEnabled: Boolean? = null
+    @Volatile private var lastAppliedBalanceLeft: Float? = null
+    @Volatile private var lastAppliedBalanceRight: Float? = null
+    @Volatile private var isAppInForeground: Boolean = true
+    @Volatile private var lastInternalAdActivityMs: Long = 0L
+    @Volatile private var lastStudioModalOpenMs: Long = 0L
+    @Volatile private var isAnyStudioModalOpen: Boolean = false
+    @Volatile private var isRewardedAdShowing: Boolean = false
+    @Volatile private var rewardedAdShownStartMs: Long = 0L
+    @Volatile private var lastErrorRecoveryTrackId: String? = null
+    @Volatile private var lastErrorRecoveryTimeMs: Long = 0L
 
     private var sensorManager: SensorManager? = null
     private var shakeListener: SensorEventListener? = null
@@ -166,69 +178,351 @@ class PlaybackManager(
     private val audioPrefs by lazy { context.getSharedPreferences("sonance_audio_effects", Context.MODE_PRIVATE) }
     private val audioManager by lazy { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
     private var audioFocusRequest: AudioFocusRequest? = null
-    private var pausedDueToTransientLoss = false
+    @Volatile private var pausedDueToTransientLoss = false
+    @Volatile private var pausedDueToCall = false
+    @Volatile private var wasCallActiveObserved = false
+    @Volatile private var lastPausedByFocusLossTimeMs = 0L
+    @Volatile private var lastCallBlockedToastMs = 0L
+    private var pendingCallResumeJob: Job? = null
+    private var callMonitorJob: Job? = null
+    private var audioPlaybackCallback: AudioManager.AudioPlaybackCallback? = null
+    private var audioModeChangedListener: Any? = null
 
     private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         handleAudioFocusChange(focusChange)
+    }
+
+    fun setAppForeground(inForeground: Boolean) {
+        isAppInForeground = inForeground
+    }
+
+    fun setStudioModalOpen(open: Boolean) {
+        isAnyStudioModalOpen = open
+        if (open) {
+            notifyStudioModalOpened()
+        }
+    }
+
+    fun markInternalAdActivity() {
+        lastInternalAdActivityMs = android.os.SystemClock.elapsedRealtime()
+    }
+
+    fun setRewardedAdShowing(showing: Boolean) {
+        isRewardedAdShowing = showing
+        val now = android.os.SystemClock.elapsedRealtime()
+        lastInternalAdActivityMs = now
+        if (showing) {
+            rewardedAdShownStartMs = now
+        } else {
+            rewardedAdShownStartMs = 0L
+            if (_isPlaying.value && !isCallInProgress() && !pausedDueToCall && !pausedDueToTransientLoss) {
+                playerScope.launch {
+                    val mp = mediaPlayer ?: return@launch
+                    val mpPlaying = try { mp.isPlaying } catch (_: Throwable) { false }
+                    if (!mpPlaying && _isPlaying.value && !isCallInProgress()) {
+                        requestAudioFocusWithResult()
+                        try {
+                            applyVolumeInternal(mp, _volume.value, force = true)
+                            mp.start()
+                        } catch (_: Throwable) {}
+                    }
+                }
+            }
+        }
+    }
+
+    fun notifyStudioModalOpened() {
+        if (isCallInProgress() || pausedDueToCall || pausedDueToTransientLoss) return
+        lastStudioModalOpenMs = android.os.SystemClock.elapsedRealtime()
+        if (_isPlaying.value) {
+            playerScope.launch {
+                if (isCallInProgress() || pausedDueToCall || pausedDueToTransientLoss) return@launch
+                val mp = mediaPlayer ?: return@launch
+                val mpPlaying = try { mp.isPlaying } catch (_: Throwable) { false }
+                if (!mpPlaying && _isPlaying.value && !pausedDueToTransientLoss && !pausedDueToCall && !isCallInProgress()) {
+                    if (requestAudioFocusWithResult() == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                        try {
+                            applyVolumeInternal(mp, _volume.value, force = true)
+                            mp.start()
+                        } catch (_: Throwable) {}
+                    }
+                }
+            }
+        }
+    }
+
+    fun isCallInProgress(): Boolean {
+        val mode = try {
+            audioManager.mode
+        } catch (_: Throwable) {
+            AudioManager.MODE_NORMAL
+        }
+        val isCallMode = mode == AudioManager.MODE_RINGTONE ||
+            mode == AudioManager.MODE_IN_CALL ||
+            mode == AudioManager.MODE_IN_COMMUNICATION ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && mode == AudioManager.MODE_CALL_SCREENING) ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && (
+                mode == AudioManager.MODE_CALL_REDIRECT ||
+                mode == AudioManager.MODE_COMMUNICATION_REDIRECT
+            ))
+        if (isCallMode) return true
+
+        val hasCallAudioPlayback = try {
+            audioManager.activePlaybackConfigurations.any { cfg ->
+                val usage = cfg.audioAttributes?.usage
+                usage == AudioAttributes.USAGE_VOICE_COMMUNICATION ||
+                    usage == AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING ||
+                    usage == AudioAttributes.USAGE_NOTIFICATION_RINGTONE
+            }
+        } catch (_: Throwable) {
+            false
+        }
+        return hasCallAudioPlayback
+    }
+
+    private fun showCallBlockedToast() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - lastCallBlockedToastMs < 2000L) return
+        lastCallBlockedToastMs = now
+        Handler(Looper.getMainLooper()).post {
+            android.widget.Toast.makeText(
+                context,
+                "Music paused until call ends",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    private fun setupCallStateMonitors() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && audioModeChangedListener == null) {
+            try {
+                val listener = AudioManager.OnModeChangedListener { _ ->
+                    checkCallStateAndSyncPlayback()
+                }
+                audioManager.addOnModeChangedListener(ContextCompat.getMainExecutor(context), listener)
+                audioModeChangedListener = listener
+            } catch (t: Throwable) {
+                Log.w(tag, "OnModeChangedListener setup skipped: ${t.message}")
+            }
+        }
+
+        if (audioPlaybackCallback == null) {
+            try {
+                val cb = object : AudioManager.AudioPlaybackCallback() {
+                    override fun onPlaybackConfigChanged(configs: MutableList<android.media.AudioPlaybackConfiguration>?) {
+                        super.onPlaybackConfigChanged(configs)
+                        val callConfigActive = configs?.any { cfg ->
+                            val usage = cfg.audioAttributes?.usage
+                            usage == AudioAttributes.USAGE_VOICE_COMMUNICATION ||
+                                usage == AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING ||
+                                usage == AudioAttributes.USAGE_NOTIFICATION_RINGTONE
+                        } == true
+                        if (callConfigActive || wasCallActiveObserved || pausedDueToCall) {
+                            checkCallStateAndSyncPlayback()
+                        }
+                    }
+                }
+                audioManager.registerAudioPlaybackCallback(cb, Handler(Looper.getMainLooper()))
+                audioPlaybackCallback = cb
+            } catch (t: Throwable) {
+                Log.w(tag, "AudioPlaybackCallback setup skipped: ${t.message}")
+            }
+        }
+
+        callMonitorJob?.cancel()
+        callMonitorJob = playerScope.launch {
+            while (isActive) {
+                if (mediaPlayer != null || _isPlaying.value || pausedDueToCall || pausedDueToTransientLoss || lastPausedByFocusLossTimeMs > 0L) {
+                    checkCallStateAndSyncPlayback()
+                }
+                delay(350L)
+            }
+        }
+    }
+
+    private fun checkCallStateAndSyncPlayback() {
+        val callActive = isCallInProgress()
+        val now = android.os.SystemClock.elapsedRealtime()
+
+        if (callActive) {
+            wasCallActiveObserved = true
+            pendingCallResumeJob?.cancel()
+            pendingCallResumeJob = null
+
+            // Upgrade recent AUDIOFOCUS_LOSS pause (e.g. dialer grabbing focus right before mode switches)
+            if (!_isPlaying.value && !pausedDueToCall && lastPausedByFocusLossTimeMs > 0L && (now - lastPausedByFocusLossTimeMs) <= 2500L) {
+                pausedDueToCall = true
+                pausedDueToTransientLoss = true
+                lastPausedByFocusLossTimeMs = 0L
+            }
+
+            val mp = mediaPlayer
+            val mpActuallyPlaying = try { mp?.isPlaying == true } catch (_: Throwable) { false }
+            if (_isPlaying.value || mpActuallyPlaying) {
+                Log.i(tag, "Incoming/outgoing/active phone call detected; pausing music at ${_currentPositionMs.value}ms.")
+                pausedDueToCall = true
+                pausedDueToTransientLoss = true
+                pause(fromTransientLoss = true, fromCall = true)
+            }
+        } else if (wasCallActiveObserved) {
+            wasCallActiveObserved = false
+            if (pausedDueToCall || pausedDueToTransientLoss) {
+                scheduleResumeAfterCallEnds(delayMs = 600L)
+            }
+        }
+    }
+
+    private fun scheduleResumeAfterCallEnds(delayMs: Long = 600L) {
+        pendingCallResumeJob?.cancel()
+        pendingCallResumeJob = playerScope.launch {
+            delay(delayMs)
+            if (isCallInProgress()) {
+                wasCallActiveObserved = true
+                return@launch
+            }
+            if (pausedDueToCall || pausedDueToTransientLoss) {
+                Log.i(tag, "Phone call finished; resuming playback at ${_currentPositionMs.value}ms.")
+                pausedDueToCall = false
+                pausedDueToTransientLoss = false
+                lastPausedByFocusLossTimeMs = 0L
+                resume(fromCallAutoResume = true)
+            }
+        }
+    }
+
+    private fun isInternalAdOrModalFocusHijack(): Boolean {
+        if (isCallInProgress()) return false
+        val videoPlaying = com.sonance.musicplayer.video.GlobalVideoManager.peekInstance()?.isPlaying?.value == true
+        if (videoPlaying) return false
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (isRewardedAdShowing) {
+            if ((now - rewardedAdShownStartMs) <= 180_000L) {
+                return true
+            } else {
+                isRewardedAdShowing = false
+            }
+        }
+        if (!isAppInForeground) return false
+        if (isAnyStudioModalOpen) return true
+        return (now - lastInternalAdActivityMs) <= 6000L || (now - lastStudioModalOpenMs) <= 6000L
+    }
+
+    private fun reclaimPlaybackDuringMutedAd() {
+        if (isCallInProgress() || pausedDueToCall) return
+        requestAudioFocusWithResult()
+        playerScope.launch {
+            delay(80L)
+            val mp = mediaPlayer ?: return@launch
+            val mpPlaying = try { mp.isPlaying } catch (_: Throwable) { false }
+            if (!mpPlaying && _isPlaying.value && !isCallInProgress() && !pausedDueToCall) {
+                try {
+                    applyVolumeInternal(mp, _volume.value, force = true)
+                    mp.start()
+                } catch (_: Throwable) {}
+            } else if (mpPlaying) {
+                try {
+                    applyVolumeInternal(mp, _volume.value, force = true)
+                } catch (_: Throwable) {}
+            }
+        }
     }
 
     private fun handleAudioFocusChange(focusChange: Int) {
         when (focusChange) {
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                // Incoming or outgoing phone call, or system priority sound
-                if (_isPlaying.value) {
-                    Log.i(tag, "Audio focus lost transiently (e.g. phone call). Auto-pausing playback.")
+                val callNow = isCallInProgress()
+                if (!callNow && isInternalAdOrModalFocusHijack() && _isPlaying.value) {
+                    reclaimPlaybackDuringMutedAd()
+                    Log.i(tag, "Ignored transient focus ping during in-app ad/studio modal load.")
+                    return
+                }
+                if (_isPlaying.value || playJob?.isActive == true) {
+                    Log.i(tag, "Audio focus lost transiently (callActive=$callNow). Auto-pausing playback.")
                     pausedDueToTransientLoss = true
-                    pause(fromTransientLoss = true)
+                    if (callNow) {
+                        pausedDueToCall = true
+                        wasCallActiveObserved = true
+                    } else {
+                        lastPausedByFocusLossTimeMs = android.os.SystemClock.elapsedRealtime()
+                    }
+                    pause(fromTransientLoss = true, fromCall = callNow)
                 }
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
-                // Phone call finished: resume playback right where it stopped
-                if (pausedDueToTransientLoss) {
-                    Log.i(tag, "Audio focus regained after phone call ended. Auto-resuming playback.")
+                if (isCallInProgress()) {
+                    wasCallActiveObserved = true
+                    return
+                }
+                if (pausedDueToCall) {
+                    scheduleResumeAfterCallEnds(delayMs = 350L)
+                } else if (pausedDueToTransientLoss) {
+                    Log.i(tag, "Audio focus regained after interruption. Auto-resuming playback.")
                     pausedDueToTransientLoss = false
-                    resume()
+                    lastPausedByFocusLossTimeMs = 0L
+                    resume(fromCallAutoResume = true)
                 } else {
                     try {
-                        mediaPlayer?.setVolume(_volume.value, _volume.value)
+                        mediaPlayer?.let { applyVolumeInternal(it, _volume.value, force = true) }
                     } catch (_: Exception) {}
                 }
             }
             AudioManager.AUDIOFOCUS_LOSS -> {
-                Log.i(tag, "Audio focus lost permanently. Pausing playback.")
-                pausedDueToTransientLoss = false
-                pause(fromTransientLoss = false)
+                val callNow = isCallInProgress()
+                if (!callNow && isInternalAdOrModalFocusHijack() && _isPlaying.value) {
+                    reclaimPlaybackDuringMutedAd()
+                    Log.i(tag, "Ignored in-app AdMob/modal audio focus steal while music is active; reclaiming focus.")
+                    return
+                }
+                val wasActive = _isPlaying.value || playJob?.isActive == true
+                Log.i(tag, "Audio focus lost (callActive=$callNow, wasActive=$wasActive). Pausing playback.")
+                if (callNow && wasActive) {
+                    pausedDueToCall = true
+                    pausedDueToTransientLoss = true
+                    wasCallActiveObserved = true
+                    pause(fromTransientLoss = true, fromCall = true)
+                } else {
+                    if (wasActive) {
+                        lastPausedByFocusLossTimeMs = android.os.SystemClock.elapsedRealtime()
+                    }
+                    pausedDueToCall = false
+                    pausedDueToTransientLoss = false
+                    pause(fromTransientLoss = false, fromCall = false)
+                }
             }
         }
     }
 
-    private fun requestAudioFocus(): Boolean {
+    private fun requestAudioFocusWithResult(): Int {
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 val playbackAttributes = AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
                     .build()
-                val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+                val request = audioFocusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                     .setAudioAttributes(playbackAttributes)
                     .setAcceptsDelayedFocusGain(true)
                     .setOnAudioFocusChangeListener(audioFocusChangeListener, Handler(Looper.getMainLooper()))
                     .build()
-                audioFocusRequest = request
-                audioManager.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+                    .also { audioFocusRequest = it }
+                audioManager.requestAudioFocus(request)
             } else {
                 @Suppress("DEPRECATION")
                 audioManager.requestAudioFocus(
                     audioFocusChangeListener,
                     AudioManager.STREAM_MUSIC,
                     AudioManager.AUDIOFOCUS_GAIN
-                ) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+                )
             }
         } catch (e: Exception) {
             Log.w(tag, "Error requesting audio focus", e)
-            true
+            AudioManager.AUDIOFOCUS_REQUEST_GRANTED
         }
+    }
+
+    private fun requestAudioFocus(): Boolean {
+        return requestAudioFocusWithResult() == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
     }
 
     private fun abandonAudioFocus() {
@@ -295,6 +589,7 @@ class PlaybackManager(
                 karaokeHighAir = savedHighAir
 
                 setupHeadsetReceiver()
+                setupCallStateMonitors()
             } catch (t: Throwable) {
                 Log.w(tag, "Init warning: ${t.message}")
             }
@@ -437,6 +732,11 @@ class PlaybackManager(
 
     fun setQueue(newQueue: List<Track>, startIndex: Int = 0) {
         if (newQueue.isEmpty()) return
+        if (isCallInProgress()) {
+            Log.i(tag, "Blocked setQueue while call is active.")
+            showCallBlockedToast()
+            return
+        }
         _queue.value = newQueue
         val safeIndex = startIndex.coerceIn(0, newQueue.size - 1)
         _queueIndex.value = safeIndex
@@ -472,6 +772,11 @@ class PlaybackManager(
     fun toggleKaraokeMode() = toggleKaraoke()
 
     fun playTrack(track: Track, newQueue: List<Track>? = null, startPositionMs: Long = 0L) {
+        if (isCallInProgress()) {
+            Log.i(tag, "Blocked playTrack(${track.title}) while call is active.")
+            showCallBlockedToast()
+            return
+        }
         if (newQueue != null && newQueue.isNotEmpty()) {
             _queue.value = newQueue
             val idx = newQueue.indexOfFirst { it.id == track.id }
@@ -616,25 +921,55 @@ class PlaybackManager(
                             val sessionId = try { preparedPlayer.audioSessionId } catch (_: Throwable) { 0 }
                             attachAudioEffects(sessionId)
 
-                            requestAudioFocus()
+                            val updatedTrack = track.copy(
+                                duration = if (safeDuration > 0L) safeDuration / 1000L else track.duration,
+                                lastPlayed = System.currentTimeMillis()
+                            )
+                            _currentTrack.value = updatedTrack
+
+                            if (isCallInProgress()) {
+                                Log.i(tag, "Call became active before track prepared; holding ${track.title} paused.")
+                                pausedDueToCall = true
+                                pausedDueToTransientLoss = true
+                                wasCallActiveObserved = true
+                                _isPlaying.value = false
+                                notificationManager.updateNotification(updatedTrack, false, if (startPositionMs > 0L) startPositionMs else 0L, safeDuration)
+                                return@launch
+                            }
+
+                            val focusResult = requestAudioFocusWithResult()
+                            if (focusResult != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                                Log.i(tag, "Audio focus not granted on prepare (res=$focusResult); keeping track paused.")
+                                if (focusResult == AudioManager.AUDIOFOCUS_REQUEST_DELAYED) {
+                                    pausedDueToTransientLoss = true
+                                    if (isCallInProgress()) {
+                                        pausedDueToCall = true
+                                        wasCallActiveObserved = true
+                                    }
+                                } else {
+                                    abandonAudioFocus()
+                                }
+                                _isPlaying.value = false
+                                notificationManager.updateNotification(updatedTrack, false, if (startPositionMs > 0L) startPositionMs else 0L, safeDuration)
+                                return@launch
+                            }
+
+                            pausedDueToCall = false
+                            pausedDueToTransientLoss = false
+                            lastPausedByFocusLossTimeMs = 0L
                             preparedPlayer.start()
                             _isPlaying.value = true
 
                             // Brief settle & smooth ramp so DSP engage never clicks or pops on next track
                             delay(25L)
                             if (mediaPlayer === preparedPlayer) {
-                                applyVolumeInternal(preparedPlayer, _volume.value * 0.35f)
+                                applyVolumeInternal(preparedPlayer, _volume.value * 0.35f, force = true)
                                 delay(20L)
                             }
                             if (mediaPlayer === preparedPlayer) {
-                                applyVolumeInternal(preparedPlayer, _volume.value)
+                                applyVolumeInternal(preparedPlayer, _volume.value, force = true)
                             }
 
-                            val updatedTrack = track.copy(
-                                duration = if (safeDuration > 0L) safeDuration / 1000L else track.duration,
-                                lastPlayed = System.currentTimeMillis()
-                            )
-                            _currentTrack.value = updatedTrack
                             notificationManager.updateNotification(updatedTrack, true, if (startPositionMs > 0L) startPositionMs else 0L, safeDuration)
                         } catch (t: Throwable) {
                             Log.e(tag, "Error starting prepared player for ${track.title}", t)
@@ -652,7 +987,19 @@ class PlaybackManager(
                 mp.setOnErrorListener { erroredPlayer, what, extra ->
                     Log.e(tag, "MediaPlayer error: what=$what extra=$extra")
                     if (mediaPlayer === erroredPlayer) {
-                        _isPlaying.value = false
+                        val activeTrack = _currentTrack.value
+                        val wasPlaying = _isPlaying.value
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        val canAutoRecover = wasPlaying && activeTrack != null &&
+                            (lastErrorRecoveryTrackId != activeTrack.id || (now - lastErrorRecoveryTimeMs) > 4000L)
+                        if (canAutoRecover && activeTrack != null) {
+                            lastErrorRecoveryTrackId = activeTrack.id
+                            lastErrorRecoveryTimeMs = now
+                            Log.w(tag, "Recovering active track after transient MediaPlayer error at ${_currentPositionMs.value}ms")
+                            loadAndPlay(activeTrack, _currentPositionMs.value)
+                        } else {
+                            _isPlaying.value = false
+                        }
                     }
                     true
                 }
@@ -675,6 +1022,14 @@ class PlaybackManager(
             if (completedTrack != null) {
                 onTrackCompletedCallback?.invoke(completedTrack)
             }
+        }
+
+        if (isCallInProgress()) {
+            pausedDueToCall = true
+            pausedDueToTransientLoss = true
+            wasCallActiveObserved = true
+            _isPlaying.value = false
+            return
         }
 
         when (_repeatMode.value) {
@@ -704,7 +1059,12 @@ class PlaybackManager(
                 val playing = try { mp.isPlaying } catch (_: Throwable) { false }
                 if (playing) {
                     pausedDueToTransientLoss = false
+                    pausedDueToCall = false
+                    lastPausedByFocusLossTimeMs = 0L
+                    pendingCallResumeJob?.cancel()
                     try {
+                        val pos = try { mp.currentPosition.toLong() } catch (_: Throwable) { _currentPositionMs.value }
+                        if (pos >= 0L) _currentPositionMs.value = pos
                         mp.pause()
                     } catch (_: Throwable) {}
                     _isPlaying.value = false
@@ -717,8 +1077,28 @@ class PlaybackManager(
                         )
                     }
                 } else {
-                    requestAudioFocus()
+                    if (isCallInProgress()) {
+                        Log.i(tag, "Blocked togglePlayPause() start while call is active.")
+                        _isPlaying.value = false
+                        showCallBlockedToast()
+                        return@launch
+                    }
+                    val focusRes = requestAudioFocusWithResult()
+                    if (focusRes != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                        Log.i(tag, "Blocked togglePlayPause() start: audio focus not granted (res=$focusRes).")
+                        if (focusRes == AudioManager.AUDIOFOCUS_REQUEST_DELAYED && !pausedDueToCall && !pausedDueToTransientLoss) {
+                            abandonAudioFocus()
+                        }
+                        _isPlaying.value = false
+                        showCallBlockedToast()
+                        return@launch
+                    }
+                    pausedDueToCall = false
+                    pausedDueToTransientLoss = false
+                    lastPausedByFocusLossTimeMs = 0L
+                    pendingCallResumeJob?.cancel()
                     try {
+                        applyVolumeInternal(mp, _volume.value, force = true)
                         mp.start()
                         _isPlaying.value = true
                     } catch (t: Throwable) {
@@ -728,6 +1108,12 @@ class PlaybackManager(
                 }
             }
         } else {
+            if (isCallInProgress()) {
+                Log.i(tag, "Blocked togglePlayPause() cold start while call is active.")
+                _isPlaying.value = false
+                showCallBlockedToast()
+                return
+            }
             val repo = repository
             if (current == null && _queue.value.isEmpty() && repo != null && repo.tracks.value.isNotEmpty()) {
                 restoreLastPlaybackState(repo.tracks.value)
@@ -746,15 +1132,32 @@ class PlaybackManager(
         }
     }
 
-    fun pause(fromTransientLoss: Boolean = false) {
-        if (!fromTransientLoss) {
+    fun pause(fromTransientLoss: Boolean = false, fromCall: Boolean = false) {
+        if (!fromTransientLoss && !fromCall) {
             pausedDueToTransientLoss = false
+            pausedDueToCall = false
+            lastPausedByFocusLossTimeMs = 0L
+            pendingCallResumeJob?.cancel()
+            pendingCallResumeJob = null
         }
+        _isPlaying.value = false
         playerScope.launch {
             val mp = mediaPlayer ?: return@launch
             val playing = try { mp.isPlaying } catch (_: Throwable) { false }
+            val currentPos = try { mp.currentPosition.toLong() } catch (_: Throwable) { _currentPositionMs.value }
+            if (currentPos >= 0L) {
+                _currentPositionMs.value = currentPos
+            }
+            _currentTrack.value?.let { track ->
+                repository?.saveLastPlaybackState(
+                    track.id,
+                    _currentPositionMs.value,
+                    _queue.value.map { it.id },
+                    _queueIndex.value
+                )
+            }
             if (playing) {
-                if (playerSettings.playPauseFade && !fromTransientLoss) {
+                if (playerSettings.playPauseFade && !fromTransientLoss && !fromCall) {
                     fadeVolume(1f, 0f, 250L) {
                         playerScope.launch {
                             try {
@@ -762,7 +1165,7 @@ class PlaybackManager(
                             } catch (_: Throwable) {}
                             _isPlaying.value = false
                             try {
-                                mp.setVolume(1f, 1f)
+                                applyVolumeInternal(mp, _volume.value, force = true)
                             } catch (_: Throwable) {}
                         }
                     }
@@ -776,8 +1179,19 @@ class PlaybackManager(
         }
     }
 
-    fun resume() {
+    fun resume(fromCallAutoResume: Boolean = false) {
+        if (isCallInProgress()) {
+            Log.i(tag, "Blocked resume() while call is active.")
+            if (!fromCallAutoResume) {
+                showCallBlockedToast()
+            }
+            return
+        }
         playerScope.launch {
+            if (isCallInProgress()) {
+                _isPlaying.value = false
+                return@launch
+            }
             val mp = mediaPlayer
             if (mp == null) {
                 _currentTrack.value?.let { loadAndPlay(it, _currentPositionMs.value) }
@@ -785,19 +1199,35 @@ class PlaybackManager(
             }
             val playing = try { mp.isPlaying } catch (_: Throwable) { false }
             if (!playing) {
-                requestAudioFocus()
+                val focusRes = requestAudioFocusWithResult()
+                if (focusRes != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                    Log.i(tag, "Blocked resume(): audio focus not granted (res=$focusRes).")
+                    if (focusRes == AudioManager.AUDIOFOCUS_REQUEST_DELAYED && !pausedDueToCall && !pausedDueToTransientLoss) {
+                        abandonAudioFocus()
+                    }
+                    _isPlaying.value = false
+                    if (!fromCallAutoResume && isCallInProgress()) {
+                        showCallBlockedToast()
+                    }
+                    return@launch
+                }
+                pausedDueToCall = false
+                pausedDueToTransientLoss = false
+                lastPausedByFocusLossTimeMs = 0L
+                pendingCallResumeJob?.cancel()
                 if (playerSettings.playPauseFade) {
                     try {
                         mp.setVolume(0f, 0f)
                         mp.start()
                         _isPlaying.value = true
-                        fadeVolume(0f, 1f, 250L)
+                        fadeVolume(0f, _volume.value, 250L)
                     } catch (t: Throwable) {
                         Log.w(tag, "Resume start error: ${t.message}")
                         _currentTrack.value?.let { loadAndPlay(it, _currentPositionMs.value) }
                     }
                 } else {
                     try {
+                        applyVolumeInternal(mp, _volume.value, force = true)
                         mp.start()
                         _isPlaying.value = true
                     } catch (t: Throwable) {
@@ -811,6 +1241,10 @@ class PlaybackManager(
 
     fun stop() {
         pausedDueToTransientLoss = false
+        pausedDueToCall = false
+        lastPausedByFocusLossTimeMs = 0L
+        pendingCallResumeJob?.cancel()
+        pendingCallResumeJob = null
         playJob?.cancel()
         _isPlaying.value = false
         _currentTrack.value = null
@@ -840,6 +1274,11 @@ class PlaybackManager(
     }
 
     fun next() {
+        if (isCallInProgress()) {
+            Log.i(tag, "Blocked next() while call is active.")
+            showCallBlockedToast()
+            return
+        }
         var q = _queue.value
         if (q.isEmpty() || q.size <= 1) {
             val libraryTracks = repository?.tracks?.value ?: emptyList()
@@ -883,6 +1322,11 @@ class PlaybackManager(
     }
 
     fun previous() {
+        if (isCallInProgress()) {
+            Log.i(tag, "Blocked previous() while call is active.")
+            showCallBlockedToast()
+            return
+        }
         var q = _queue.value
         if (q.isEmpty() || q.size <= 1) {
             val libraryTracks = repository?.tracks?.value ?: emptyList()
@@ -1066,196 +1510,245 @@ class PlaybackManager(
         }
     }
 
+    private fun ensureBassBoostControl(sessionId: Int): BassBoost? {
+        if (sessionId == 0) return null
+        val existing = bassBoost
+        if (existing != null) {
+            val hasCtl = try { existing.hasControl() } catch (_: Throwable) { false }
+            if (hasCtl) return existing
+            try { existing.release() } catch (_: Throwable) {}
+            bassBoost = null
+            lastBassEnabled = null
+            lastBassStrength = null
+        }
+        return try {
+            BassBoost(0, sessionId).also { bassBoost = it }
+        } catch (e: Throwable) {
+            Log.w(tag, "BassBoost recreate skipped: ${e.message}")
+            null
+        }
+    }
+
+    private fun ensureVirtualizerControl(sessionId: Int): Virtualizer? {
+        if (sessionId == 0) return null
+        val existing = virtualizer
+        if (existing != null) {
+            val hasCtl = try { existing.hasControl() } catch (_: Throwable) { false }
+            if (hasCtl) return existing
+            try { existing.release() } catch (_: Throwable) {}
+            virtualizer = null
+            lastVirtEnabled = null
+            lastVirtStrength = null
+        }
+        return try {
+            Virtualizer(0, sessionId).also { virtualizer = it }
+        } catch (e: Throwable) {
+            Log.w(tag, "Virtualizer recreate skipped: ${e.message}")
+            null
+        }
+    }
+
+    private fun ensureEqualizerControl(sessionId: Int): Equalizer? {
+        if (sessionId == 0) return null
+        val existing = equalizer
+        if (existing != null) {
+            val hasCtl = try { existing.hasControl() } catch (_: Throwable) { false }
+            if (hasCtl) return existing
+            try { existing.release() } catch (_: Throwable) {}
+            equalizer = null
+            lastEqEnabled = null
+            lastEqBands = null
+        }
+        return try {
+            Equalizer(0, sessionId).also { equalizer = it }
+        } catch (e: Throwable) {
+            Log.w(tag, "Equalizer recreate skipped: ${e.message}")
+            null
+        }
+    }
+
+    private fun verifyAndRecoverPlaybackIfStalled() {
+        if (!_isPlaying.value || pausedDueToTransientLoss || pausedDueToCall || isCallInProgress()) return
+        val mp = mediaPlayer ?: return
+        val currentlyPlaying = try { mp.isPlaying } catch (_: Throwable) { false }
+        if (!currentlyPlaying) {
+            Log.w(tag, "Detected stalled MediaPlayer after DSP toggle; resuming playback seamlessly.")
+            if (requestAudioFocusWithResult() != AudioManager.AUDIOFOCUS_REQUEST_GRANTED) return
+            try {
+                applyVolumeInternal(mp, _volume.value, force = true)
+                mp.start()
+            } catch (t: Throwable) {
+                Log.w(tag, "Direct restart after DSP stall failed, reloading at ${_currentPositionMs.value}ms: ${t.message}")
+                _currentTrack.value?.let { tr ->
+                    loadAndPlay(tr, _currentPositionMs.value)
+                }
+            }
+        }
+    }
+
     private fun applyEffectiveAudioEffectsInternal() {
+        val shouldStayPlaying = _isPlaying.value && !pausedDueToTransientLoss
+        val mpSessionId = try { mediaPlayer?.audioSessionId ?: 0 } catch (_: Throwable) { 0 }
+
         val bassSettings = _musicBassSettings.value
         val karaokeActive = _isKaraokeMode.value
         val eqEnabled = currentEqSettings.enabled
 
         // 1. Hardware BassBoost Engine: Active in Karaoke (mapped to Bass Volume), Music Bass, or EQ
-        bassBoost?.let { bb ->
-            try {
-                val targetEnabled: Boolean
-                val targetStrength: Short
-                if (karaokeActive) {
-                    targetEnabled = true
-                    targetStrength = ((karaokeHighAir / 100f) * 1000).toInt().coerceIn(0, 1000).toShort()
-                } else if (bassSettings.enabled) {
-                    targetEnabled = true
-                    targetStrength = ((bassSettings.bassBoost / 100f) * 1000).toInt().coerceIn(0, 1000).toShort()
-                } else if (eqEnabled && currentEqSettings.bassBoost > 0) {
-                    targetEnabled = true
-                    targetStrength = ((currentEqSettings.bassBoost / 100f) * 1000).toInt().coerceIn(0, 1000).toShort()
-                } else {
-                    targetEnabled = false
-                    targetStrength = 0
+        val needBass = karaokeActive || bassSettings.enabled || (eqEnabled && currentEqSettings.bassBoost > 0)
+        val rawBassStrength: Short = when {
+            karaokeActive -> ((karaokeHighAir / 100f) * 1000).toInt().coerceIn(0, 1000).toShort()
+            bassSettings.enabled -> ((bassSettings.bassBoost / 100f) * 1000).toInt().coerceIn(0, 1000).toShort()
+            eqEnabled && currentEqSettings.bassBoost > 0 -> ((currentEqSettings.bassBoost / 100f) * 1000).toInt().coerceIn(0, 1000).toShort()
+            else -> 0
+        }
+        val targetBassEnabled = needBass && rawBassStrength > 0
+        if (targetBassEnabled || bassBoost != null) {
+            val bb = if (targetBassEnabled) ensureBassBoostControl(mpSessionId) else bassBoost
+            bb?.let {
+                try {
+                    if (lastBassEnabled != targetBassEnabled) {
+                        val status = it.setEnabled(targetBassEnabled)
+                        if (status == android.media.audiofx.AudioEffect.SUCCESS) {
+                            lastBassEnabled = targetBassEnabled
+                        }
+                    }
+                    if (targetBassEnabled && lastBassStrength != rawBassStrength && it.hasControl()) {
+                        it.setStrength(rawBassStrength)
+                        lastBassStrength = rawBassStrength
+                    }
+                } catch (t: Throwable) {
+                    Log.w(tag, "Failed to apply bass boost: ${t.message}")
                 }
-                if (lastBassEnabled != targetEnabled) {
-                    bb.enabled = targetEnabled
-                    lastBassEnabled = targetEnabled
-                }
-                if (targetEnabled && lastBassStrength != targetStrength) {
-                    bb.setStrength(targetStrength)
-                    lastBassStrength = targetStrength
-                }
-            } catch (t: Throwable) {
-                Log.w(tag, "Failed to apply bass boost: ${t.message}")
             }
         }
 
         // 2. Hardware 3D Virtualizer: In Bass Virtualizer OR Karaoke mode OR (Equalizer is enabled and spatialReverb > 0)
-        virtualizer?.let { vz ->
-            try {
-                val targetEnabled: Boolean
-                val targetStrength: Short
-                if (bassSettings.virtualizerEnabled) {
-                    targetEnabled = true
-                    targetStrength = ((bassSettings.virtualizerStrength / 100f) * 1000).toInt().coerceIn(0, 1000).toShort()
-                } else if (karaokeActive) {
-                    targetEnabled = true
-                    targetStrength = 850.toShort()
-                } else if (eqEnabled && currentEqSettings.spatialReverb > 0) {
-                    targetEnabled = true
-                    targetStrength = ((currentEqSettings.spatialReverb / 100f) * 1000).toInt().coerceIn(0, 1000).toShort()
-                } else {
-                    targetEnabled = false
-                    targetStrength = 0
+        val needVirt = bassSettings.virtualizerEnabled || karaokeActive || (eqEnabled && currentEqSettings.spatialReverb > 0)
+        val rawVirtStrength: Short = when {
+            bassSettings.virtualizerEnabled -> ((bassSettings.virtualizerStrength / 100f) * 1000).toInt().coerceIn(0, 1000).toShort()
+            karaokeActive -> 850.toShort()
+            eqEnabled && currentEqSettings.spatialReverb > 0 -> ((currentEqSettings.spatialReverb / 100f) * 1000).toInt().coerceIn(0, 1000).toShort()
+            else -> 0
+        }
+        val targetVirtEnabled = needVirt && rawVirtStrength > 0
+        if (targetVirtEnabled || virtualizer != null) {
+            val vz = if (targetVirtEnabled) ensureVirtualizerControl(mpSessionId) else virtualizer
+            vz?.let {
+                try {
+                    if (lastVirtEnabled != targetVirtEnabled) {
+                        val status = it.setEnabled(targetVirtEnabled)
+                        if (status == android.media.audiofx.AudioEffect.SUCCESS) {
+                            lastVirtEnabled = targetVirtEnabled
+                        }
+                    }
+                    if (targetVirtEnabled && lastVirtStrength != rawVirtStrength && it.hasControl()) {
+                        it.setStrength(rawVirtStrength)
+                        lastVirtStrength = rawVirtStrength
+                    }
+                } catch (t: Throwable) {
+                    Log.w(tag, "Failed to apply virtualizer: ${t.message}")
                 }
-                if (lastVirtEnabled != targetEnabled) {
-                    vz.enabled = targetEnabled
-                    lastVirtEnabled = targetEnabled
-                }
-                if (targetEnabled && lastVirtStrength != targetStrength) {
-                    vz.setStrength(targetStrength)
-                    lastVirtStrength = targetStrength
-                }
-            } catch (t: Throwable) {
-                Log.w(tag, "Failed to apply virtualizer: ${t.message}")
             }
         }
 
         // 3. Stereo Channel Sound Balance + Limiter Headroom Scaling
         mediaPlayer?.let { applyVolumeInternal(it, _volume.value) }
 
-        // 4. Soft Limiter (API 28+ DynamicsProcessing) to prevent clipping at +12 dB
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            dynamicsProcessing?.let { dp ->
+        // 4. Hardware Equalizer bands with soft-knee headroom compensation
+        val needEq = eqEnabled || karaokeActive
+        if (needEq || equalizer != null) {
+            val eq = if (needEq) ensureEqualizerControl(mpSessionId) else equalizer
+            eq?.let {
                 try {
-                    val hasAnyBoost = eqEnabled || bassSettings.enabled || karaokeActive
-                    if (lastDpEnabled != hasAnyBoost) {
-                        dp.enabled = hasAnyBoost
-                        lastDpEnabled = hasAnyBoost
-                    }
-                    if (hasAnyBoost) {
-                        val maxPositiveDb = if (eqEnabled) {
-                            (currentEqSettings.bands.values.maxOrNull()?.coerceAtLeast(0) ?: 0)
-                        } else 0
-                        val thresholdDb = if (maxPositiveDb >= 9) -2.2f else -1.5f
-                        val ratio = if (maxPositiveDb >= 9) 10.0f else 8.0f
-                        if (lastDpThreshold != thresholdDb || lastDpRatio != ratio) {
-                            dp.setLimiterAllChannelsTo(
-                                DynamicsProcessing.Limiter(
-                                    true,
-                                    true,
-                                    0,
-                                    2.0f,
-                                    60.0f,
-                                    ratio,
-                                    thresholdDb,
-                                    0.0f
-                                )
-                            )
-                            lastDpThreshold = thresholdDb
-                            lastDpRatio = ratio
+                    if (!needEq) {
+                        if (lastEqEnabled != false) {
+                            val status = it.setEnabled(false)
+                            if (status == android.media.audiofx.AudioEffect.SUCCESS) {
+                                lastEqEnabled = false
+                            }
+                            val numBands = it.numberOfBands
+                            val zeroList = List(numBands.toInt()) { 0.toShort() }
+                            if (lastEqBands != zeroList && it.hasControl()) {
+                                for (i in 0 until numBands) {
+                                    try {
+                                        it.setBandLevel(i.toShort(), 0)
+                                    } catch (_: Throwable) {}
+                                }
+                                lastEqBands = zeroList
+                            }
+                        }
+                    } else {
+                        if (lastEqEnabled != true) {
+                            val status = it.setEnabled(true)
+                            if (status == android.media.audiofx.AudioEffect.SUCCESS) {
+                                lastEqEnabled = true
+                            }
+                        }
+                        if (it.hasControl()) {
+                            val numBands = it.numberOfBands
+                            val levelRange = it.bandLevelRange
+                            val minLevel = levelRange[0]
+                            val maxLevel = levelRange[1]
+                            val targetLevels = ArrayList<Short>(numBands.toInt())
+
+                            if (eqEnabled) {
+                                val maxPositiveDb = currentEqSettings.bands.values.maxOrNull()?.coerceAtLeast(0) ?: 0
+                                val headroomRatio = if (maxPositiveDb <= 4) 0f else ((maxPositiveDb - 4) / 8f) * 0.28f
+                                val headroomOffsetMb = (headroomRatio * maxLevel).toInt()
+
+                                for (i in 0 until numBands) {
+                                    val centerFreqHz = it.getCenterFreq(i.toShort()) / 1000
+                                    val targetGain = currentEqSettings.bands.minByOrNull { band -> Math.abs(band.key - centerFreqHz) }?.value ?: 0
+                                    val softGain = if (targetGain > 6) {
+                                        6f + (targetGain - 6f) * 0.85f
+                                    } else {
+                                        targetGain.toFloat()
+                                    }
+                                    val scaledLevel = (((softGain / 12f) * maxLevel).toInt() - headroomOffsetMb)
+                                        .coerceIn(minLevel.toInt(), maxLevel.toInt()).toShort()
+                                    targetLevels.add(scaledLevel)
+                                }
+                            } else if (karaokeActive) {
+                                val cutRatio = (karaokeVocalReduction / 100f).coerceIn(0.2f, 1.0f)
+                                val vocalCutLevel = (minLevel * cutRatio).toInt().coerceIn(minLevel.toInt(), maxLevel.toInt()).toShort()
+
+                                val bassVolRatio = (karaokeHighAir / 100f).coerceIn(0f, 1f)
+                                val bassLevel = (minLevel + (maxLevel - minLevel) * bassVolRatio).toInt().coerceIn(minLevel.toInt(), maxLevel.toInt()).toShort()
+
+                                for (i in 0 until numBands) {
+                                    val centerFreqHz = it.getCenterFreq(i.toShort()) / 1000
+                                    val bandLevel: Short = when {
+                                        centerFreqHz < 250 -> bassLevel
+                                        centerFreqHz in 250..4500 -> vocalCutLevel
+                                        else -> (minLevel * 0.4f).toInt().coerceIn(minLevel.toInt(), maxLevel.toInt()).toShort()
+                                    }
+                                    targetLevels.add(bandLevel)
+                                }
+                            }
+
+                            if (lastEqBands != targetLevels) {
+                                for (i in targetLevels.indices) {
+                                    if (lastEqBands?.getOrNull(i) != targetLevels[i]) {
+                                        it.setBandLevel(i.toShort(), targetLevels[i])
+                                    }
+                                }
+                                lastEqBands = targetLevels
+                            }
                         }
                     }
                 } catch (t: Throwable) {
-                    Log.w(tag, "Failed to update DynamicsProcessing soft limiter: ${t.message}")
+                    Log.w(tag, "Failed to apply combined audio effects: ${t.message}")
                 }
             }
         }
 
-        // 5. Hardware Equalizer bands with soft-knee headroom compensation
-        equalizer?.let { eq ->
-            try {
-                if (!eqEnabled && !karaokeActive) {
-                    if (lastEqEnabled != false) {
-                        eq.enabled = false
-                        lastEqEnabled = false
-                        val numBands = eq.numberOfBands
-                        val zeroList = List(numBands.toInt()) { 0.toShort() }
-                        if (lastEqBands != zeroList) {
-                            for (i in 0 until numBands) {
-                                try {
-                                    eq.setBandLevel(i.toShort(), 0)
-                                } catch (_: Throwable) {}
-                            }
-                            lastEqBands = zeroList
-                        }
-                    }
-                    return@let
-                }
-
-                if (lastEqEnabled != true) {
-                    eq.enabled = true
-                    lastEqEnabled = true
-                }
-                val numBands = eq.numberOfBands
-                val levelRange = eq.bandLevelRange
-                val minLevel = levelRange[0]
-                val maxLevel = levelRange[1]
-                val targetLevels = ArrayList<Short>(numBands.toInt())
-
-                if (eqEnabled) {
-                    val maxPositiveDb = currentEqSettings.bands.values.maxOrNull()?.coerceAtLeast(0) ?: 0
-                    val hasHardwareLimiter = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && dynamicsProcessing != null
-                    // Soft-knee headroom attenuation prevents digital clipping on +6..+12 dB boosts
-                    val headroomRatio = when {
-                        maxPositiveDb <= 4 -> 0f
-                        hasHardwareLimiter -> ((maxPositiveDb - 4) / 8f) * 0.14f
-                        else -> ((maxPositiveDb - 4) / 8f) * 0.28f
-                    }
-                    val headroomOffsetMb = (headroomRatio * maxLevel).toInt()
-
-                    for (i in 0 until numBands) {
-                        val centerFreqHz = eq.getCenterFreq(i.toShort()) / 1000
-                        val targetGain = currentEqSettings.bands.minByOrNull { Math.abs(it.key - centerFreqHz) }?.value ?: 0
-                        val softGain = if (targetGain > 6) {
-                            6f + (targetGain - 6f) * 0.85f
-                        } else {
-                            targetGain.toFloat()
-                        }
-                        val scaledLevel = (((softGain / 12f) * maxLevel).toInt() - headroomOffsetMb)
-                            .coerceIn(minLevel.toInt(), maxLevel.toInt()).toShort()
-                        targetLevels.add(scaledLevel)
-                    }
-                } else if (karaokeActive) {
-                    val cutRatio = (karaokeVocalReduction / 100f).coerceIn(0.2f, 1.0f)
-                    val vocalCutLevel = (minLevel * cutRatio).toInt().coerceIn(minLevel.toInt(), maxLevel.toInt()).toShort()
-
-                    val bassVolRatio = (karaokeHighAir / 100f).coerceIn(0f, 1f)
-                    val bassLevel = (minLevel + (maxLevel - minLevel) * bassVolRatio).toInt().coerceIn(minLevel.toInt(), maxLevel.toInt()).toShort()
-
-                    for (i in 0 until numBands) {
-                        val centerFreqHz = eq.getCenterFreq(i.toShort()) / 1000
-                        val bandLevel: Short = when {
-                            centerFreqHz < 250 -> bassLevel
-                            centerFreqHz in 250..4500 -> vocalCutLevel
-                            else -> (minLevel * 0.4f).toInt().coerceIn(minLevel.toInt(), maxLevel.toInt()).toShort()
-                        }
-                        targetLevels.add(bandLevel)
-                    }
-                }
-
-                if (lastEqBands != targetLevels) {
-                    for (i in targetLevels.indices) {
-                        if (lastEqBands?.getOrNull(i) != targetLevels[i]) {
-                            eq.setBandLevel(i.toShort(), targetLevels[i])
-                        }
-                    }
-                    lastEqBands = targetLevels
-                }
-            } catch (t: Throwable) {
-                Log.w(tag, "Failed to apply combined audio effects: ${t.message}")
+        // 5. Post-DSP continuity safeguard: ensure turning EQ/Bass/Virtualizer/Karaoke ON never pauses playback
+        if (shouldStayPlaying) {
+            verifyAndRecoverPlaybackIfStalled()
+            playerScope.launch {
+                kotlinx.coroutines.delay(90L)
+                verifyAndRecoverPlaybackIfStalled()
             }
         }
     }
@@ -1347,6 +1840,10 @@ class PlaybackManager(
         lastDpRatio = null
         lastEqEnabled = null
         lastEqBands = null
+        lastAppliedEffectiveVol = null
+        lastAppliedBalanceEnabled = null
+        lastAppliedBalanceLeft = null
+        lastAppliedBalanceRight = null
     }
 
     private fun attachAudioEffects(audioSessionId: Int) {
@@ -1381,62 +1878,40 @@ class PlaybackManager(
         }
 
         val isEqActive = currentEqSettings.enabled || _isKaraokeMode.value
-        try {
-            equalizer = Equalizer(0, audioSessionId).apply {
-                enabled = isEqActive
-            }
-        } catch (e: Throwable) {
-            Log.w(tag, "Equalizer effect not supported: ${e.message}")
-        }
-
-        val isBassActive = _musicBassSettings.value.enabled || (currentEqSettings.enabled && currentEqSettings.bassBoost > 0)
-        try {
-            bassBoost = BassBoost(0, audioSessionId).apply {
-                enabled = isBassActive
-            }
-        } catch (e: Throwable) {
-            Log.w(tag, "BassBoost effect not supported: ${e.message}")
-        }
-
-        val isVirtActive = _isKaraokeMode.value || (currentEqSettings.enabled && currentEqSettings.spatialReverb > 0)
-        try {
-            virtualizer = Virtualizer(0, audioSessionId).apply {
-                enabled = isVirtActive
-            }
-        } catch (e: Throwable) {
-            Log.w(tag, "Virtualizer effect not supported: ${e.message}")
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+        if (isEqActive) {
             try {
-                val dpConfig = DynamicsProcessing.Config.Builder(
-                    DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
-                    2,
-                    false, 0,
-                    false, 0,
-                    false, 0,
-                    true
-                ).build()
-                dynamicsProcessing = DynamicsProcessing(0, audioSessionId, dpConfig).apply {
-                    setLimiterAllChannelsTo(
-                        DynamicsProcessing.Limiter(
-                            true,
-                            true,
-                            0,
-                            2.0f,
-                            60.0f,
-                            8.0f,
-                            -1.5f,
-                            0.0f
-                        )
-                    )
-                    enabled = isEqActive || isBassActive
+                equalizer = Equalizer(0, audioSessionId).apply {
+                    enabled = true
                 }
             } catch (e: Throwable) {
-                Log.w(tag, "DynamicsProcessing limiter not supported: ${e.message}")
-                dynamicsProcessing = null
+                Log.w(tag, "Equalizer effect not supported: ${e.message}")
             }
         }
+
+        val isBassActive = _isKaraokeMode.value || _musicBassSettings.value.enabled || (currentEqSettings.enabled && currentEqSettings.bassBoost > 0)
+        if (isBassActive) {
+            try {
+                bassBoost = BassBoost(0, audioSessionId).apply {
+                    enabled = true
+                }
+            } catch (e: Throwable) {
+                Log.w(tag, "BassBoost effect not supported: ${e.message}")
+            }
+        }
+
+        val isVirtActive = _musicBassSettings.value.virtualizerEnabled || _isKaraokeMode.value || (currentEqSettings.enabled && currentEqSettings.spatialReverb > 0)
+        if (isVirtActive) {
+            try {
+                virtualizer = Virtualizer(0, audioSessionId).apply {
+                    enabled = true
+                }
+            } catch (e: Throwable) {
+                Log.w(tag, "Virtualizer effect not supported: ${e.message}")
+            }
+        }
+
+        // Soft-knee headroom attenuation in applyVolumeInternal + EQ scaling protects against clipping
+        // without creating unneeded AudioEffects on MediaPlayer's session (prevents OEM AudioHAL stalls).
 
         applyEffectiveAudioEffectsInternal()
 
@@ -1464,7 +1939,7 @@ class PlaybackManager(
         }
     }
 
-    private fun applyVolumeInternal(player: MediaPlayer, vol: Float) {
+    private fun applyVolumeInternal(player: MediaPlayer, vol: Float, force: Boolean = false) {
         try {
             val bassSettings = _musicBassSettings.value
             val maxPositiveDb = if (currentEqSettings.enabled) {
@@ -1480,9 +1955,24 @@ class PlaybackManager(
             }.coerceIn(0.75f, 1.0f)
 
             val effectiveVol = (vol * headroomScale).coerceIn(0f, 1f)
-            if (bassSettings.soundBalanceEnabled) {
-                val left = (effectiveVol * (bassSettings.soundBalanceLeft / 100f)).coerceIn(0f, 1f)
-                val right = (effectiveVol * (bassSettings.soundBalanceRight / 100f)).coerceIn(0f, 1f)
+            val balEnabled = bassSettings.soundBalanceEnabled
+            val balLeft = bassSettings.soundBalanceLeft
+            val balRight = bassSettings.soundBalanceRight
+            if (!force &&
+                lastAppliedEffectiveVol == effectiveVol &&
+                lastAppliedBalanceEnabled == balEnabled &&
+                (!balEnabled || (lastAppliedBalanceLeft == balLeft && lastAppliedBalanceRight == balRight))
+            ) {
+                return
+            }
+            lastAppliedEffectiveVol = effectiveVol
+            lastAppliedBalanceEnabled = balEnabled
+            lastAppliedBalanceLeft = balLeft
+            lastAppliedBalanceRight = balRight
+
+            if (balEnabled) {
+                val left = (effectiveVol * (balLeft / 100f)).coerceIn(0f, 1f)
+                val right = (effectiveVol * (balRight / 100f)).coerceIn(0f, 1f)
                 player.setVolume(left, right)
             } else {
                 player.setVolume(effectiveVol, effectiveVol)
@@ -1610,6 +2100,11 @@ class PlaybackManager(
     }
 
     fun stopPlaybackAndDismiss() {
+        pausedDueToCall = false
+        pausedDueToTransientLoss = false
+        lastPausedByFocusLossTimeMs = 0L
+        pendingCallResumeJob?.cancel()
+        pendingCallResumeJob = null
         _isPlaying.value = false
         _currentTrack.value?.let { track ->
             repository?.saveLastPlaybackState(
@@ -1621,6 +2116,7 @@ class PlaybackManager(
         }
         notificationManager.cancelNotification()
         playerScope.launch {
+            abandonAudioFocus()
             try {
                 mediaPlayer?.pause()
                 mediaPlayer?.stop()
@@ -1654,6 +2150,11 @@ class PlaybackManager(
 
     fun release() {
         pausedDueToTransientLoss = false
+        pausedDueToCall = false
+        wasCallActiveObserved = false
+        lastPausedByFocusLossTimeMs = 0L
+        pendingCallResumeJob?.cancel()
+        callMonitorJob?.cancel()
         playJob?.cancel()
         progressJob?.cancel()
         sleepTimerJob?.cancel()
@@ -1663,6 +2164,14 @@ class PlaybackManager(
             shakeListener = null
             headsetReceiver?.let { context.unregisterReceiver(it) }
             headsetReceiver = null
+            audioPlaybackCallback?.let { audioManager.unregisterAudioPlaybackCallback(it) }
+            audioPlaybackCallback = null
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (audioModeChangedListener as? AudioManager.OnModeChangedListener)?.let {
+                    audioManager.removeOnModeChangedListener(it)
+                }
+            }
+            audioModeChangedListener = null
         } catch (_: Throwable) {}
         playerScope.launch {
             abandonAudioFocus()

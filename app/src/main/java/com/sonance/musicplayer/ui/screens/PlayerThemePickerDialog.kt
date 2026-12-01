@@ -142,7 +142,9 @@ fun PlayerThemePickerDialog(
                                     text = "PRO",
                                     color = goldColor,
                                     fontSize = 11.sp,
-                                    fontWeight = FontWeight.ExtraBold
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -151,16 +153,18 @@ fun PlayerThemePickerDialog(
 
                 // Grid of 17 Player Themes (5 Free + 12 PRO)
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
+                    columns = GridCells.Adaptive(minSize = 136.dp),
                     modifier = Modifier
                         .weight(1f)
+                        .widthIn(max = 840.dp)
+                        .align(Alignment.CenterHorizontally)
                         .fillMaxWidth()
                         .padding(horizontal = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp)
                 ) {
-                    item(span = { GridItemSpan(2) }) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = theme.accentColor.copy(alpha = 0.10f),
@@ -248,7 +252,7 @@ private fun PlayerThemePreviewCard(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .height(256.dp)
+            .aspectRatio(0.68f)
             .clip(RoundedCornerShape(18.dp))
             .border(if (isSelected) 2.5.dp else 1.dp, borderColor, RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
@@ -321,7 +325,9 @@ private fun PlayerThemePreviewCard(
                         text = if (playerTheme.isProOnly) "PRO" else "FREE",
                         color = Color.Black,
                         fontSize = 9.sp,
-                        fontWeight = FontWeight.ExtraBold
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }

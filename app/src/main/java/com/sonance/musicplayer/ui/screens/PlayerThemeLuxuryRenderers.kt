@@ -401,27 +401,7 @@ fun AlpineOlivePlayerLayout(state: PlayerThemeUiState) {
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Bottom [EQ] [Lyrics] [Queue]
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = state.onOpenEqualizer, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Default.Tune, contentDescription = "Equalizer", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(21.dp))
-                }
-                IconButton(
-                    onClick = state.onOpenLyrics,
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(Icons.Default.Subtitles, contentDescription = "Lyrics", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(21.dp))
-                }
-                IconButton(onClick = state.onOpenQueue, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Default.QueueMusic, contentDescription = "Queue", tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(21.dp))
-                }
-            }
+            Spacer(modifier = Modifier.height(6.dp))
         }
     }
 }

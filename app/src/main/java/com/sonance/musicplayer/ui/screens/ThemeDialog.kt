@@ -226,51 +226,63 @@ fun ThemeDialog(
                     .statusBarsPadding()
                     .navigationBarsPadding()
             ) {
-                // Top Header Bar: Back Arrow | Themes | Palette circle & Edit
+                // Top Header Bar: Back Arrow | Wallpapers | Accent Color & PRO Wallpapers beside it
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
                         IconButton(
                             onClick = onClose,
-                            modifier = Modifier.testTag("btn_close_themes")
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("btn_close_themes")
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                 contentDescription = "Back",
                                 tint = Color.White,
-                                modifier = Modifier.size(26.dp)
+                                modifier = Modifier.size(24.dp)
                             )
                         }
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Column {
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Wallpapers",
                                 color = Color.White,
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.Bold
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "All app wallpapers unlocked free",
                                 color = Color(0xFF86EFAC),
                                 fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
 
-                    // Top icons: Color Picker + PRO Wildlife Wallpapers Pack beside it
+                    Spacer(modifier = Modifier.width(4.dp))
+
+                    // Top icons: Color Picker + PRO Wildlife Wallpapers Pack beside it (never pushed off-screen)
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         IconButton(
                             onClick = { showAccentColorDialog = true },
-                            modifier = Modifier.testTag("btn_theme_color_picker")
+                            modifier = Modifier
+                                .size(44.dp)
+                                .testTag("btn_theme_color_picker")
                         ) {
                             Box(
                                 modifier = Modifier
@@ -292,7 +304,9 @@ fun ThemeDialog(
                         // PRO Wallpaper Pack icon directly beside the color icon
                         IconButton(
                             onClick = { showProWallpapersDialog = true },
-                            modifier = Modifier.testTag("btn_wallpaper_pro_pack")
+                            modifier = Modifier
+                                .size(44.dp)
+                                .testTag("btn_wallpaper_pro_pack")
                         ) {
                             Box(
                                 modifier = Modifier
@@ -319,9 +333,9 @@ fun ThemeDialog(
 
                 Spacer(modifier = Modifier.height(6.dp))
 
-                // 3-Column Wallpaper Cards Grid
+                // Responsive Wallpaper Cards Grid (3 columns on phones, adapts cleanly on tablets)
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
+                    columns = GridCells.Adaptive(minSize = 104.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
@@ -466,6 +480,7 @@ fun ThemeDialog(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth(0.94f)
+                    .widthIn(max = 560.dp)
                     .fillMaxHeight(0.84f)
                     .clip(RoundedCornerShape(22.dp))
                     .border(1.2.dp, goldColor.copy(alpha = 0.55f), RoundedCornerShape(22.dp))
@@ -479,12 +494,12 @@ fun ThemeDialog(
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
                             Box(
                                 modifier = Modifier
@@ -501,25 +516,29 @@ fun ThemeDialog(
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "PRO Wallpapers",
                                     color = Color.White,
                                     fontSize = 17.sp,
-                                    fontWeight = FontWeight.ExtraBold
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = if (isPro) "9 Exclusive PRO Wallpapers Unlocked" else "Exclusive for PRO Members",
                                     color = goldColor,
                                     fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
 
                         IconButton(
                             onClick = { showProWallpapersDialog = false },
-                            modifier = Modifier.size(40.dp)
+                            modifier = Modifier.size(44.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
@@ -532,7 +551,7 @@ fun ThemeDialog(
                     Spacer(modifier = Modifier.height(10.dp))
 
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(3),
+                        columns = GridCells.Adaptive(minSize = 96.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
@@ -618,7 +637,7 @@ private fun AlbumUploadCard(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(160.dp)
+            .aspectRatio(0.68f)
             .clip(RoundedCornerShape(8.dp))
             .background(
                 Brush.verticalGradient(
@@ -697,7 +716,7 @@ private fun ThemeWallpaperCard(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(160.dp)
+            .aspectRatio(0.68f)
             .clip(RoundedCornerShape(8.dp))
             .border(
                 width = if (isActive) 2.5.dp else 0.dp,

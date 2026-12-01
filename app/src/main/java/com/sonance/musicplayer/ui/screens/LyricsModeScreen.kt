@@ -1,8 +1,6 @@
 package com.sonance.musicplayer.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -13,8 +11,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.NoteAdd
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material3.*
@@ -29,13 +29,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.sonance.musicplayer.data.LyricLine
 import com.sonance.musicplayer.data.LyricsRepository
 import com.sonance.musicplayer.data.LyricsState
 import com.sonance.musicplayer.model.ThemeConfig
 import com.sonance.musicplayer.model.Track
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -59,8 +57,9 @@ fun LyricsModeScreen(
 
     var lyricsState by remember { mutableStateOf<LyricsState>(LyricsState.None) }
     var lyricsJob by remember { mutableStateOf<Job?>(null) }
+    var showPasteLyricsDialog by remember { mutableStateOf(false) }
 
-    fun loadLyricsForTrack(tr: Track?) {
+    fun loadLyricsForTrack(tr: Track?, forceRefresh: Boolean = false) {
         lyricsJob?.cancel()
         if (tr == null) {
             lyricsState = LyricsState.None
@@ -68,7 +67,7 @@ fun LyricsModeScreen(
         }
         lyricsJob = coroutineScope.launch {
             lyricsState = LyricsState.Loading
-            val state = lyricsRepo.load(tr)
+            val state = lyricsRepo.load(tr, forceNetworkRefresh = forceRefresh)
             lyricsState = state
             if (state is LyricsState.Found) {
                 val reconstructedLrc = state.lines.joinToString("\n") { line ->
@@ -86,11 +85,26 @@ fun LyricsModeScreen(
         }
     }
 
-    LaunchedEffect(track?.id) {
-        loadLyricsForTrack(track)
+    fun applyCustomLyrics(rawText: String, sourceLabel: String) {
+        val tr = track ?: return
+        coroutineScope.launch {
+            val savedState = lyricsRepo.saveCustomLyrics(tr, rawText, source = sourceLabel)
+            lyricsState = savedState
+            if (savedState is LyricsState.Found) {
+                onUpdateLyrics?.invoke(rawText)
+                Toast.makeText(context, "Lyrics saved to song!", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
-    // Determine current active lyric line based on playback position
+    val launchImportLyricsPicker = rememberLyricsFileImportLauncher { importedContent ->
+        applyCustomLyrics(importedContent, sourceLabel = "Imported")
+    }
+
+    LaunchedEffect(track?.id) {
+        loadLyricsForTrack(track, forceRefresh = false)
+    }
+
     val activeIndex = remember(currentPosMs, lyricsState) {
         when (val state = lyricsState) {
             is LyricsState.Found -> {
@@ -110,7 +124,6 @@ fun LyricsModeScreen(
         }
     }
 
-    // Auto-scroll list smoothly with song playback
     LaunchedEffect(activeIndex) {
         if (activeIndex >= 0) {
             coroutineScope.launch {
@@ -158,10 +171,10 @@ fun LyricsModeScreen(
                             is LyricsState.Loading -> "Fetching lyrics..."
                             is LyricsState.Found -> {
                                 val s = lyricsState as LyricsState.Found
-                                if (s.synced) "Synchronized Lyrics" else "Lyrics"
+                                if (s.synced) "Synchronized • ${s.source}" else s.source
                             }
-                            is LyricsState.NotFound -> "Lyrics not available"
-                            else -> track?.artist ?: "Music Lyrics"
+                            is LyricsState.NotFound -> "No lyrics yet"
+                            else -> cleanArtistName(track?.artist.orEmpty())
                         },
                         color = if (lyricsState is LyricsState.Loading) theme.accentColor else theme.textSecondary,
                         fontSize = 12.sp,
@@ -171,7 +184,6 @@ fun LyricsModeScreen(
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
-                // Karaoke Mode Toggle Chip in Lyrics Screen (PRO only)
                 if (onToggleKaraoke != null) {
                     val karaokeOnForPro = isKaraokeMode && isPro
                     Surface(
@@ -223,16 +235,42 @@ fun LyricsModeScreen(
                     }
                 }
 
+                // Paste & Import quick icon buttons
+                if (track != null) {
+                    IconButton(
+                        onClick = { showPasteLyricsDialog = true },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.ContentPaste,
+                            contentDescription = "Paste lyrics",
+                            tint = theme.textSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = launchImportLyricsPicker,
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.NoteAdd,
+                            contentDescription = "Import lyrics file",
+                            tint = theme.textSecondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+
                 // Refresh / Re-fetch Button
                 IconButton(
-                    onClick = { loadLyricsForTrack(track) },
-                    modifier = Modifier.size(36.dp)
+                    onClick = { loadLyricsForTrack(track, forceRefresh = true) },
+                    modifier = Modifier.size(34.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Refresh,
                         contentDescription = "Refresh Lyrics",
                         tint = theme.textSecondary,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
 
@@ -259,22 +297,21 @@ fun LyricsModeScreen(
                                 )
                             }
                         } else {
-                            android.widget.Toast.makeText(context, "No lyrics available to download", android.widget.Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "No lyrics available to download", Toast.LENGTH_SHORT).show()
                         }
                     },
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(34.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.Download,
                         contentDescription = "Download Lyrics",
                         tint = theme.textSecondary,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
 
-                Spacer(modifier = Modifier.width(6.dp))
+                Spacer(modifier = Modifier.width(4.dp))
 
-                // Close Button
                 IconButton(
                     onClick = onClose,
                     modifier = Modifier
@@ -294,7 +331,6 @@ fun LyricsModeScreen(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Main Lyrics Body depending on LyricsState
         when (val state = lyricsState) {
             is LyricsState.Loading, is LyricsState.None -> {
                 Box(
@@ -327,33 +363,18 @@ fun LyricsModeScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f)
-                        .padding(24.dp),
+                        .weight(1f),
                     contentAlignment = Alignment.Center
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(
-                            imageVector = Icons.Default.Subtitles,
-                            contentDescription = null,
-                            tint = theme.textSecondary.copy(alpha = 0.45f),
-                            modifier = Modifier.size(48.dp)
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = "Lyrics not available",
-                            color = theme.textPrimary,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Button(
-                            onClick = { loadLyricsForTrack(track) },
-                            colors = ButtonDefaults.buttonColors(containerColor = theme.accentColor)
-                        ) {
-                            Text("Retry", color = Color.Black, fontWeight = FontWeight.Bold)
-                        }
-                    }
+                    LyricsEmptyAndUploadSection(
+                        isOffline = state.isOffline,
+                        accentColor = theme.accentColor,
+                        primaryTextColor = theme.textPrimary,
+                        secondaryTextColor = theme.textSecondary,
+                        onPasteClick = { showPasteLyricsDialog = true },
+                        onImportClick = launchImportLyricsPicker,
+                        onRetryOnline = { loadLyricsForTrack(track, forceRefresh = true) }
+                    )
                 }
             }
 
@@ -400,5 +421,37 @@ fun LyricsModeScreen(
                 theme = theme
             )
         }
+    }
+
+    if (track != null) {
+        val existingText = remember(lyricsState, showPasteLyricsDialog) {
+            val s = lyricsState
+            if (s is LyricsState.Found) {
+                s.lines.joinToString("\n") { line ->
+                    if (s.synced && line.timeMs >= 0L) {
+                        val min = (line.timeMs / 1000L) / 60L
+                        val sec = (line.timeMs / 1000L) % 60L
+                        val frac = (line.timeMs % 1000L) / 10L
+                        String.format(java.util.Locale.ROOT, "[%02d:%02d.%02d]%s", min, sec, frac, line.text)
+                    } else {
+                        line.text
+                    }
+                }
+            } else {
+                track.lyrics
+            }
+        }
+        PasteLyricsDialog(
+            isOpen = showPasteLyricsDialog,
+            initialText = existingText,
+            trackTitle = track.title,
+            accentColor = theme.accentColor,
+            containerColor = theme.sidebarBg,
+            textColor = theme.textPrimary,
+            onDismiss = { showPasteLyricsDialog = false },
+            onSave = { pasted ->
+                applyCustomLyrics(pasted, sourceLabel = "Custom")
+            }
+        )
     }
 }

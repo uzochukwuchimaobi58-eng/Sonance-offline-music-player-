@@ -1,18 +1,27 @@
 package com.sonance.musicplayer.data
 
 import android.content.Context
-import android.media.MediaMetadataRetriever
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.util.Log
+import com.sonance.musicplayer.lyrics.KaralyrProvider
+import com.sonance.musicplayer.lyrics.LrclibProvider
+import com.sonance.musicplayer.lyrics.LyricsOvhProvider
+import com.sonance.musicplayer.lyrics.LyricsProviderResult
+import com.sonance.musicplayer.lyrics.LyricsQueryCleaner
 import com.sonance.musicplayer.model.Track
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
-import java.net.URLEncoder
+import java.io.FileInputStream
+import java.io.InputStream
+import java.nio.charset.Charset
+import java.nio.charset.StandardCharsets
 
 typealias Song = Track
 
@@ -21,7 +30,7 @@ data class LyricLine(val timeMs: Long, val text: String)
 sealed interface LyricsState {
     object None : LyricsState
     object Loading : LyricsState
-    object NotFound : LyricsState
+    data class NotFound(val isOffline: Boolean = false) : LyricsState
     data class Found(
         val lines: List<LyricLine>,
         val synced: Boolean,
@@ -30,28 +39,69 @@ sealed interface LyricsState {
 }
 
 /**
- * Gets lyrics using the official fallback chain:
- * LRCLIB → Lyrics.ovh → Karalyr → "Lyrics not available"
- * With local offline caching, LRC timestamp synchronization, and instant ID3 parsing.
+ * Gets lyrics using offline sources first and then the 3 online providers:
+ * Cache -> Track Saved -> Sidecar .lrc/.txt -> ID3v2 USLT/SYLT -> LRCLIB -> Lyrics.ovh -> Karalyr/Lyrist.
  */
 class LyricsRepository(private val ctx: Context) {
 
     companion object {
         private const val TAG = "LyricsRepository"
-        private const val USER_AGENT = "MusicStudio/1.0 (Sonance Music Player)"
     }
 
-    private val lrclibProvider by lazy { com.sonance.musicplayer.lyrics.LrclibProvider() }
-    private val lyricsOvhProvider by lazy { com.sonance.musicplayer.lyrics.LyricsOvhProvider() }
-    private val karalyrProvider by lazy { com.sonance.musicplayer.lyrics.KaralyrProvider() }
+    private val lrclibProvider by lazy { LrclibProvider() }
+    private val lyricsOvhProvider by lazy { LyricsOvhProvider() }
+    private val karalyrProvider by lazy { KaralyrProvider() }
 
-    suspend fun load(track: Track): LyricsState = withContext(Dispatchers.IO) {
+    fun isNetworkAvailable(): Boolean {
+        return try {
+            val cm = ctx.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                ?: return false
+            val net = cm.activeNetwork ?: return false
+            val caps = cm.getNetworkCapabilities(net) ?: return false
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun cacheFileFor(track: Track): File {
+        val safeId = track.id.replace(Regex("[^a-zA-Z0-9_]"), "_")
+        return File(ctx.filesDir, "lyrics_${safeId}.json")
+    }
+
+    suspend fun saveCustomLyrics(
+        track: Track,
+        rawText: String,
+        source: String = "Custom"
+    ): LyricsState = withContext(Dispatchers.IO) {
+        val trimmed = rawText.trim()
+        if (trimmed.isBlank()) {
+            return@withContext LyricsState.NotFound(isOffline = !isNetworkAvailable())
+        }
+        val parsedLrc = LyricsQueryCleaner.parseLrc(trimmed)
+        val result = if (parsedLrc.isNotEmpty()) {
+            LyricsProviderResult(lines = parsedLrc, isSynced = true, source = source)
+        } else {
+            val plain = LyricsQueryCleaner.parsePlainLines(trimmed)
+            if (plain.isEmpty()) {
+                return@withContext LyricsState.NotFound(isOffline = !isNetworkAvailable())
+            }
+            LyricsProviderResult(lines = plain, isSynced = false, source = source)
+        }
+        saveCache(cacheFileFor(track), result)
+        LyricsState.Found(lines = result.lines, synced = result.isSynced, source = result.source)
+    }
+
+    suspend fun load(track: Track, forceNetworkRefresh: Boolean = false): LyricsState = withContext(Dispatchers.IO) {
         try {
-            val safeId = track.id.replace(Regex("[^a-zA-Z0-9_]"), "_")
-            val cache = File(ctx.filesDir, "lyrics_${safeId}.json")
+            val cache = cacheFileFor(track)
 
             // 1. Check local phone cache
-            if (cache.exists()) {
+            if (!forceNetworkRefresh && cache.exists()) {
                 try {
                     val cachedContent = cache.readText().trim()
                     if (cachedContent.isNotBlank()) {
@@ -64,64 +114,81 @@ class LyricsRepository(private val ctx: Context) {
                 }
             }
 
-            // 2. If track model already has valid embedded LRC lyrics
-            if (track.lyrics.isNotBlank() && track.lyrics.contains("[")) {
-                val lines = parseLrc(track.lyrics)
-                if (lines.isNotEmpty()) {
-                    return@withContext LyricsState.Found(lines, true, "Embedded LRC")
+            // 2. If track model already has saved lyrics (either synced LRC or plain text)
+            if (!forceNetworkRefresh && track.lyrics.isNotBlank()) {
+                val syncedLines = LyricsQueryCleaner.parseLrc(track.lyrics)
+                if (syncedLines.isNotEmpty()) {
+                    return@withContext LyricsState.Found(syncedLines, true, "Saved LRC")
+                }
+                val plainLines = LyricsQueryCleaner.parsePlainLines(track.lyrics)
+                if (plainLines.isNotEmpty()) {
+                    return@withContext LyricsState.Found(plainLines, false, "Saved")
                 }
             }
 
-            // 3. Fallback Step 1: LRCLIB (synced + plain)
-            val durationSec = if (track.duration > 0) track.duration else (track.durationMs / 1000)
-            val lrclibResult = lrclibProvider.fetchLyrics(track.title, track.artist, durationSec)
+            // 3. Try scanning local .lrc or .txt file in the same directory on device storage
+            val localLrc = findLocalLrcFile(track)
+            if (!localLrc.isNullOrBlank()) {
+                val synced = LyricsQueryCleaner.parseLrc(localLrc)
+                if (synced.isNotEmpty()) {
+                    return@withContext LyricsState.Found(synced, true, "Local File")
+                }
+                val plain = LyricsQueryCleaner.parsePlainLines(localLrc)
+                if (plain.isNotEmpty()) {
+                    return@withContext LyricsState.Found(plain, false, "Local File")
+                }
+            }
+
+            // 4. Try extracting embedded ID3v2 USLT/SYLT lyrics from audio file
+            val embedded = extractEmbeddedLyrics(track)
+            if (!embedded.isNullOrBlank()) {
+                val synced = LyricsQueryCleaner.parseLrc(embedded)
+                if (synced.isNotEmpty()) {
+                    return@withContext LyricsState.Found(synced, true, "ID3 Tag")
+                }
+                val plain = LyricsQueryCleaner.parsePlainLines(embedded)
+                if (plain.isNotEmpty()) {
+                    return@withContext LyricsState.Found(plain, false, "ID3 Tag")
+                }
+            }
+
+            // 5. If device is offline, immediately surface offline NotFound state
+            val online = isNetworkAvailable()
+            if (!online) {
+                return@withContext LyricsState.NotFound(isOffline = true)
+            }
+
+            // 6. Online 3-website lookup chain (LRCLIB first for synced, then Lyrics.ovh & Karalyr/Lyrist concurrently)
+            val durationSec = if (track.duration > 0) track.duration else (track.durationMs / 1000L)
+            val lrclibResult = withTimeoutOrNull(10_000L) {
+                lrclibProvider.fetchLyrics(track.title, track.artist, durationSec)
+            }
             if (lrclibResult != null && lrclibResult.lines.isNotEmpty()) {
                 saveCache(cache, lrclibResult)
                 return@withContext LyricsState.Found(lrclibResult.lines, lrclibResult.isSynced, lrclibResult.source)
             }
 
-            // 4. Fallback Step 2: Lyrics.ovh
-            val ovhResult = lyricsOvhProvider.fetchLyrics(track.title, track.artist)
-            if (ovhResult != null && ovhResult.lines.isNotEmpty()) {
-                saveCache(cache, ovhResult)
-                return@withContext LyricsState.Found(ovhResult.lines, ovhResult.isSynced, ovhResult.source)
-            }
-
-            // 5. Fallback Step 3: Karalyr (Karaoke lyrics)
-            val karalyrResult = karalyrProvider.fetchLyrics(track.title, track.artist)
-            if (karalyrResult != null && karalyrResult.lines.isNotEmpty()) {
-                saveCache(cache, karalyrResult)
-                return@withContext LyricsState.Found(karalyrResult.lines, karalyrResult.isSynced, karalyrResult.source)
-            }
-
-            // 6. Try scanning local .lrc or .txt file in the same directory on device storage
-            val localLrc = findLocalLrcFile(track)
-            if (!localLrc.isNullOrBlank()) {
-                val lines = parseLrc(localLrc)
-                if (lines.isNotEmpty()) {
-                    return@withContext LyricsState.Found(lines, true, "Local File")
+            val fallbackResult = withTimeoutOrNull(10_000L) {
+                coroutineScope {
+                    val ovhDeferred = async { lyricsOvhProvider.fetchLyrics(track.title, track.artist) }
+                    val karalyrDeferred = async { karalyrProvider.fetchLyrics(track.title, track.artist) }
+                    ovhDeferred.await()?.takeIf { it.lines.isNotEmpty() }
+                        ?: karalyrDeferred.await()?.takeIf { it.lines.isNotEmpty() }
                 }
             }
-
-            // 7. Try extracting embedded ID3 lyrics via MediaMetadataRetriever
-            val embedded = extractEmbeddedLyrics(track)
-            if (!embedded.isNullOrBlank()) {
-                val isSynced = embedded.contains("[")
-                val lines = if (isSynced) parseLrc(embedded) else embedded.lines().filter { it.isNotBlank() }.map { LyricLine(-1L, it) }
-                if (lines.isNotEmpty()) {
-                    return@withContext LyricsState.Found(lines, isSynced, "ID3 Tag")
-                }
+            if (fallbackResult != null) {
+                saveCache(cache, fallbackResult)
+                return@withContext LyricsState.Found(fallbackResult.lines, fallbackResult.isSynced, fallbackResult.source)
             }
 
-            // 8. Fallback Step 4: "Lyrics not available"
-            LyricsState.NotFound
+            LyricsState.NotFound(isOffline = !isNetworkAvailable())
         } catch (e: Exception) {
             Log.e(TAG, "Failed loading lyrics for ${track.title}", e)
-            LyricsState.NotFound
+            LyricsState.NotFound(isOffline = !isNetworkAvailable())
         }
     }
 
-    private fun saveCache(cacheFile: File, result: com.sonance.musicplayer.lyrics.LyricsProviderResult) {
+    private fun saveCache(cacheFile: File, result: LyricsProviderResult) {
         try {
             val json = JSONObject().apply {
                 put("source", result.source)
@@ -145,177 +212,22 @@ class LyricsRepository(private val ctx: Context) {
         }
     }
 
-    private fun fetch(track: Track): JSONObject? {
-        val cleanTitle = cleanTitleForSearch(track.title)
-        val rawTitle = track.title.replace(Regex("""\.(mp3|m4a|flac|wav|aac|ogg|opus)$""", RegexOption.IGNORE_CASE), "").trim()
-        val cleanArtist = cleanArtistForSearch(track.artist, track.title)
-        val secs = if (track.duration > 0) track.duration else (track.durationMs / 1000)
-
-        // Tier 1: Exact match with track name, artist, and duration
-        if (cleanArtist.isNotBlank() && !cleanArtist.equals("Unknown artist", ignoreCase = true)) {
-            val titleEnc = enc(cleanTitle)
-            val artistEnc = enc(cleanArtist)
-            if (secs > 0) {
-                get("https://lrclib.net/api/get?track_name=$titleEnc&artist_name=$artistEnc&duration=$secs")?.let {
-                    try {
-                        val obj = JSONObject(it)
-                        if (hasLyrics(obj)) return obj
-                    } catch (_: Exception) {}
-                }
-            }
-            get("https://lrclib.net/api/get?track_name=$titleEnc&artist_name=$artistEnc")?.let {
-                try {
-                    val obj = JSONObject(it)
-                    if (hasLyrics(obj)) return obj
-                } catch (_: Exception) {}
-            }
-        }
-
-        // Tier 2: Search by clean title + artist combined
-        if (cleanTitle.isNotBlank() && cleanArtist.isNotBlank() && !cleanArtist.equals("Unknown artist", ignoreCase = true)) {
-            val queryEnc = enc("$cleanTitle $cleanArtist")
-            val arrStr = get("https://lrclib.net/api/search?q=$queryEnc")
-            if (arrStr != null) {
-                findFirstWithLyrics(arrStr)?.let { return it }
-            }
-        }
-
-        // Tier 3: Search by clean title alone
-        if (cleanTitle.isNotBlank()) {
-            val titleEnc = enc(cleanTitle)
-            val arrTitle = get("https://lrclib.net/api/search?q=$titleEnc")
-            if (arrTitle != null) {
-                findFirstWithLyrics(arrTitle)?.let { return it }
-            }
-        }
-
-        // Tier 4: Search by raw title
-        if (rawTitle.isNotBlank() && rawTitle != cleanTitle) {
-            val rawEnc = enc(rawTitle)
-            val arrRaw = get("https://lrclib.net/api/search?q=$rawEnc")
-            if (arrRaw != null) {
-                findFirstWithLyrics(arrRaw)?.let { return it }
-            }
-        }
-
-        return null
-    }
-
-    private fun findFirstWithLyrics(jsonArrayString: String): JSONObject? {
-        return try {
-            val list = JSONArray(jsonArrayString)
-            for (i in 0 until list.length()) {
-                val o = list.getJSONObject(i)
-                if (hasLyrics(o)) {
-                    return o
-                }
-            }
-            null
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private fun hasLyrics(o: JSONObject): Boolean {
-        val synced = o.optString("syncedLyrics")
-        val plain = o.optString("plainLyrics")
-        return synced.isNotBlank() || plain.isNotBlank()
-    }
-
-    private fun get(url: String): String? {
-        return try {
-            val c = URL(url).openConnection() as HttpURLConnection
-            c.connectTimeout = 8000
-            c.readTimeout = 8000
-            c.setRequestProperty("User-Agent", USER_AGENT)
-            c.setRequestProperty("Accept", "application/json")
-            try {
-                if (c.responseCode == 200) {
-                    c.inputStream.bufferedReader().readText()
-                } else {
-                    null
-                }
-            } finally {
-                c.disconnect()
-            }
-        } catch (e: Exception) {
-            Log.w(TAG, "Network request to $url failed: ${e.message}")
-            null
-        }
-    }
-
-    private fun enc(s: String): String {
-        return try {
-            URLEncoder.encode(s, "UTF-8")
-        } catch (_: Exception) {
-            s.replace(" ", "%20")
-        }
-    }
-
     fun parse(o: JSONObject): LyricsState {
+        val source = o.optString("source").ifBlank { "Online" }
         val synced = o.optString("syncedLyrics")
         if (synced.isNotBlank()) {
-            val lines = parseLrc(synced)
-            if (lines.isNotEmpty()) return LyricsState.Found(lines, true)
+            val lines = LyricsQueryCleaner.parseLrc(synced)
+            if (lines.isNotEmpty()) return LyricsState.Found(lines, true, source)
         }
         val plain = o.optString("plainLyrics")
         if (plain.isNotBlank()) {
-            val lines = plain.lines().map { it.trim() }.filter { it.isNotEmpty() }.map { LyricLine(-1L, it) }
-            if (lines.isNotEmpty()) return LyricsState.Found(lines, false)
+            val lines = LyricsQueryCleaner.parsePlainLines(plain)
+            if (lines.isNotEmpty()) return LyricsState.Found(lines, false, source)
         }
-        return LyricsState.NotFound
+        return LyricsState.NotFound(isOffline = !isNetworkAvailable())
     }
 
-    fun parseLrc(text: String): List<LyricLine> {
-        val stamp = Regex("""\[(\d+):(\d+(?:\.\d+)?)]""")
-        val out = mutableListOf<LyricLine>()
-        for (line in text.lines()) {
-            val stamps = stamp.findAll(line).toList()
-            if (stamps.isEmpty()) continue
-            val words = line.substring(stamps.last().range.last + 1).trim()
-            for (m in stamps) {
-                val min = m.groupValues[1].toLongOrNull() ?: 0L
-                val sec = m.groupValues[2].toDoubleOrNull() ?: 0.0
-                val ms = (min * 60_000 + sec * 1000).toLong()
-                out += LyricLine(ms, words)
-            }
-        }
-        return out.sortedBy { it.timeMs }
-    }
-
-    private fun cleanTitleForSearch(raw: String): String {
-        var t = raw.trim()
-        t = t.replace(Regex("""\.(mp3|m4a|flac|wav|aac|ogg|opus)$""", RegexOption.IGNORE_CASE), "")
-        t = t.replace(Regex("""^\d{1,3}[\s._-]+"""), "")
-        t = t.replace(Regex("""[-_]copy.*$""", RegexOption.IGNORE_CASE), "")
-        t = t.replace(Regex("""\s*[\(\[].*?(official|audio|video|lyrics|hd|hq|remastered|feat|ft\.).*?[\)\]]""", RegexOption.IGNORE_CASE), "")
-        t = t.replace('_', ' ')
-        if (t.contains(" - ")) {
-            val parts = t.split(" - ")
-            if (parts.size >= 2 && parts[1].isNotBlank()) {
-                t = parts[1].trim()
-            }
-        }
-        if (t.contains(" | ")) {
-            t = t.substringBefore(" | ")
-        }
-        return t.trim()
-    }
-
-    private fun cleanArtistForSearch(raw: String, titleRaw: String): String {
-        var a = raw.trim()
-        if (a.equals("<unknown>", ignoreCase = true) || a.equals("Unknown Artist", ignoreCase = true) || a.equals("Unknown", ignoreCase = true)) {
-            val withoutExt = titleRaw.replace(Regex("""\.(mp3|m4a|flac|wav|aac|ogg|opus)$""", RegexOption.IGNORE_CASE), "")
-            if (withoutExt.contains(" - ")) {
-                val parts = withoutExt.split(" - ")
-                if (parts[0].isNotBlank()) {
-                    return parts[0].replace(Regex("""^\d{1,3}[\s._-]+"""), "").replace('_', ' ').trim()
-                }
-            }
-            return ""
-        }
-        return a.replace('_', ' ').trim()
-    }
+    fun parseLrc(text: String): List<LyricLine> = LyricsQueryCleaner.parseLrc(text)
 
     private fun findLocalLrcFile(track: Track): String? {
         return try {
@@ -336,18 +248,118 @@ class LyricsRepository(private val ctx: Context) {
     }
 
     private fun extractEmbeddedLyrics(track: Track): String? {
-        val retriever = MediaMetadataRetriever()
         return try {
-            if (track.url.startsWith("content://")) {
-                retriever.setDataSource(ctx, Uri.parse(track.url))
-            } else if (track.url.isNotBlank() && !track.url.startsWith("http")) {
-                retriever.setDataSource(track.url.removePrefix("file://"))
-            } else return null
-            null
+            val stream: InputStream? = when {
+                track.url.startsWith("content://") -> ctx.contentResolver.openInputStream(Uri.parse(track.url))
+                track.url.isNotBlank() && !track.url.startsWith("http") -> {
+                    val f = File(track.url.removePrefix("file://"))
+                    if (f.exists() && f.canRead()) FileInputStream(f) else null
+                }
+                else -> null
+            }
+            stream?.use { parseId3v2UnsyncedLyrics(it) }
         } catch (_: Exception) {
             null
-        } finally {
-            try { retriever.release() } catch (_: Exception) {}
         }
+    }
+
+    /**
+     * Parses ID3v2.3 / ID3v2.4 USLT (Unsynchronised lyrics) frames directly from the audio header.
+     */
+    private fun parseId3v2UnsyncedLyrics(input: InputStream): String? {
+        val header = ByteArray(10)
+        if (input.read(header) != 10) return null
+        if (header[0].toInt() != 'I'.code || header[1].toInt() != 'D'.code || header[2].toInt() != '3'.code) {
+            return null
+        }
+        val majorVersion = header[3].toInt() and 0xFF
+        val flags = header[5].toInt() and 0xFF
+        val tagSize = ((header[6].toInt() and 0x7F) shl 21) or
+            ((header[7].toInt() and 0x7F) shl 14) or
+            ((header[8].toInt() and 0x7F) shl 7) or
+            (header[9].toInt() and 0x7F)
+
+        val bytesToRead = tagSize.coerceIn(0, 512 * 1024)
+        if (bytesToRead <= 10) return null
+
+        val tagBytes = ByteArray(bytesToRead)
+        var offset = 0
+        while (offset < bytesToRead) {
+            val read = input.read(tagBytes, offset, bytesToRead - offset)
+            if (read <= 0) break
+            offset += read
+        }
+
+        var pos = 0
+        // Skip ID3v2 extended header if flag bit 6 is set
+        if ((flags and 0x40) != 0 && offset >= 4) {
+            val extSize = if (majorVersion >= 4) {
+                ((tagBytes[0].toInt() and 0x7F) shl 21) or
+                    ((tagBytes[1].toInt() and 0x7F) shl 14) or
+                    ((tagBytes[2].toInt() and 0x7F) shl 7) or
+                    (tagBytes[3].toInt() and 0x7F)
+            } else {
+                ((tagBytes[0].toInt() and 0xFF) shl 24) or
+                    ((tagBytes[1].toInt() and 0xFF) shl 16) or
+                    ((tagBytes[2].toInt() and 0xFF) shl 8) or
+                    (tagBytes[3].toInt() and 0xFF) + 4
+            }
+            pos = extSize.coerceAtLeast(0)
+        }
+
+        while (pos + 10 <= offset) {
+            if (tagBytes[pos] == 0.toByte()) break
+            val frameId = String(tagBytes, pos, 4, StandardCharsets.ISO_8859_1)
+            val frameSize = if (majorVersion >= 4) {
+                ((tagBytes[pos + 4].toInt() and 0x7F) shl 21) or
+                    ((tagBytes[pos + 5].toInt() and 0x7F) shl 14) or
+                    ((tagBytes[pos + 6].toInt() and 0x7F) shl 7) or
+                    (tagBytes[pos + 7].toInt() and 0x7F)
+            } else {
+                ((tagBytes[pos + 4].toInt() and 0xFF) shl 24) or
+                    ((tagBytes[pos + 5].toInt() and 0xFF) shl 16) or
+                    ((tagBytes[pos + 6].toInt() and 0xFF) shl 8) or
+                    (tagBytes[pos + 7].toInt() and 0xFF)
+            }
+            pos += 10
+            if (frameSize <= 0 || pos + frameSize > offset) break
+
+            if (frameId == "USLT" && frameSize > 4) {
+                val encoding = tagBytes[pos].toInt() and 0xFF
+                // Skip encoding (1 byte) + language (3 bytes) + content descriptor (null-terminated)
+                var textStart = pos + 4
+                val charset: Charset = when (encoding) {
+                    1 -> StandardCharsets.UTF_16
+                    2 -> StandardCharsets.UTF_16BE
+                    3 -> StandardCharsets.UTF_8
+                    else -> StandardCharsets.ISO_8859_1
+                }
+                if (encoding == 1 || encoding == 2) {
+                    while (textStart + 1 < pos + frameSize) {
+                        if (tagBytes[textStart] == 0.toByte() && tagBytes[textStart + 1] == 0.toByte()) {
+                            textStart += 2
+                            break
+                        }
+                        textStart += 2
+                    }
+                } else {
+                    while (textStart < pos + frameSize) {
+                        if (tagBytes[textStart] == 0.toByte()) {
+                            textStart += 1
+                            break
+                        }
+                        textStart += 1
+                    }
+                }
+                val len = (pos + frameSize) - textStart
+                if (len > 0) {
+                    val decoded = String(tagBytes, textStart, len, charset)
+                        .trim('\u0000', '\uFEFF', ' ', '\r', '\n')
+                    if (decoded.isNotBlank()) return decoded
+                }
+            }
+            pos += frameSize
+        }
+        return null
     }
 }

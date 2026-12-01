@@ -89,7 +89,7 @@ class MainActivity : ComponentActivity() {
 
         repository = MusicRepository.getInstance(applicationContext)
         playbackManager = PlaybackManager.getInstance(applicationContext, repository)
-        InterstitialAdController.markSessionStarted(applicationContext)
+        InAppRatingManager.getInstance(applicationContext).preloadReviewInfo()
 
         if (intent?.action == Intent.ACTION_VIEW && intent?.data != null) {
             latestViewIntent = intent
@@ -147,21 +147,67 @@ class MainActivity : ComponentActivity() {
             val videoList by videoRepo.videos.collectAsState()
             val globalVideoManager = remember { com.sonance.musicplayer.video.GlobalVideoManager.getInstance(applicationContext) }
 
+            // Effective Pro check (strictly follows real verified subscription)
+            val isProEffective = remember(userSubscription.isPro, remoteSettings.forceProOverride) {
+                if (remoteSettings.forceProOverride == "force_false") {
+                    false
+                } else {
+                    userSubscription.isPro
+                }
+            }
+
+            fun enterMusicSectionWithOnceRewarded(
+                isMusicLibraryOrHome: Boolean = false,
+                action: () -> Unit
+            ) {
+                if (RewardedAdController.shouldShowOncePerUserForMusicSection(
+                        context = applicationContext,
+                        isPro = isProEffective,
+                        admobEnabled = remoteSettings.admobEnabled,
+                        isMusicLibraryOrHome = isMusicLibraryOrHome
+                    )
+                ) {
+                    RewardedAdController.showOncePerUserMutedRewardedAd(
+                        activity = this@MainActivity,
+                        adUnitId = remoteSettings.admobRewardedUnitId,
+                        onComplete = action
+                    )
+                } else {
+                    if (!isProEffective &&
+                        remoteSettings.admobEnabled &&
+                        RewardedAdController.hasPlayedMusicOnce(applicationContext) &&
+                        !RewardedAdController.hasShownOncePerUser(applicationContext) &&
+                        !RewardedAdController.isAdReady()
+                    ) {
+                        RewardedAdController.loadRewardedAd(
+                            this@MainActivity,
+                            remoteSettings.admobRewardedUnitId
+                        )
+                    }
+                    action()
+                }
+            }
+
             fun navigateTo(newView: ActiveView, newPlaylistId: String? = null) {
                 if (activeView != newView || activePlaylistId != newPlaylistId) {
-                    viewBackStack.add(activeView)
-                    playlistIdBackStack.add(activePlaylistId)
-                    activeView = newView
-                    activePlaylistId = newPlaylistId
-                    currentSortBy = when (newView) {
-                        ActiveView.MOST_PLAY -> "plays"
-                        ActiveView.RECENT_PLAY -> "recent"
-                        ActiveView.RECENT_ADD -> "date_added"
-                        else -> "title"
-                    }
-                    if (newView == ActiveView.RECENT_ADD || newView == ActiveView.LIBRARY) {
-                        scope.launch(Dispatchers.IO) {
-                            repository.scanMediaStore(force = true)
+                    val isLibraryOrHomeOrVideo = newView == ActiveView.HOME ||
+                        newView == ActiveView.LIBRARY ||
+                        newView == ActiveView.VIDEOS
+                    enterMusicSectionWithOnceRewarded(isMusicLibraryOrHome = isLibraryOrHomeOrVideo) {
+                        viewBackStack.add(activeView)
+                        playlistIdBackStack.add(activePlaylistId)
+                        activeView = newView
+                        activePlaylistId = newPlaylistId
+                        currentSortBy = when (newView) {
+                            ActiveView.MOST_PLAY -> "plays"
+                            ActiveView.RECENT_PLAY -> "recent"
+                            ActiveView.RECENT_ADD -> "date_added"
+                            else -> "title"
+                        }
+                        if (newView == ActiveView.RECENT_ADD || newView == ActiveView.LIBRARY) {
+                            scope.launch(Dispatchers.IO) {
+                                repository.scanMediaStore(force = true)
+                            }
                         }
                     }
                 }
@@ -184,8 +230,6 @@ class MainActivity : ComponentActivity() {
             var trimmingTrack by remember { mutableStateOf<Track?>(null) }
             var isKaraokeStudioOpen by remember { mutableStateOf(false) }
             var isMusicBassOpen by remember { mutableStateOf(false) }
-            var isInterstitialAdOpen by remember { mutableStateOf(false) }
-            var pendingPostAdAction by remember { mutableStateOf<(() -> Unit)?>(null) }
             var isRatingDialogOpen by remember { mutableStateOf(false) }
             var isVideoFullscreen by remember { mutableStateOf(false) }
             var isVideoSearchOpen by remember { mutableStateOf(false) }
@@ -210,10 +254,6 @@ class MainActivity : ComponentActivity() {
 
             val handleBack: () -> Unit = {
                 when {
-                    isInterstitialAdOpen -> {
-                        isInterstitialAdOpen = false
-                        pendingPostAdAction = null
-                    }
                     isProUpgradeOpen -> isProUpgradeOpen = false
                     trimmingTrack != null -> {
                         trimmingTrack = null
@@ -281,15 +321,6 @@ class MainActivity : ComponentActivity() {
                 handleBack()
             }
 
-            // Effective Pro check (strictly follows real verified subscription)
-            val isProEffective = remember(userSubscription.isPro, remoteSettings.forceProOverride) {
-                if (remoteSettings.forceProOverride == "force_false") {
-                    false
-                } else {
-                    userSubscription.isPro
-                }
-            }
-
             // Ensure Karaoke stays OFF for non-PRO users
             LaunchedEffect(isProEffective, isKaraokeMode) {
                 if (!isProEffective && isKaraokeMode) {
@@ -297,12 +328,19 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            fun executeWithInterstitialAd(action: () -> Unit) {
-                if (InterstitialAdController.shouldTriggerInterstitial(isProEffective, remoteSettings.admobEnabled)) {
-                    pendingPostAdAction = action
-                    isInterstitialAdOpen = true
-                } else {
-                    action()
+            // Mark music played & ensure once-per-user muted rewarded ad is preloaded
+            LaunchedEffect(isPlaying, currentTrack?.id, isProEffective, remoteSettings.admobEnabled) {
+                if (isPlaying && currentTrack != null) {
+                    RewardedAdController.markMusicPlayed(applicationContext)
+                    if (!isProEffective &&
+                        remoteSettings.admobEnabled &&
+                        !RewardedAdController.hasShownOncePerUser(applicationContext)
+                    ) {
+                        RewardedAdController.loadRewardedAd(
+                            this@MainActivity,
+                            remoteSettings.admobRewardedUnitId
+                        )
+                    }
                 }
             }
 
@@ -346,6 +384,45 @@ class MainActivity : ComponentActivity() {
 
             val notifPrefs = remember {
                 applicationContext.getSharedPreferences("sonance_ui_prefs", Context.MODE_PRIVATE)
+            }
+            var homeWallpaperLogoBounds by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
+            var seenWallpaperPrompt by remember {
+                mutableStateOf(notifPrefs.getBoolean("seen_onboarding_wallpaper_prompt_v1", false))
+            }
+            var seenThemePrompt by remember {
+                mutableStateOf(notifPrefs.getBoolean("seen_onboarding_theme_prompt_v1", false))
+            }
+            var lastReviewCountedTrackId by remember { mutableStateOf<String?>(null) }
+
+            val anyStudioOrOverlayModalOpen = isEqualizerOpen ||
+                isMusicBassOpen ||
+                isKaraokeStudioOpen ||
+                isProUpgradeOpen ||
+                trimmingTrack != null
+            LaunchedEffect(anyStudioOrOverlayModalOpen) {
+                playbackManager.setStudioModalOpen(anyStudioOrOverlayModalOpen)
+            }
+            LaunchedEffect(isThemePickerOpen) {
+                if (isThemePickerOpen && !seenWallpaperPrompt) {
+                    seenWallpaperPrompt = true
+                    notifPrefs.edit().putBoolean("seen_onboarding_wallpaper_prompt_v1", true).apply()
+                }
+            }
+            LaunchedEffect(isPlayerThemePickerOpen) {
+                if (isPlayerThemePickerOpen && !seenThemePrompt) {
+                    seenThemePrompt = true
+                    notifPrefs.edit().putBoolean("seen_onboarding_theme_prompt_v1", true).apply()
+                }
+            }
+            LaunchedEffect(currentTrack?.id, isPlaying, isFullPlayerOpen, seenThemePrompt) {
+                val activeTrack = currentTrack
+                if (isPlaying && activeTrack != null && activeTrack.id != lastReviewCountedTrackId) {
+                    kotlinx.coroutines.delay(2200L)
+                    if (playbackManager.isPlaying.value && (!isFullPlayerOpen || seenThemePrompt)) {
+                        lastReviewCountedTrackId = activeTrack.id
+                        InAppRatingManager.getInstance(applicationContext).onMusicTrackPlayedForReview(this@MainActivity)
+                    }
+                }
             }
 
             val notificationPermissionLauncher = rememberLauncherForActivityResult(
@@ -489,7 +566,7 @@ class MainActivity : ComponentActivity() {
                             sourceType = "external"
                         )
                     }
-                    InterstitialAdController.recordSongPlayed(applicationContext)
+                    RewardedAdController.markMusicPlayed(applicationContext)
                     playbackManager.playTrack(track)
                     isFullPlayerOpen = true
                 }
@@ -539,17 +616,24 @@ class MainActivity : ComponentActivity() {
             val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
             DisposableEffect(lifecycleOwner) {
                 val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-                    if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-                        val granted = checkAudioPermission()
-                        if (granted != hasAudioPermission) {
-                            hasAudioPermission = granted
-                            if (granted) {
-                                scope.launch(Dispatchers.IO) {
-                                    repository.scanMediaStore(force = true)
-                                    videoRepo.scanDeviceVideos()
+                    when (event) {
+                        androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
+                            playbackManager.setAppForeground(true)
+                            val granted = checkAudioPermission()
+                            if (granted != hasAudioPermission) {
+                                hasAudioPermission = granted
+                                if (granted) {
+                                    scope.launch(Dispatchers.IO) {
+                                        repository.scanMediaStore(force = true)
+                                        videoRepo.scanDeviceVideos()
+                                    }
                                 }
                             }
                         }
+                        androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> {
+                            playbackManager.setAppForeground(false)
+                        }
+                        else -> Unit
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(observer)
@@ -572,10 +656,13 @@ class MainActivity : ComponentActivity() {
 
                 // Defer ad preloading past the splash window so initial UI frame renders smoothly
                 kotlinx.coroutines.delay(1600L)
-                if (!isProEffective && remoteSettings.admobEnabled) {
-                    com.sonance.musicplayer.ui.components.InterstitialAdController.loadInterstitial(
+                if (!isProEffective &&
+                    remoteSettings.admobEnabled &&
+                    !RewardedAdController.hasShownOncePerUser(applicationContext)
+                ) {
+                    RewardedAdController.loadRewardedAd(
                         this@MainActivity,
-                        remoteSettings.admobInterstitialUnitId.ifBlank { com.sonance.musicplayer.ui.components.PRODUCTION_INTERSTITIAL_UNIT_ID }
+                        remoteSettings.admobRewardedUnitId
                     )
                 }
             }
@@ -588,6 +675,13 @@ class MainActivity : ComponentActivity() {
                 appTheme = appTheme,
                 hasDarkWallpaperOverlay = customWallpaperUri != null
             ) { theme ->
+                CompositionLocalProvider(
+                    LocalWallpaperLogoBoundsCallback provides { rect ->
+                        if (!rect.isEmpty) {
+                            homeWallpaperLogoBounds = rect
+                        }
+                    }
+                ) {
                 val activeViewTitle: String = remember(activeView, activePlaylistId, playlists) {
                     when (activeView) {
                         ActiveView.HOME -> "Music Player"
@@ -808,7 +902,7 @@ class MainActivity : ComponentActivity() {
                                         onSearchChange = { searchQuery = it },
                                         isPro = isProEffective,
                                         onOpenPro = { isProUpgradeOpen = true },
-                                        onOpenEqualizer = { isEqualizerOpen = true },
+                                        onOpenEqualizer = { enterMusicSectionWithOnceRewarded { isEqualizerOpen = true } },
                                         onOpenSettings = { isSettingsOpen = true },
                                         onSortSelected = { sortKey -> currentSortBy = sortKey },
                                         onPlayAll = {
@@ -838,7 +932,8 @@ class MainActivity : ComponentActivity() {
                                     isThemePickerOpen ||
                                     isPlayerThemePickerOpen ||
                                     isSettingsOpen ||
-                                    isWidgetsOpen
+                                    isWidgetsOpen ||
+                                    isProUpgradeOpen
                                 if (activeView == ActiveView.VIDEOS) {
                                     if (!isVideoFullscreen) {
                                         Column(
@@ -958,12 +1053,7 @@ class MainActivity : ComponentActivity() {
                                     recentPlayCount = recentTrackIds.size.coerceAtLeast(musicOnlyTracks.count { it.lastPlayed > 0L || it.playCount > 0 }),
                                     mostPlayCount = musicOnlyTracks.count { it.playCount > 0 },
                                     onSelectView = { selected ->
-                                        when (selected) {
-                                            ActiveView.VIDEOS -> {
-                                                executeWithInterstitialAd { navigateTo(selected) }
-                                            }
-                                            else -> navigateTo(selected)
-                                        }
+                                        navigateTo(selected)
                                     },
                                     onSelectPlaylist = { plId ->
                                         navigateTo(ActiveView.PLAYLIST_DETAIL, plId)
@@ -971,35 +1061,43 @@ class MainActivity : ComponentActivity() {
                                     onOpenCreatePlaylist = { isCreatePlaylistOpen = true },
                                     onShuffleAll = {
                                         if (musicOnlyTracks.isNotEmpty()) {
-                                            InterstitialAdController.recordSongPlayed(applicationContext)
+                                            RewardedAdController.markMusicPlayed(applicationContext)
                                             playbackManager.setQueue(musicOnlyTracks.shuffled(), 0)
                                         }
                                     },
                                     onOpenMusicTrim = {
-                                        trimmingTrack = currentTrack ?: tracks.firstOrNull()
+                                        enterMusicSectionWithOnceRewarded {
+                                            trimmingTrack = currentTrack ?: tracks.firstOrNull()
+                                        }
                                     },
                                     onOpenKaraoke = {
-                                        if (!isProEffective) {
-                                            isProUpgradeOpen = true
-                                        } else {
+                                        enterMusicSectionWithOnceRewarded {
                                             isKaraokeStudioOpen = true
                                         }
                                     },
                                     onOpenMusicBass = {
-                                        isMusicBassOpen = true
+                                        enterMusicSectionWithOnceRewarded {
+                                            isMusicBassOpen = true
+                                        }
                                     },
                                     onOpenEqualizer = {
-                                        isEqualizerOpen = true
+                                        enterMusicSectionWithOnceRewarded {
+                                            isEqualizerOpen = true
+                                        }
                                     },
                                     recentTracks = recentPlayTracks,
                                     onPlayTrack = { tr, list ->
-                                        InterstitialAdController.recordSongPlayed(applicationContext)
-                                        repository.recordRecentPlay(tr.id, tr.title, tr.artist)
-                                        playbackManager.store.addRecent(tr.id)
-                                        playbackManager.statsTracker.onTrackStarted(tr.id)
-                                        val idx = list.indexOfFirst { it.id == tr.id }.coerceAtLeast(0)
-                                        playbackManager.setQueue(list, idx)
-                                        isFullPlayerOpen = true
+                                        if (playbackManager.isCallInProgress()) {
+                                            playbackManager.playTrack(tr, list)
+                                        } else {
+                                            RewardedAdController.markMusicPlayed(applicationContext)
+                                            repository.recordRecentPlay(tr.id, tr.title, tr.artist)
+                                            playbackManager.store.addRecent(tr.id)
+                                            playbackManager.statsTracker.onTrackStarted(tr.id)
+                                            val idx = list.indexOfFirst { it.id == tr.id }.coerceAtLeast(0)
+                                            playbackManager.setQueue(list, idx)
+                                            isFullPlayerOpen = true
+                                        }
                                     },
                                     onToggleFavorite = { trId ->
                                         playbackManager.toggleFavorite(trId)
@@ -1053,32 +1151,36 @@ class MainActivity : ComponentActivity() {
                                     admobEnabled = remoteSettings.admobEnabled,
                                     onOpenProUpgrade = { isProUpgradeOpen = true },
                                     onPlayTrack = { track, list ->
-                                        InterstitialAdController.recordSongPlayed(applicationContext)
-                                        repository.recordRecentPlay(track.id, track.title, track.artist)
-                                        playbackManager.store.addRecent(track.id)
-                                        playbackManager.statsTracker.onTrackStarted(track.id)
-                                        if (currentTrack?.id == track.id) {
-                                            // Tapping currently playing music brings up the full player interface directly
-                                            isFullPlayerOpen = true
+                                        if (playbackManager.isCallInProgress()) {
+                                            playbackManager.playTrack(track, list)
                                         } else {
-                                            if (searchQuery.isNotBlank()) {
-                                                when (playerSettings.queueAfterSearching) {
-                                                    "Play immediately & replace queue" -> playbackManager.setQueue(listOf(track), 0)
-                                                    "Add to current queue" -> playbackManager.addToQueue(track)
-                                                    "Play next" -> playbackManager.playNext(track)
-                                                    else -> {
-                                                        val idx = list.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
-                                                        playbackManager.setQueue(list, idx)
-                                                    }
-                                                }
-                                            } else if (playerSettings.clickTracksAddToCurrentQueue) {
-                                                playbackManager.addToQueue(track)
+                                            RewardedAdController.markMusicPlayed(applicationContext)
+                                            repository.recordRecentPlay(track.id, track.title, track.artist)
+                                            playbackManager.store.addRecent(track.id)
+                                            playbackManager.statsTracker.onTrackStarted(track.id)
+                                            if (currentTrack?.id == track.id) {
+                                                // Tapping currently playing music brings up the full player interface directly
+                                                isFullPlayerOpen = true
                                             } else {
-                                                val idx = list.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
-                                                playbackManager.setQueue(list, idx)
+                                                if (searchQuery.isNotBlank()) {
+                                                    when (playerSettings.queueAfterSearching) {
+                                                        "Play immediately & replace queue" -> playbackManager.setQueue(listOf(track), 0)
+                                                        "Add to current queue" -> playbackManager.addToQueue(track)
+                                                        "Play next" -> playbackManager.playNext(track)
+                                                        else -> {
+                                                            val idx = list.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+                                                            playbackManager.setQueue(list, idx)
+                                                        }
+                                                    }
+                                                } else if (playerSettings.clickTracksAddToCurrentQueue) {
+                                                    playbackManager.addToQueue(track)
+                                                } else {
+                                                    val idx = list.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+                                                    playbackManager.setQueue(list, idx)
+                                                }
+                                                // Open the full player interface directly
+                                                isFullPlayerOpen = true
                                             }
-                                            // Open the full player interface directly
-                                            isFullPlayerOpen = true
                                         }
                                     },
                                     onToggleFavorite = { trId ->
@@ -1097,8 +1199,13 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onPlayTracks = { selTracks ->
                                         if (selTracks.isNotEmpty()) {
-                                            playbackManager.setQueue(selTracks, 0)
-                                            isFullPlayerOpen = true
+                                            RewardedAdController.markMusicPlayed(applicationContext)
+                                            if (playbackManager.isCallInProgress()) {
+                                                playbackManager.setQueue(selTracks, 0)
+                                            } else {
+                                                playbackManager.setQueue(selTracks, 0)
+                                                isFullPlayerOpen = true
+                                            }
                                         }
                                     },
                                     onAddTracksToPlaylist = { trackIds, plId ->
@@ -1122,13 +1229,18 @@ class MainActivity : ComponentActivity() {
                                         android.widget.Toast.makeText(applicationContext, "Added ${selTracks.size} songs to queue", android.widget.Toast.LENGTH_SHORT).show()
                                     },
                                     onOpenMusicTrim = { tr ->
-                                        trimmingTrack = tr
+                                        enterMusicSectionWithOnceRewarded {
+                                            trimmingTrack = tr
+                                        }
                                     },
-                                    onOpenLyrics = { tr ->
-                                        executeWithInterstitialAd { isLyricsModeOpen = true }
+                                    onOpenLyrics = { _ ->
+                                        enterMusicSectionWithOnceRewarded {
+                                            isLyricsModeOpen = true
+                                        }
                                     },
                                     onShuffleAll = { list ->
                                         if (list.isNotEmpty()) {
+                                            RewardedAdController.markMusicPlayed(applicationContext)
                                             playbackManager.setQueue(list.shuffled(), 0)
                                             isFullPlayerOpen = true
                                         }
@@ -1161,6 +1273,38 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     }
+                        val showWallpaperSpotlight = !showSplashScreen &&
+                            hasAudioPermission &&
+                            !seenWallpaperPrompt &&
+                            activeView == ActiveView.HOME &&
+                            !isFullPlayerOpen &&
+                            !isSidebarOpen &&
+                            !isThemePickerOpen &&
+                            !isPlayerThemePickerOpen &&
+                            !isProUpgradeOpen &&
+                            !isSettingsOpen &&
+                            !isWidgetsOpen &&
+                            !isEqualizerOpen &&
+                            !isMusicBassOpen &&
+                            !isKaraokeStudioOpen &&
+                            !isDriveModeOpen &&
+                            !isLyricsModeOpen &&
+                            homeWallpaperLogoBounds != null
+                        OnboardingSpotlightOverlay(
+                            visible = showWallpaperSpotlight,
+                            type = OnboardingSpotlightType.WALLPAPER,
+                            targetBounds = homeWallpaperLogoBounds,
+                            accentColor = theme.accentColor,
+                            onActionClick = {
+                                seenWallpaperPrompt = true
+                                notifPrefs.edit().putBoolean("seen_onboarding_wallpaper_prompt_v1", true).apply()
+                                isThemePickerOpen = true
+                            },
+                            onDismiss = {
+                                seenWallpaperPrompt = true
+                                notifPrefs.edit().putBoolean("seen_onboarding_wallpaper_prompt_v1", true).apply()
+                            }
+                        )
                     }
                 }
 
@@ -1176,16 +1320,16 @@ class MainActivity : ComponentActivity() {
                     },
                     onOpenCreatePlaylist = { isCreatePlaylistOpen = true },
                     onOpenEqualizer = {
-                        isEqualizerOpen = true
+                        enterMusicSectionWithOnceRewarded { isEqualizerOpen = true }
                     },
                     onToggleRepeat = { playbackManager.cycleRepeatMode() },
                     onOpenThemes = { isThemePickerOpen = true },
                     onOpenSleepTimer = { isSleepTimerOpen = true },
                     onEnterDriveMode = {
-                        executeWithInterstitialAd { isDriveModeOpen = true }
+                        enterMusicSectionWithOnceRewarded { isDriveModeOpen = true }
                     },
                     onEnterLyricsMode = {
-                        executeWithInterstitialAd { isLyricsModeOpen = true }
+                        enterMusicSectionWithOnceRewarded { isLyricsModeOpen = true }
                     },
                     onOpenWidgets = { isWidgetsOpen = true },
                     onOpenSettings = { isSettingsOpen = true },
@@ -1240,20 +1384,44 @@ class MainActivity : ComponentActivity() {
                             ).show()
                         }
                     },
-                    onOpenEqualizer = { isEqualizerOpen = true },
+                    onOpenEqualizer = {
+                        enterMusicSectionWithOnceRewarded { isEqualizerOpen = true }
+                    },
                     onOpenSleepTimer = { isSleepTimerOpen = true },
                     onOpenLyrics = {
-                        isFullPlayerOpen = false
-                        isLyricsModeOpen = true
+                        enterMusicSectionWithOnceRewarded {
+                            isFullPlayerOpen = false
+                            isLyricsModeOpen = true
+                        }
                     },
                     onOpenQueue = { isQueueOpen = true },
-                    onOpenMusicTrim = { tr -> trimmingTrack = tr },
+                    onOpenMusicTrim = { tr ->
+                        enterMusicSectionWithOnceRewarded { trimmingTrack = tr }
+                    },
                     isPro = isProEffective,
                     admobEnabled = remoteSettings.admobEnabled,
                     playerTheme = playerTheme,
                     onOpenPlayerThemes = { isPlayerThemePickerOpen = true },
                     onOpenWallpapers = { isThemePickerOpen = true },
-                    onOpenProUpgrade = { isProUpgradeOpen = true }
+                    onOpenProUpgrade = { isProUpgradeOpen = true },
+                    onUpdateLyrics = { trId, lyrics -> repository.updateLyrics(trId, lyrics) },
+                    showThemeSpotlight = !showSplashScreen &&
+                        hasAudioPermission &&
+                        !seenThemePrompt &&
+                        isFullPlayerOpen &&
+                        currentTrack != null &&
+                        !isPlayerThemePickerOpen &&
+                        !isThemePickerOpen &&
+                        !isProUpgradeOpen &&
+                        !isEqualizerOpen &&
+                        !isSleepTimerOpen &&
+                        !isQueueOpen &&
+                        !isDriveModeOpen &&
+                        !isLyricsModeOpen,
+                    onDismissThemeSpotlight = {
+                        seenThemePrompt = true
+                        notifPrefs.edit().putBoolean("seen_onboarding_theme_prompt_v1", true).apply()
+                    }
                 )
 
                 // Queue Sheet
@@ -1281,6 +1449,7 @@ class MainActivity : ComponentActivity() {
                     },
                     settings = eqSettings,
                     onApplySettings = { newSettings ->
+                        playbackManager.notifyStudioModalOpened()
                         repository.saveEqualizer(newSettings)
                         playbackManager.applyEqualizerSettings(newSettings)
                     },
@@ -1478,25 +1647,6 @@ class MainActivity : ComponentActivity() {
                     defaultOneTimePrice = remoteSettings.proLifetimePrice.ifBlank { "$5.00" }
                 )
 
-                // Full-Screen Interstitial Ad Dialog (non-blocking for background music)
-                InterstitialAdDialog(
-                    isOpen = isInterstitialAdOpen,
-                    onDismiss = {
-                        isInterstitialAdOpen = false
-                        val pending = pendingPostAdAction
-                        pendingPostAdAction = null
-                        pending?.invoke()
-                    },
-                    onOpenPro = {
-                        isInterstitialAdOpen = false
-                        val pending = pendingPostAdAction
-                        pendingPostAdAction = null
-                        pending?.invoke()
-                        isProUpgradeOpen = true
-                    },
-                    theme = theme
-                )
-
                 // Rating Dialog (triggered on Studio Tool exit or Settings)
                 RatingDialog(
                     isOpen = isRatingDialogOpen,
@@ -1533,6 +1683,7 @@ class MainActivity : ComponentActivity() {
                         },
                         theme = theme
                     )
+                }
                 }
             }
         }

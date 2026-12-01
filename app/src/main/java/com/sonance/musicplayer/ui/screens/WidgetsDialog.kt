@@ -151,18 +151,22 @@ fun WidgetsDialog(
                     .statusBarsPadding()
                     .navigationBarsPadding()
             ) {
-                // Header
+                // Header (weighted title so the trailing badge never crushes vertically)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
                         IconButton(
                             onClick = onClose,
-                            modifier = Modifier.testTag("btn_widgets_back")
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("btn_widgets_back")
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -170,13 +174,15 @@ fun WidgetsDialog(
                                 tint = Color.White
                             )
                         }
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Column {
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Home Screen Widgets",
                                 color = Color.White,
                                 fontSize = 18.sp,
-                                fontWeight = FontWeight.ExtraBold
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = if (totalPinned > 0) {
@@ -185,19 +191,27 @@ fun WidgetsDialog(
                                     "10 working styles • Tap Add to Home"
                                 },
                                 color = Color(0xFF94A3B8),
-                                fontSize = 11.5.sp
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
 
+                    Spacer(modifier = Modifier.width(8.dp))
+
                     Surface(
                         shape = CircleShape,
                         color = theme.accentColor.copy(alpha = 0.18f),
-                        border = BorderStroke(1.dp, theme.accentColor.copy(alpha = 0.5f))
+                        border = BorderStroke(1.dp, theme.accentColor.copy(alpha = 0.5f)),
+                        modifier = Modifier
+                            .padding(end = 4.dp)
+                            .widthIn(min = 74.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Widgets,
@@ -210,7 +224,9 @@ fun WidgetsDialog(
                                 text = "10 FREE",
                                 color = theme.accentColor,
                                 fontSize = 10.5.sp,
-                                fontWeight = FontWeight.ExtraBold
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -253,12 +269,14 @@ fun WidgetsDialog(
                     }
                 }
 
-                // Scrollable List of 10 Widgets
+                // Scrollable List of 10 Widgets (centered max width on tablets)
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .widthIn(max = 620.dp)
+                        .align(Alignment.CenterHorizontally)
                         .weight(1f),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     items(displayedWidgets, key = { it.id }) { style ->
@@ -367,12 +385,18 @@ private fun WidgetGalleryCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
                             text = style.title,
                             color = Color.White,
                             fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Surface(
@@ -384,6 +408,8 @@ private fun WidgetGalleryCard(
                                 color = Color(0xFFCBD5E1),
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
@@ -398,6 +424,8 @@ private fun WidgetGalleryCard(
                                     color = Color(0xFF4ADE80),
                                     fontSize = 9.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }

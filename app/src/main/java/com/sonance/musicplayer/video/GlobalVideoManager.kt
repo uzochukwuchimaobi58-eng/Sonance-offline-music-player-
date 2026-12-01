@@ -3,6 +3,7 @@ package com.sonance.musicplayer.video
 import android.app.Activity
 import android.app.PictureInPictureParams
 import android.content.Context
+import android.media.AudioManager
 import android.os.Build
 import android.util.Rational
 import androidx.media3.common.AudioAttributes
@@ -72,10 +73,27 @@ class GlobalVideoManager private constructor(context: Context) {
         return exoPlayer!!
     }
 
+    private fun isCallInProgress(): Boolean {
+        val am = appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return false
+        val mode = try { am.mode } catch (_: Throwable) { AudioManager.MODE_NORMAL }
+        return mode == AudioManager.MODE_RINGTONE ||
+            mode == AudioManager.MODE_IN_CALL ||
+            mode == AudioManager.MODE_IN_COMMUNICATION ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && mode == AudioManager.MODE_CALL_SCREENING) ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && (
+                mode == AudioManager.MODE_CALL_REDIRECT ||
+                mode == AudioManager.MODE_COMMUNICATION_REDIRECT
+            ))
+    }
+
     /**
      * Start playing video, optionally with continuous loop enabled across the app.
      */
     fun playVideo(video: VideoItem, loop: Boolean = false, showFloating: Boolean = false) {
+        if (isCallInProgress()) {
+            android.widget.Toast.makeText(appContext, "Playback paused until call ends", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
         val player = getPlayer()
         _currentVideo.value = video
         _isLooping.value = loop
@@ -105,6 +123,10 @@ class GlobalVideoManager private constructor(context: Context) {
                 player.pause()
                 _isPlaying.value = false
             } else {
+                if (isCallInProgress()) {
+                    android.widget.Toast.makeText(appContext, "Playback paused until call ends", android.widget.Toast.LENGTH_SHORT).show()
+                    return
+                }
                 player.play()
                 _isPlaying.value = true
             }

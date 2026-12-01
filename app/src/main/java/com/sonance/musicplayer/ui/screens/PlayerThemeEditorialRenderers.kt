@@ -629,19 +629,7 @@ fun StudioPianoPlayerLayout(state: PlayerThemeUiState) {
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                IconButton(onClick = state.onOpenEqualizer, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Default.Tune, contentDescription = "Equalizer", tint = Color.White, modifier = Modifier.size(20.dp))
-                }
-                IconButton(onClick = state.onOpenQueue, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Default.QueueMusic, contentDescription = "Queue", tint = Color.White, modifier = Modifier.size(20.dp))
-                }
-            }
+            Spacer(modifier = Modifier.height(10.dp))
 
             // Signature white bottom drawer tab (icon-only)
             Surface(
@@ -856,19 +844,7 @@ fun MonochromeGlassPlayerLayout(state: PlayerThemeUiState) {
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    IconButton(
-                        onClick = { state.onOpenQueue() },
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.SpeakerGroup,
-                            contentDescription = "Queue",
-                            tint = Color.White.copy(alpha = 0.75f),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+                    Spacer(modifier = Modifier.height(6.dp))
                 }
             }
         }
@@ -1357,31 +1333,7 @@ fun SunsetPillPlayerLayout(state: PlayerThemeUiState) {
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = state.onOpenEqualizer, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Default.Tune, contentDescription = "Equalizer", tint = Color.White.copy(alpha = 0.85f))
-                }
-                IconButton(
-                    onClick = { state.onToggleInlineLyrics() },
-                    modifier = Modifier.size(48.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Subtitles,
-                        contentDescription = "Lyrics",
-                        tint = Color.White.copy(alpha = 0.85f),
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                IconButton(onClick = state.onOpenQueue, modifier = Modifier.size(48.dp)) {
-                    Icon(Icons.Default.QueueMusic, contentDescription = "Queue", tint = Color.White.copy(alpha = 0.85f))
-                }
-            }
+            Spacer(modifier = Modifier.height(6.dp))
         }
     }
 }

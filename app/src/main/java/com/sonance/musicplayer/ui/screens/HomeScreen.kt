@@ -106,15 +106,18 @@ fun HomeScreen(
     }
     val effectiveMostPlayCount = mostPlayCount ?: remember(tracks) { tracks.count { it.playCount > 0 } }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier.fillMaxSize()
     ) {
+        val isCompactScreen = maxWidth < 360.dp
         val scrollState = rememberScrollState()
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .widthIn(max = 700.dp)
+                .align(Alignment.TopCenter)
                 .verticalScroll(scrollState)
-                .padding(horizontal = 14.dp, vertical = 6.dp)
+                .padding(horizontal = if (isCompactScreen) 10.dp else 14.dp, vertical = 6.dp)
         ) {
             // Cloud Broadcast Announcement (if active)
             if (remoteSettings != null && remoteSettings.announcementEnabled && !isAnnouncementDismissed) {
@@ -295,7 +298,8 @@ fun HomeScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Box(
                         modifier = Modifier
@@ -308,7 +312,9 @@ fun HomeScreen(
                         color = Color.White,
                         fontSize = 13.5.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 1.2.sp
+                        letterSpacing = 1.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
 
@@ -338,7 +344,9 @@ fun HomeScreen(
                                 color = Color(0xFF86EFAC),
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 0.6.sp
+                                letterSpacing = 0.6.sp,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -363,26 +371,30 @@ fun HomeScreen(
                 }
             }
 
-            // Studio Tools Grid - Clean spacing directly on top of the user selected wallpaper
+            // Studio Tools Grid - IntrinsicSize.Max matches row heights so text never clips on any device or font scale
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 // Top Row: Music Trim & Karaoke Mode with spacing
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Box(modifier = Modifier.weight(1f)) {
+                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                         StudioMusicTrimModule(
                             activeAudioEffect = activeAudioEffect,
+                            isCompact = isCompactScreen,
                             onClick = onOpenMusicTrim
                         )
                     }
-                    Box(modifier = Modifier.weight(1f)) {
+                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                         StudioKaraokeModule(
                             isActive = isKaraokeActive,
                             isPro = isPro,
+                            isCompact = isCompactScreen,
                             onClick = onOpenKaraoke
                         )
                     }
@@ -390,18 +402,22 @@ fun HomeScreen(
 
                 // Bottom Row: Music Bass & Sound Equalizer with spacing
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Max),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Box(modifier = Modifier.weight(1f)) {
+                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                         StudioMusicBassModule(
                             settings = musicBassSettings,
+                            isCompact = isCompactScreen,
                             onClick = onOpenMusicBass
                         )
                     }
-                    Box(modifier = Modifier.weight(1f)) {
+                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
                         StudioSoundEqualizerModule(
                             eqSettings = eqSettings,
+                            isCompact = isCompactScreen,
                             onClick = onOpenEqualizer
                         )
                     }
@@ -453,7 +469,7 @@ private fun BeveledGemCard(
 ) {
     Surface(
         modifier = modifier
-            .height(84.dp)
+            .heightIn(min = 86.dp)
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .shadow(6.dp, RoundedCornerShape(16.dp))
@@ -541,11 +557,11 @@ private fun BeveledGemCard(
                 }
             }
 
-            // Center Content: Iconic Symbol + Capitalized Label
+            // Center Content: Iconic Symbol + Capitalized Label (cleared below count badge so numbers never overlap icon)
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                    .fillMaxWidth()
+                    .padding(start = 4.dp, end = 4.dp, top = 22.dp, bottom = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
@@ -553,15 +569,15 @@ private fun BeveledGemCard(
                     imageVector = icon,
                     contentDescription = title,
                     tint = Color.White,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(22.dp)
                 )
-                Spacer(modifier = Modifier.height(3.dp))
+                Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = title,
                     color = Color.White,
-                    fontSize = 10.5.sp,
+                    fontSize = 10.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 0.8.sp,
+                    letterSpacing = 0.3.sp,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -622,6 +638,7 @@ private fun StudioStatusPill(
 @Composable
 private fun StudioMusicTrimModule(
     activeAudioEffect: TrendingAudioEffect = TrendingAudioEffect.OFF,
+    isCompact: Boolean = false,
     onClick: () -> Unit
 ) {
     val isFxActive = activeAudioEffect != TrendingAudioEffect.OFF
@@ -629,7 +646,8 @@ private fun StudioMusicTrimModule(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .height(96.dp)
+            .fillMaxHeight()
+            .heightIn(min = 104.dp)
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .border(
@@ -644,7 +662,7 @@ private fun StudioMusicTrimModule(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(9.dp),
+                .padding(if (isCompact) 8.dp else 10.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
@@ -765,10 +783,14 @@ private fun StudioMusicTrimModule(
                 Text(
                     text = "Music Trim",
                     color = Color.White,
-                    fontSize = 12.5.sp,
-                    fontWeight = FontWeight.Bold
+                    fontSize = if (isCompact) 11.5.sp else 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
                 if (isFxActive) {
+                    Spacer(modifier = Modifier.width(4.dp))
                     StudioStatusPill(
                         isActive = true,
                         activeLabel = "ON",
@@ -788,6 +810,7 @@ private fun StudioMusicTrimModule(
 private fun StudioKaraokeModule(
     isActive: Boolean = false,
     isPro: Boolean = false,
+    isCompact: Boolean = false,
     onClick: () -> Unit
 ) {
     val accent = Color(0xFFFB7185)
@@ -795,7 +818,8 @@ private fun StudioKaraokeModule(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .height(96.dp)
+            .fillMaxHeight()
+            .heightIn(min = 104.dp)
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .border(
@@ -810,7 +834,7 @@ private fun StudioKaraokeModule(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(9.dp),
+                .padding(if (isCompact) 8.dp else 10.dp),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
@@ -882,16 +906,20 @@ private fun StudioKaraokeModule(
                     Text(
                         text = "Karaoke Mode",
                         color = Color.White,
-                        fontSize = 12.5.sp,
+                        fontSize = if (isCompact) 11.5.sp else 12.5.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = if (isActive) "Active" else "AI Vocal",
                         color = if (isActive) Color(0xFFFDA4AF) else Color(0xFF94A3B8),
                         fontSize = 9.sp,
-                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal
+                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
 
@@ -958,6 +986,7 @@ private fun StudioKaraokeModule(
 @Composable
 private fun StudioMusicBassModule(
     settings: MusicBassSettings = MusicBassSettings(),
+    isCompact: Boolean = false,
     onClick: () -> Unit
 ) {
     val isActive = settings.enabled || settings.virtualizerEnabled || settings.soundBalanceEnabled
@@ -984,7 +1013,8 @@ private fun StudioMusicBassModule(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .height(96.dp)
+            .fillMaxHeight()
+            .heightIn(min = 104.dp)
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .border(
@@ -999,7 +1029,7 @@ private fun StudioMusicBassModule(
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(9.dp),
+                .padding(if (isCompact) 8.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(
@@ -1010,7 +1040,7 @@ private fun StudioMusicBassModule(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     // Amber Sound Waves Icon Badge
                     Box(
@@ -1037,12 +1067,16 @@ private fun StudioMusicBassModule(
                     )
                 }
 
+                Spacer(modifier = Modifier.height(6.dp))
+
                 Column {
                     Text(
                         text = "Music Bass",
                         color = Color.White,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold
+                        fontSize = if (isCompact) 11.5.sp else 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     if (isActive) {
                         Text(
@@ -1057,10 +1091,12 @@ private fun StudioMusicBassModule(
                 }
             }
 
-            // Realistic Rotary Audio Potentiometer Dial Knob
+            Spacer(modifier = Modifier.width(4.dp))
+
+            // Realistic Rotary Audio Potentiometer Dial Knob (adapts cleanly on compact screens so title has room)
             Box(
                 modifier = Modifier
-                    .size(66.dp),
+                    .size(if (isCompact) 54.dp else 62.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
@@ -1165,6 +1201,7 @@ private fun StudioMusicBassModule(
 @Composable
 private fun StudioSoundEqualizerModule(
     eqSettings: EqualizerSettings = EqualizerSettings(),
+    isCompact: Boolean = false,
     onClick: () -> Unit
 ) {
     val isActive = eqSettings.enabled
@@ -1181,7 +1218,8 @@ private fun StudioSoundEqualizerModule(
     Surface(
         modifier = Modifier
             .fillMaxWidth()
-            .height(96.dp)
+            .fillMaxHeight()
+            .heightIn(min = 104.dp)
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .border(
@@ -1196,8 +1234,8 @@ private fun StudioSoundEqualizerModule(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(9.dp),
-            verticalArrangement = Arrangement.SpaceBetween
+                .padding(if (isCompact) 8.dp else 10.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -1286,7 +1324,7 @@ private fun StudioSoundEqualizerModule(
                 }
             }
 
-            // Title + active preset below
+            // Title + active preset below (weighted so Sound Equalizer never clips vertically or horizontally)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1295,18 +1333,21 @@ private fun StudioSoundEqualizerModule(
                 Text(
                     text = "Sound Equalizer",
                     color = Color.White,
-                    fontSize = 12.sp,
+                    fontSize = if (isCompact) 11.5.sp else 12.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
                 if (isActive) {
+                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = eqSettings.preset.displayName,
                         color = Color(0xFFE9D5FF),
                         fontSize = 8.5.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
+                        softWrap = false,
                         overflow = TextOverflow.Ellipsis
                     )
                 }

@@ -74,7 +74,10 @@ data class PlayerThemeUiState(
     val onOpenMusicTrim: (Track) -> Unit,
     val onOpenPlayerThemes: () -> Unit,
     val onOpenWallpapers: () -> Unit,
-    val onRetryLyrics: () -> Unit
+    val onRetryLyrics: () -> Unit,
+    val isLyricsTabSelected: Boolean = false,
+    val onSelectSongTab: () -> Unit = {},
+    val onSelectLyricsTab: () -> Unit = {}
 )
 
 fun cleanArtistName(artist: String): String {
@@ -193,21 +196,18 @@ fun ThemedTopHeaderWithWallpaper(
             )
         }
 
-        if (!subtitleText.isNullOrBlank()) {
-            Text(
-                text = subtitleText,
-                color = textColor.copy(alpha = 0.85f),
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(horizontal = 8.dp),
-                textAlign = TextAlign.Center
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 4.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            SongLyricsTopToggle(
+                isLyricsSelected = state.isLyricsTabSelected,
+                onSelectSong = state.onSelectSongTab,
+                onSelectLyrics = state.onSelectLyricsTab,
+                textColor = textColor
             )
-        } else {
-            Spacer(modifier = Modifier.weight(1f))
         }
 
         // Circled Position #1 on Now Playing: Wallpaper Logo Icon

@@ -51,206 +51,219 @@ fun HeaderBar(
     var showOverflowMenu by remember { mutableStateOf(false) }
     val goldColor = Color(0xFFFFD700)
 
-    Row(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxWidth()
             .background(theme.headerBg.copy(alpha = 0.45f))
             .statusBarsPadding()
-            .height(56.dp)
-            .padding(horizontal = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        // Left side: Menu / Back + Title (+ PRO Badge only on Home)
+        val isCompactWidth = maxWidth < 370.dp
+
         Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .padding(horizontal = if (isCompactWidth) 4.dp else 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.weight(1f, fill = !isSearchActive)
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            if (isHome) {
-                IconButton(
-                    onClick = onOpenSidebar,
-                    modifier = Modifier.testTag("btn_sidebar_toggle")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Menu,
-                        contentDescription = "Open navigation menu",
-                        tint = theme.textPrimary
-                    )
-                }
-
-                // Top-Left PRO Badge / Action Button (Home only)
-                Surface(
-                    modifier = Modifier
-                        .padding(end = 6.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onOpenPro() }
-                        .testTag("btn_top_left_pro"),
-                    color = if (isPro) goldColor else goldColor.copy(alpha = 0.15f),
-                    border = androidx.compose.foundation.BorderStroke(
-                        1.dp,
-                        if (isPro) goldColor else goldColor.copy(alpha = 0.6f)
-                    ),
-                    shape = RoundedCornerShape(8.dp)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.WorkspacePremium,
-                            contentDescription = if (isPro) "Music Player PRO VIP Active" else "Upgrade to PRO",
-                            tint = if (isPro) Color.Black else goldColor,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Text(
-                            text = if (isPro) "PRO VIP" else "GO PRO",
-                            color = if (isPro) Color.Black else goldColor,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 0.5.sp
-                        )
-                    }
-                }
-            } else {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier.testTag("btn_back_to_home")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        tint = theme.textPrimary
-                    )
-                }
-            }
-
-            if (!isSearchActive) {
-                Text(
-                    text = title,
-                    color = theme.textPrimary,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        // Right side: Search bar (when active)
-        AnimatedVisibility(
-            visible = isSearchActive,
-            enter = fadeIn(),
-            exit = fadeOut()
-        ) {
+            // Left side: Menu / Back + Title (+ PRO Badge only on Home)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(theme.bgCanvas.copy(alpha = 0.85f))
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                    .widthIn(min = 180.dp, max = 260.dp)
+                modifier = Modifier.weight(1f, fill = !isSearchActive)
             ) {
-                BasicTextField(
-                    value = searchQuery,
-                    onValueChange = onSearchChange,
-                    singleLine = true,
-                    textStyle = TextStyle(
-                        color = theme.textPrimary,
-                        fontSize = 14.sp
-                    ),
-                    cursorBrush = SolidColor(theme.accentColor),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("search_tracks_input"),
-                    decorationBox = { innerTextField ->
-                        if (searchQuery.isEmpty()) {
-                            Text(
-                                "Search songs, artists...",
-                                color = theme.textSecondary.copy(alpha = 0.6f),
-                                fontSize = 13.sp
-                            )
-                        }
-                        innerTextField()
-                    }
-                )
-
-                Spacer(modifier = Modifier.width(6.dp))
-
-                Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = "Clear search",
-                    tint = theme.textSecondary,
-                    modifier = Modifier
-                        .size(18.dp)
-                        .clickable {
-                            if (searchQuery.isNotEmpty()) {
-                                onSearchChange("")
-                            } else {
-                                isSearchActive = false
-                            }
-                        }
-                        .testTag("btn_clear_search")
-                )
-            }
-        }
-
-        // Action icons on right (Search, 3-dots)
-        if (!isSearchActive) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                // Play All & Shuffle icons in header for music lists
-                if (!isHome && onPlayAll != null) {
+                if (isHome) {
                     IconButton(
-                        onClick = onPlayAll,
-                        modifier = Modifier.testTag("btn_header_play_all")
+                        onClick = onOpenSidebar,
+                        modifier = Modifier.testTag("btn_sidebar_toggle")
                     ) {
                         Icon(
-                            imageVector = Icons.Default.PlayArrow,
-                            contentDescription = "Play All",
-                            tint = theme.accentColor
-                        )
-                    }
-                }
-                if (!isHome && onShuffleAll != null) {
-                    IconButton(
-                        onClick = onShuffleAll,
-                        modifier = Modifier.testTag("btn_header_shuffle")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Shuffle,
-                            contentDescription = "Shuffle All",
-                            tint = theme.accentColor
-                        )
-                    }
-                }
-
-                // Search Icon
-                IconButton(
-                    onClick = { isSearchActive = true },
-                    modifier = Modifier.testTag("btn_search_toggle")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = "Search music",
-                        tint = theme.textPrimary
-                    )
-                }
-
-                // 3-Dots Overflow Menu
-                Box {
-                    IconButton(
-                        onClick = { showOverflowMenu = true },
-                        modifier = Modifier.testTag("btn_overflow_menu")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.MoreVert,
-                            contentDescription = "More options",
+                            imageVector = Icons.Default.Menu,
+                            contentDescription = "Open navigation menu",
                             tint = theme.textPrimary
                         )
                     }
+
+                    // Top-Left PRO Badge / Action Button (Home only)
+                    Surface(
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onOpenPro() }
+                            .testTag("btn_top_left_pro"),
+                        color = if (isPro) goldColor else goldColor.copy(alpha = 0.15f),
+                        border = androidx.compose.foundation.BorderStroke(
+                            1.dp,
+                            if (isPro) goldColor else goldColor.copy(alpha = 0.6f)
+                        ),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.WorkspacePremium,
+                                contentDescription = if (isPro) "Music Player PRO VIP Active" else "Upgrade to PRO",
+                                tint = if (isPro) Color.Black else goldColor,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(3.dp))
+                            Text(
+                                text = if (isPro) "PRO VIP" else "GO PRO",
+                                color = if (isPro) Color.Black else goldColor,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.5.sp,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                } else {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("btn_back_to_home")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = theme.textPrimary
+                        )
+                    }
+                }
+
+                if (!isSearchActive) {
+                    Text(
+                        text = title,
+                        color = theme.textPrimary,
+                        fontSize = if (isCompactWidth) 16.5.sp else 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
+                    )
+                }
+            }
+
+            // Right side: Search bar (when active)
+            AnimatedVisibility(
+                visible = isSearchActive,
+                enter = fadeIn(),
+                exit = fadeOut()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(theme.bgCanvas.copy(alpha = 0.85f))
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .widthIn(min = 140.dp, max = 260.dp)
+                ) {
+                    BasicTextField(
+                        value = searchQuery,
+                        onValueChange = onSearchChange,
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            color = theme.textPrimary,
+                            fontSize = 14.sp
+                        ),
+                        cursorBrush = SolidColor(theme.accentColor),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("search_tracks_input"),
+                        decorationBox = { innerTextField ->
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    "Search songs, artists...",
+                                    color = theme.textSecondary.copy(alpha = 0.6f),
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            innerTextField()
+                        }
+                    )
+
+                    Spacer(modifier = Modifier.width(6.dp))
+
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = "Clear search",
+                        tint = theme.textSecondary,
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clickable {
+                                if (searchQuery.isNotEmpty()) {
+                                    onSearchChange("")
+                                } else {
+                                    isSearchActive = false
+                                }
+                            }
+                            .testTag("btn_clear_search")
+                    )
+                }
+            }
+
+            // Action icons on right (Search, 3-dots)
+            if (!isSearchActive) {
+                val actionModifier = if (isCompactWidth) Modifier.size(40.dp) else Modifier
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(if (isCompactWidth) 0.dp else 2.dp)
+                ) {
+                    // Play All & Shuffle icons in header for music lists
+                    if (!isHome && onPlayAll != null) {
+                        IconButton(
+                            onClick = onPlayAll,
+                            modifier = actionModifier.testTag("btn_header_play_all")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = "Play All",
+                                tint = theme.accentColor
+                            )
+                        }
+                    }
+                    if (!isHome && onShuffleAll != null) {
+                        IconButton(
+                            onClick = onShuffleAll,
+                            modifier = actionModifier.testTag("btn_header_shuffle")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Shuffle,
+                                contentDescription = "Shuffle All",
+                                tint = theme.accentColor
+                            )
+                        }
+                    }
+
+                    // Search Icon
+                    IconButton(
+                        onClick = { isSearchActive = true },
+                        modifier = actionModifier.testTag("btn_search_toggle")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Search,
+                            contentDescription = "Search music",
+                            tint = theme.textPrimary
+                        )
+                    }
+
+                    // 3-Dots Overflow Menu
+                    Box {
+                        IconButton(
+                            onClick = { showOverflowMenu = true },
+                            modifier = actionModifier.testTag("btn_overflow_menu")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "More options",
+                                tint = theme.textPrimary
+                            )
+                        }
 
                     DropdownMenu(
                         expanded = showOverflowMenu,
@@ -362,6 +375,7 @@ fun HeaderBar(
                     }
                 }
             }
+        }
         }
     }
 }

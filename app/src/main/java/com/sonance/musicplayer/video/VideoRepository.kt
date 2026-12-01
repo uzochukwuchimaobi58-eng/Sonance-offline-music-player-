@@ -324,8 +324,10 @@ class VideoRepository(private val context: Context) {
             }
         }
 
-        // Combine with user custom/picked videos
-        val customVideos = loadSavedCustomVideos().filter { !deletedIds.contains(it.id.toString()) }
+        // Combine with user custom/picked videos (skip any expired/deleted URIs)
+        val customVideos = loadSavedCustomVideos().filter { item ->
+            !deletedIds.contains(item.id.toString()) && isVideoUriReadable(item.uri)
+        }
         val allMap = linkedMapOf<String, VideoItem>()
         val seenPaths = mutableSetOf<String>()
 
@@ -461,6 +463,25 @@ class VideoRepository(private val context: Context) {
         val list = loadSavedCustomVideos()
         val deletedIds = getDeletedVideoIds()
         _videos.value = list.filter { !deletedIds.contains(it.id.toString()) }
+    }
+
+    private fun isVideoUriReadable(uri: Uri): Boolean {
+        return try {
+            when (uri.scheme) {
+                "file" -> {
+                    val p = uri.path ?: return false
+                    File(p).exists()
+                }
+                "content" -> {
+                    context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { true } ?: false
+                }
+                else -> true
+            }
+        } catch (_: SecurityException) {
+            false
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private fun loadSavedCustomVideos(): List<VideoItem> {
