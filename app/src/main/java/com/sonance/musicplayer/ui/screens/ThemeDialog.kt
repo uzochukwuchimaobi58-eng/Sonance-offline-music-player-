@@ -722,7 +722,7 @@ fun ThemeDialog(
                                     onAdUnavailable = {
                                         Toast.makeText(
                                             context,
-                                            RewardedAdController.MESSAGE_AD_STILL_LOADING,
+                                            RewardedAdController.unavailableMessage(),
                                             Toast.LENGTH_SHORT
                                         ).show()
                                     }

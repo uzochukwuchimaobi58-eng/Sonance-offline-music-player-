@@ -58,4 +58,12 @@ class ThemeWallpaperTest {
             assertNotNull("${theme.name} must have coverDrawableRes", ThemeRepository.getTheme(theme).coverDrawableRes)
         }
     }
+
+    @Test
+    fun defaultAppWallpaper_isDandelionBlueSkyAndFree() {
+        val defaultTheme = com.sonance.musicplayer.data.MusicRepository.DEFAULT_APP_THEME
+        assertEquals(AppTheme.DANDELION_SKY, defaultTheme)
+        assertFalse(defaultTheme.isProOnly)
+        assertNotNull(ThemeRepository.getTheme(defaultTheme).coverDrawableRes)
+    }
 }

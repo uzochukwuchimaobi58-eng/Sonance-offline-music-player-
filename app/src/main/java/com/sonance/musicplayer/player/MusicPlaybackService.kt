@@ -60,34 +60,40 @@ class MusicPlaybackService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         PlaybackNotificationManager.ensureChannel(applicationContext)
-        when (intent?.action) {
+        return when (intent?.action) {
             ACTION_STOP_SERVICE -> {
                 stopForegroundSafely()
                 stopSelf()
-                return START_NOT_STICKY
+                START_NOT_STICKY
             }
             ACTION_START_SERVICE -> {
                 promoteToForegroundSafely()
-                return START_NOT_STICKY
+                START_NOT_STICKY
             }
             else -> {
                 // Defensive contract compliance if restarted by the OS with null/unknown intent:
                 // promote cleanly first so ForegroundServiceDidNotStartInTime / CannotPostForegroundServiceNotification never fire.
-                promoteToForegroundSafely()
+                val promoted = promoteToForegroundSafely()
                 val playingNow = PlaybackManager.peekInstance()?.isPlaying?.value == true
-                if (!playingNow) {
+                if (!playingNow && promoted) {
                     stopForegroundSafely()
                     stopSelf()
                 }
-                return START_NOT_STICKY
+                START_NOT_STICKY
             }
         }
     }
 
-    private fun promoteToForegroundSafely() {
-        val notification = PlaybackNotificationManager.cachedNotification
-            ?: PlaybackNotificationManager.buildFallbackNotification(applicationContext)
-        try {
+    private fun promoteToForegroundSafely(): Boolean {
+        val notification = try {
+            PlaybackNotificationManager.cachedNotification
+                ?: PlaybackNotificationManager.buildFallbackNotification(applicationContext)
+        } catch (t: Throwable) {
+            Log.e(TAG, "Error obtaining foreground notification", t)
+            stopSelf()
+            return false
+        }
+        return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
                     PlaybackNotificationManager.NOTIFICATION_ID,
@@ -98,10 +104,12 @@ class MusicPlaybackService : Service() {
                 startForeground(PlaybackNotificationManager.NOTIFICATION_ID, notification)
             }
             isForegroundRunning = true
+            true
         } catch (t: Throwable) {
             isForegroundRunning = false
             Log.e(TAG, "Error promoting MusicPlaybackService to foreground", t)
             stopSelf()
+            false
         }
     }
 

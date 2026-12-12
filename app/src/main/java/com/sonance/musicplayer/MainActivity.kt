@@ -185,15 +185,6 @@ class MainActivity : ComponentActivity() {
                         onComplete = action
                     )
                 } else {
-                    if (!isProEffective &&
-                        remoteSettings.admobEnabled &&
-                        !RewardedAdController.isAdReady()
-                    ) {
-                        RewardedAdController.loadRewardedAd(
-                            this@MainActivity,
-                            remoteSettings.admobRewardedUnitId
-                        )
-                    }
                     action()
                 }
             }
@@ -341,16 +332,10 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Mark music played & preload next muted rewarded ad cleanly (single-flight + 65s cooldown)
-            LaunchedEffect(isPlaying, currentTrack?.id, isProEffective, remoteSettings.admobEnabled) {
+            // Mark music played (single startup preload + 2-ad session cap enforced by RewardedAdController)
+            LaunchedEffect(isPlaying, currentTrack?.id) {
                 if (isPlaying && currentTrack != null) {
                     RewardedAdController.markMusicPlayed(applicationContext)
-                    if (!isProEffective && remoteSettings.admobEnabled) {
-                        RewardedAdController.loadRewardedAd(
-                            this@MainActivity,
-                            remoteSettings.admobRewardedUnitId
-                        )
-                    }
                 }
             }
 

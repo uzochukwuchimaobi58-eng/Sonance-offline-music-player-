@@ -1,15 +1,20 @@
 package com.sonance.musicplayer.ui.screens
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.util.Log
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -18,6 +23,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.annotation.OptIn
 import androidx.compose.animation.*
 import androidx.compose.foundation.Image
@@ -73,6 +81,21 @@ import com.sonance.musicplayer.video.VideoRepository
 import com.sonance.musicplayer.video.VideoThumbnailCache
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+private fun hasVideoAccessPermission(context: Context): Boolean {
+    return when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED ||
+                ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
+        }
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
+        }
+        else -> {
+            ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        }
+    }
+}
 
 /**
  * Modern In-App Offline Video Player:
@@ -406,10 +429,94 @@ fun VideoPlayerScreen(
         }
     }
 
+    val videoPermissionsToRequest = remember {
+        when {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> arrayOf(
+                Manifest.permission.READ_MEDIA_VIDEO,
+                Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
+            )
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> arrayOf(
+                Manifest.permission.READ_MEDIA_VIDEO
+            )
+            else -> arrayOf(
+                Manifest.permission.READ_EXTERNAL_STORAGE
+            )
+        }
+    }
+
+    var videoAccessGranted by remember { mutableStateOf(hasVideoAccessPermission(context)) }
+    var videoPermissionPrompted by remember { mutableStateOf(false) }
+
+    val videoPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        val grantedNow = hasVideoAccessPermission(context)
+        videoAccessGranted = grantedNow
+        if (grantedNow) {
+            scope.launch {
+                videoRepo.scanDeviceVideos()
+            }
+        }
+    }
+
+    fun requestVideoAccessOrOpenSettings() {
+        if (hasVideoAccessPermission(context)) {
+            videoAccessGranted = true
+            scope.launch {
+                videoRepo.scanDeviceVideos()
+            }
+            return
+        }
+        val canAskAgain = !videoPermissionPrompted || (activity != null && videoPermissionsToRequest.any {
+            ActivityCompat.shouldShowRequestPermissionRationale(activity, it)
+        })
+        if (canAskAgain) {
+            videoPermissionPrompted = true
+            videoPermissionLauncher.launch(videoPermissionsToRequest)
+        } else {
+            Toast.makeText(
+                context,
+                "Enable Photos & Videos permission in Settings",
+                Toast.LENGTH_LONG
+            ).show()
+            try {
+                val settingsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                    data = Uri.fromParts("package", context.packageName, null)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(settingsIntent)
+            } catch (_: Throwable) {}
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val grantedNow = hasVideoAccessPermission(context)
+                val hadAccess = videoAccessGranted
+                videoAccessGranted = grantedNow
+                if (grantedNow && (!hadAccess || videos.isEmpty())) {
+                    scope.launch {
+                        videoRepo.scanDeviceVideos()
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     LaunchedEffect(Unit) {
-        // Auto-load offline videos from device storage when entering Video section
-        if (!isScanning) {
-            videoRepo.scanDeviceVideos()
+        val grantedNow = hasVideoAccessPermission(context)
+        videoAccessGranted = grantedNow
+        if (grantedNow) {
+            if (!isScanning) {
+                videoRepo.scanDeviceVideos()
+            }
+        } else if (!videoPermissionPrompted) {
+            videoPermissionPrompted = true
+            videoPermissionLauncher.launch(videoPermissionsToRequest)
         }
     }
 
@@ -1257,9 +1364,13 @@ fun VideoPlayerScreen(
                                     leadingIcon = { Icon(Icons.Default.Refresh, contentDescription = null, tint = theme.accentColor) },
                                     onClick = {
                                         showHeaderToolsMenu = false
-                                        scope.launch {
-                                            videoRepo.scanDeviceVideos()
-                                            showToastBadge("Scanned device: ${videos.size} videos")
+                                        if (!hasVideoAccessPermission(context)) {
+                                            requestVideoAccessOrOpenSettings()
+                                        } else {
+                                            scope.launch {
+                                                videoRepo.scanDeviceVideos()
+                                                showToastBadge("Scanned device: ${videos.size} videos")
+                                            }
                                         }
                                     }
                                 )
@@ -1527,6 +1638,7 @@ fun VideoPlayerScreen(
                                 text = when {
                                     externalSearchQuery.isNotEmpty() -> "No matching videos"
                                     isScanning -> "Loading Device Videos..."
+                                    !videoAccessGranted -> "Allow Video Access"
                                     else -> "No Device Videos Shown"
                                 },
                                 color = Color.White,
@@ -1539,6 +1651,7 @@ fun VideoPlayerScreen(
                                 text = when {
                                     externalSearchQuery.isNotEmpty() -> "No videos match '$externalSearchQuery'"
                                     isScanning -> "Scanning device storage for offline videos."
+                                    !videoAccessGranted -> "Allow Sonance to access videos on your device so all videos display automatically."
                                     else -> "Tap Rescan Device to refresh, or choose a video folder / select videos directly."
                                 },
                                 color = Color.White.copy(alpha = 0.72f),
@@ -1554,8 +1667,12 @@ fun VideoPlayerScreen(
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                         Button(
                                             onClick = {
-                                                scope.launch {
-                                                    videoRepo.scanDeviceVideos()
+                                                if (!videoAccessGranted) {
+                                                    requestVideoAccessOrOpenSettings()
+                                                } else {
+                                                    scope.launch {
+                                                        videoRepo.scanDeviceVideos()
+                                                    }
                                                 }
                                             },
                                             colors = ButtonDefaults.buttonColors(containerColor = theme.accentColor),
@@ -1564,9 +1681,19 @@ fun VideoPlayerScreen(
                                                 .heightIn(min = 48.dp)
                                                 .testTag("btn_empty_rescan_videos")
                                         ) {
-                                            Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
+                                            Icon(
+                                                imageVector = if (!videoAccessGranted) Icons.Default.VideoLibrary else Icons.Default.Refresh,
+                                                contentDescription = null,
+                                                tint = Color.Black,
+                                                modifier = Modifier.size(18.dp)
+                                            )
                                             Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Rescan Device", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                            Text(
+                                                text = if (!videoAccessGranted) "Allow Video Access" else "Rescan Device",
+                                                color = Color.Black,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 13.5.sp
+                                            )
                                         }
 
                                         OutlinedButton(

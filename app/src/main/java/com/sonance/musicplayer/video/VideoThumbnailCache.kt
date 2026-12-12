@@ -27,21 +27,34 @@ object VideoThumbnailCache {
         memoryCache.put(id, bitmap)
     }
 
-    private fun downsampleIfNeeded(source: Bitmap, maxWidth: Int = 360, maxHeight: Int = 240): Bitmap {
-        val w = source.width
-        val h = source.height
-        if (w <= maxWidth && h <= maxHeight) return source
+    private fun downsampleIfNeeded(source: Bitmap, maxWidth: Int = 360, maxHeight: Int = 240): Bitmap? {
+        if (source.isRecycled || source.width <= 0 || source.height <= 0) return null
+        val safeSource = try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && source.config == Bitmap.Config.HARDWARE) {
+                source.copy(Bitmap.Config.ARGB_8888, false) ?: source
+            } else {
+                source
+            }
+        } catch (_: Throwable) {
+            source
+        }
+        val w = safeSource.width
+        val h = safeSource.height
+        if (w <= maxWidth && h <= maxHeight) return safeSource
         val scale = minOf(maxWidth.toFloat() / w, maxHeight.toFloat() / h)
         val targetW = (w * scale).toInt().coerceAtLeast(1)
         val targetH = (h * scale).toInt().coerceAtLeast(1)
         return try {
-            val scaled = Bitmap.createScaledBitmap(source, targetW, targetH, true)
-            if (scaled !== source && !source.isRecycled) {
+            val scaled = Bitmap.createScaledBitmap(safeSource, targetW, targetH, true)
+            if (scaled !== safeSource && !safeSource.isRecycled) {
+                safeSource.recycle()
+            }
+            if (safeSource !== source && !source.isRecycled) {
                 source.recycle()
             }
             scaled
         } catch (_: Throwable) {
-            source
+            safeSource
         }
     }
 

@@ -280,9 +280,10 @@ class PlaybackNotificationManager(private val context: Context) {
             metadataBuilder.putLong(MediaMetadataCompat.METADATA_KEY_DURATION, safeDuration)
         }
 
-        if (artBitmap != null && !artBitmap.isRecycled) {
-            metadataBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, artBitmap)
-            metadataBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ART, artBitmap)
+        val safeArt = ensureSoftwareBitmap(artBitmap)
+        if (safeArt != null) {
+            metadataBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, safeArt)
+            metadataBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ART, safeArt)
         }
         try {
             session.setMetadata(metadataBuilder.build())
@@ -342,8 +343,8 @@ class PlaybackNotificationManager(private val context: Context) {
             .setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .apply {
-                if (artBitmap != null && !artBitmap.isRecycled) {
-                    setLargeIcon(artBitmap)
+                if (safeArt != null && !safeArt.isRecycled) {
+                    setLargeIcon(safeArt)
                 }
             }
             .addAction(favIconRes, "Favorite", favoritePendingIntent)
@@ -374,26 +375,45 @@ class PlaybackNotificationManager(private val context: Context) {
             }
         }
         val progressPct = if (safeDuration > 0L) ((safePos * 100L) / safeDuration).toInt().coerceIn(0, 100) else 0
-        SonanceMusicWidgetProvider.updateWidgets(
-            context = appContext,
-            title = track.title,
-            artist = track.artist,
-            isPlaying = isPlaying,
-            isFavorite = track.isFavorite,
-            progressPercent = progressPct,
-            artBitmap = artBitmap,
-            track = track
-        )
+        try {
+            SonanceMusicWidgetProvider.updateWidgets(
+                context = appContext,
+                title = track.title,
+                artist = track.artist,
+                isPlaying = isPlaying,
+                isFavorite = track.isFavorite,
+                progressPercent = progressPct,
+                artBitmap = safeArt,
+                track = track
+            )
+        } catch (t: Throwable) {
+            Log.w(TAG, "Widget update skipped safely: ${t.message}")
+        }
+    }
+
+    private fun ensureSoftwareBitmap(source: Bitmap?): Bitmap? {
+        if (source == null || source.isRecycled || source.width <= 0 || source.height <= 0) return null
+        val config = source.config
+        val needsCopy = config == null ||
+            (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && config == Bitmap.Config.HARDWARE)
+        if (!needsCopy) return source
+        return try {
+            source.copy(Bitmap.Config.ARGB_8888, false)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed converting bitmap config to software ARGB_8888: ${t.message}")
+            null
+        }
     }
 
     private suspend fun loadAlbumArtBitmap(track: Track): Bitmap? {
-        if (cachedArtTrackId == track.id && cachedArtBitmap?.isRecycled == false) {
-            return cachedArtBitmap
+        val cached = cachedArtBitmap
+        if (cachedArtTrackId == track.id && cached != null && !cached.isRecycled) {
+            return ensureSoftwareBitmap(cached)
         }
         return try {
             var resolved: Bitmap? = null
 
-            // 1. Try MediaStore track thumbnail on Android Q+ (automatically downsampled to 192x192)
+            // 1. Try MediaStore track thumbnail on Android Q+ (loadThumbnail often returns HARDWARE config)
             if (track.url.startsWith("content://") && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 try {
                     val bmp = appContext.contentResolver.loadThumbnail(
@@ -405,7 +425,7 @@ class PlaybackNotificationManager(private val context: Context) {
                 } catch (_: Throwable) {}
             }
 
-            // 2. Try coverArt / URI via Coil ImageLoader (handles downsampling & caching safely without BitmapFactory)
+            // 2. Try coverArt / URI via Coil ImageLoader (handles downsampling & caching safely)
             val artUri = track.coverArt.trim()
             if (resolved == null && artUri.isNotEmpty() && artUri != "null") {
                 try {
@@ -424,7 +444,7 @@ class PlaybackNotificationManager(private val context: Context) {
             }
 
             // 3. Fallback lightweight placeholder art
-            val finalArt = resolved ?: generatePlaceholderArt(track.title)
+            val finalArt = ensureSoftwareBitmap(resolved) ?: generatePlaceholderArt(track.title)
             cachedArtTrackId = track.id
             cachedArtBitmap = finalArt
             finalArt
@@ -433,17 +453,23 @@ class PlaybackNotificationManager(private val context: Context) {
         }
     }
 
-    private fun downscaleIfLarge(source: Bitmap): Bitmap {
-        if (source.width <= ART_MAX_SIZE_PX && source.height <= ART_MAX_SIZE_PX) {
-            return source
+    private fun downscaleIfLarge(source: Bitmap): Bitmap? {
+        val softwareSource = ensureSoftwareBitmap(source) ?: return null
+        if (softwareSource.width <= ART_MAX_SIZE_PX && softwareSource.height <= ART_MAX_SIZE_PX) {
+            return softwareSource
         }
         val ratio = minOf(
-            ART_MAX_SIZE_PX.toFloat() / source.width.coerceAtLeast(1),
-            ART_MAX_SIZE_PX.toFloat() / source.height.coerceAtLeast(1)
+            ART_MAX_SIZE_PX.toFloat() / softwareSource.width.coerceAtLeast(1),
+            ART_MAX_SIZE_PX.toFloat() / softwareSource.height.coerceAtLeast(1)
         )
-        val w = (source.width * ratio).toInt().coerceAtLeast(1)
-        val h = (source.height * ratio).toInt().coerceAtLeast(1)
-        return Bitmap.createScaledBitmap(source, w, h, true)
+        val w = (softwareSource.width * ratio).toInt().coerceAtLeast(1)
+        val h = (softwareSource.height * ratio).toInt().coerceAtLeast(1)
+        return try {
+            Bitmap.createScaledBitmap(softwareSource, w, h, true)
+        } catch (t: Throwable) {
+            Log.w(TAG, "downscaleIfLarge fallback: ${t.message}")
+            softwareSource
+        }
     }
 
     private fun generatePlaceholderArt(title: String): Bitmap {
@@ -479,18 +505,17 @@ class PlaybackNotificationManager(private val context: Context) {
 
         if (MusicPlaybackService.isForegroundRunning) {
             try {
-                val stopIntent = Intent(appContext, MusicPlaybackService::class.java).apply {
-                    action = MusicPlaybackService.ACTION_STOP_SERVICE
-                }
-                appContext.startService(stopIntent)
+                appContext.stopService(Intent(appContext, MusicPlaybackService::class.java))
             } catch (_: Throwable) {}
         }
-        SonanceMusicWidgetProvider.updateWidgets(
-            appContext,
-            PlaybackManager.peekInstance()?.currentTrack?.value?.title,
-            PlaybackManager.peekInstance()?.currentTrack?.value?.artist,
-            false
-        )
+        try {
+            SonanceMusicWidgetProvider.updateWidgets(
+                appContext,
+                PlaybackManager.peekInstance()?.currentTrack?.value?.title,
+                PlaybackManager.peekInstance()?.currentTrack?.value?.artist,
+                false
+            )
+        } catch (_: Throwable) {}
     }
 
     fun release() {

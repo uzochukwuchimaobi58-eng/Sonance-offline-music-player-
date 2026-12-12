@@ -20,21 +20,27 @@ class MediaNotificationReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context?, intent: Intent?) {
         if (context == null || intent == null) return
-        val appContext = context.applicationContext
-        val repo = MusicRepository.getInstance(appContext)
-        val playbackManager = PlaybackManager.getInstance(appContext, repo)
-        if (playbackManager.currentTrack.value == null && repo.tracks.value.isNotEmpty()) {
-            playbackManager.restoreLastPlaybackState(repo.tracks.value)
+        try {
+            val appContext = context.applicationContext
+            val repo = MusicRepository.getInstance(appContext)
+            val playbackManager = PlaybackManager.getInstance(appContext, repo)
+            if (playbackManager.currentTrack.value == null && repo.tracks.value.isNotEmpty()) {
+                playbackManager.restoreLastPlaybackState(repo.tracks.value)
+            }
+            when (intent.action) {
+                ACTION_PREV -> playbackManager.skipToPrevious()
+                ACTION_TOGGLE_PLAY -> playbackManager.togglePlayPause()
+                ACTION_NEXT -> playbackManager.skipToNext()
+                ACTION_FAVORITE -> playbackManager.toggleFavoriteCurrent()
+                ACTION_TOGGLE_SHUFFLE -> playbackManager.toggleShuffle()
+                ACTION_CYCLE_REPEAT -> playbackManager.cycleRepeatMode()
+                ACTION_CLOSE -> playbackManager.stopPlaybackAndDismiss()
+            }
+            if (SonanceMusicWidgetProvider.hasAnyPinnedWidgets(appContext)) {
+                SonanceMusicWidgetProvider.updateFromPlaybackManager(appContext, playbackManager)
+            }
+        } catch (t: Throwable) {
+            android.util.Log.w("MediaNotifReceiver", "Ignored broadcast error: ${t.message}")
         }
-        when (intent.action) {
-            ACTION_PREV -> playbackManager.skipToPrevious()
-            ACTION_TOGGLE_PLAY -> playbackManager.togglePlayPause()
-            ACTION_NEXT -> playbackManager.skipToNext()
-            ACTION_FAVORITE -> playbackManager.toggleFavoriteCurrent()
-            ACTION_TOGGLE_SHUFFLE -> playbackManager.toggleShuffle()
-            ACTION_CYCLE_REPEAT -> playbackManager.cycleRepeatMode()
-            ACTION_CLOSE -> playbackManager.stopPlaybackAndDismiss()
-        }
-        SonanceMusicWidgetProvider.updateFromPlaybackManager(appContext, playbackManager)
     }
 }

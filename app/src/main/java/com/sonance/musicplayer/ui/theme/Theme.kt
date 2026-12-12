@@ -18,7 +18,7 @@ import com.sonance.musicplayer.model.ThemeRepository
 
 @Composable
 fun SonanceTheme(
-    appTheme: AppTheme = AppTheme.DARK_AMOLED,
+    appTheme: AppTheme = AppTheme.DANDELION_SKY,
     hasDarkWallpaperOverlay: Boolean = false,
     content: @Composable (ThemeConfig) -> Unit
 ) {

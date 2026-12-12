@@ -389,42 +389,59 @@ class SonanceMusicWidgetProvider : AppWidgetProvider() {
             }
 
             val artKey = track?.let { "${it.id}_${it.coverArt}" }
-            val squareArt = if (artKey != null && artKey == cachedArtKey) cachedSquareBitmap else null
-            val circleArt = if (artKey != null && artKey == cachedArtKey) cachedCircleBitmap else null
+            val squareArt = if (artKey != null && artKey == cachedArtKey) cachedSquareBitmap?.takeIf { !it.isRecycled } else null
+            val circleArt = if (artKey != null && artKey == cachedArtKey) cachedCircleBitmap?.takeIf { !it.isRecycled } else null
 
             for (appWidgetId in appWidgetIds) {
-                updateSingleWidget(
-                    context = appContext,
-                    manager = appWidgetManager,
-                    appWidgetId = appWidgetId,
-                    style = style,
-                    title = title,
-                    artist = artist,
-                    isPlaying = isPlaying,
-                    isFavorite = isFavorite,
-                    isShuffle = isShuffle,
-                    repeatMode = repeatMode,
-                    progressPercent = progressPct,
-                    squareArt = squareArt,
-                    circleArt = circleArt
-                )
+                try {
+                    updateSingleWidget(
+                        context = appContext,
+                        manager = appWidgetManager,
+                        appWidgetId = appWidgetId,
+                        style = style,
+                        title = title,
+                        artist = artist,
+                        isPlaying = isPlaying,
+                        isFavorite = isFavorite,
+                        isShuffle = isShuffle,
+                        repeatMode = repeatMode,
+                        progressPercent = progressPct,
+                        squareArt = squareArt,
+                        circleArt = circleArt
+                    )
+                } catch (_: Throwable) {}
             }
 
             if (track != null && artKey != cachedArtKey) {
                 widgetScope.launch {
-                    loadAndCacheArt(appContext, track)
-                    updateWidgets(
-                        context = appContext,
-                        title = track.title,
-                        artist = track.artist,
-                        isPlaying = pm?.isPlaying?.value ?: isPlaying,
-                        isFavorite = track.isFavorite,
-                        isShuffle = pm?.isShuffle?.value ?: isShuffle,
-                        repeatMode = pm?.repeatMode?.value ?: repeatMode,
-                        progressPercent = progressPct,
-                        track = track
-                    )
+                    try {
+                        loadAndCacheArt(appContext, track)
+                        updateWidgets(
+                            context = appContext,
+                            title = track.title,
+                            artist = track.artist,
+                            isPlaying = pm?.isPlaying?.value ?: isPlaying,
+                            isFavorite = track.isFavorite,
+                            isShuffle = pm?.isShuffle?.value ?: isShuffle,
+                            repeatMode = pm?.repeatMode?.value ?: repeatMode,
+                            progressPercent = progressPct,
+                            track = track
+                        )
+                    } catch (_: Throwable) {}
                 }
+            }
+        }
+
+        private fun ensureSoftwareBitmap(source: Bitmap?): Bitmap? {
+            if (source == null || source.isRecycled || source.width <= 0 || source.height <= 0) return null
+            val config = source.config
+            val needsCopy = config == null ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && config == Bitmap.Config.HARDWARE)
+            if (!needsCopy) return source
+            return try {
+                source.copy(Bitmap.Config.ARGB_8888, false)
+            } catch (_: Throwable) {
+                null
             }
         }
 
@@ -440,60 +457,67 @@ class SonanceMusicWidgetProvider : AppWidgetProvider() {
             artBitmap: Bitmap? = null,
             track: Track? = PlaybackManager.peekInstance()?.currentTrack?.value
         ) {
-            val appContext = context.applicationContext
-            val cleanTitle = title?.takeIf { it.isNotBlank() } ?: "Tap to play music"
-            val cleanArtist = artist?.takeIf { it.isNotBlank() && it != "<unknown>" }
-                ?: "Offline Hi-Fi & Equalizer"
+            try {
+                val appContext = context.applicationContext
+                val cleanTitle = title?.takeIf { it.isNotBlank() } ?: "Tap to play music"
+                val cleanArtist = artist?.takeIf { it.isNotBlank() && it != "<unknown>" }
+                    ?: "Offline Hi-Fi & Equalizer"
 
-            if (!title.isNullOrBlank()) {
-                appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    .edit()
-                    .putString(KEY_TITLE, cleanTitle)
-                    .putString(KEY_ARTIST, cleanArtist)
-                    .putBoolean(KEY_FAVORITE, isFavorite)
-                    .putBoolean(KEY_SHUFFLE, isShuffle)
-                    .putString(KEY_REPEAT, repeatMode.name)
-                    .putInt(KEY_PROGRESS, progressPercent)
-                    .apply()
-            }
-
-            if (artBitmap != null && !artBitmap.isRecycled && track != null) {
-                val key = "${track.id}_${track.coverArt}"
-                if (cachedArtKey != key) {
-                    cachedArtKey = key
-                    cachedSquareBitmap = createRoundedBitmap(artBitmap, 144, 22f)
-                    cachedCircleBitmap = createCircularBitmap(artBitmap, 144)
+                if (!title.isNullOrBlank()) {
+                    appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit()
+                        .putString(KEY_TITLE, cleanTitle)
+                        .putString(KEY_ARTIST, cleanArtist)
+                        .putBoolean(KEY_FAVORITE, isFavorite)
+                        .putBoolean(KEY_SHUFFLE, isShuffle)
+                        .putString(KEY_REPEAT, repeatMode.name)
+                        .putInt(KEY_PROGRESS, progressPercent)
+                        .apply()
                 }
-            } else if (track != null) {
-                val key = "${track.id}_${track.coverArt}"
-                if (cachedArtKey != key) {
-                    widgetScope.launch {
-                        if (loadAndCacheArt(appContext, track)) {
-                            pushToAllPinnedWidgets(
-                                appContext,
-                                cleanTitle,
-                                cleanArtist,
-                                isPlaying,
-                                isFavorite,
-                                isShuffle,
-                                repeatMode,
-                                progressPercent
-                            )
+
+                if (!hasAnyPinnedWidgets(appContext)) return
+
+                val safeArt = ensureSoftwareBitmap(artBitmap)
+                if (safeArt != null && track != null) {
+                    val key = "${track.id}_${track.coverArt}"
+                    if (cachedArtKey != key) {
+                        cachedArtKey = key
+                        cachedSquareBitmap = createRoundedBitmap(safeArt, 144, 22f)
+                        cachedCircleBitmap = createCircularBitmap(safeArt, 144)
+                    }
+                } else if (track != null) {
+                    val key = "${track.id}_${track.coverArt}"
+                    if (cachedArtKey != key) {
+                        widgetScope.launch {
+                            try {
+                                if (loadAndCacheArt(appContext, track)) {
+                                    pushToAllPinnedWidgets(
+                                        appContext,
+                                        cleanTitle,
+                                        cleanArtist,
+                                        isPlaying,
+                                        isFavorite,
+                                        isShuffle,
+                                        repeatMode,
+                                        progressPercent
+                                    )
+                                }
+                            } catch (_: Throwable) {}
                         }
                     }
                 }
-            }
 
-            pushToAllPinnedWidgets(
-                appContext,
-                cleanTitle,
-                cleanArtist,
-                isPlaying,
-                isFavorite,
-                isShuffle,
-                repeatMode,
-                progressPercent
-            )
+                pushToAllPinnedWidgets(
+                    appContext,
+                    cleanTitle,
+                    cleanArtist,
+                    isPlaying,
+                    isFavorite,
+                    isShuffle,
+                    repeatMode,
+                    progressPercent
+                )
+            } catch (_: Throwable) {}
         }
 
         private fun computeCurrentProgress(): Int {
@@ -521,21 +545,23 @@ class SonanceMusicWidgetProvider : AppWidgetProvider() {
                     val ids = manager.getAppWidgetIds(component)
                     if (ids.isEmpty()) continue
                     for (id in ids) {
-                        updateSingleWidget(
-                            context = appContext,
-                            manager = manager,
-                            appWidgetId = id,
-                            style = style,
-                            title = title,
-                            artist = artist,
-                            isPlaying = isPlaying,
-                            isFavorite = isFavorite,
-                            isShuffle = isShuffle,
-                            repeatMode = repeatMode,
-                            progressPercent = progressPercent,
-                            squareArt = cachedSquareBitmap,
-                            circleArt = cachedCircleBitmap
-                        )
+                        try {
+                            updateSingleWidget(
+                                context = appContext,
+                                manager = manager,
+                                appWidgetId = id,
+                                style = style,
+                                title = title,
+                                artist = artist,
+                                isPlaying = isPlaying,
+                                isFavorite = isFavorite,
+                                isShuffle = isShuffle,
+                                repeatMode = repeatMode,
+                                progressPercent = progressPercent,
+                                squareArt = cachedSquareBitmap?.takeIf { !it.isRecycled },
+                                circleArt = cachedCircleBitmap?.takeIf { !it.isRecycled }
+                            )
+                        } catch (_: Throwable) {}
                     }
                 }
             } catch (_: Throwable) {}
@@ -543,15 +569,17 @@ class SonanceMusicWidgetProvider : AppWidgetProvider() {
 
         private suspend fun loadAndCacheArt(appContext: Context, track: Track): Boolean {
             val key = "${track.id}_${track.coverArt}"
-            if (cachedArtKey == key && cachedSquareBitmap != null) return false
+            if (cachedArtKey == key && cachedSquareBitmap?.isRecycled == false) return false
             return try {
                 var resolved: Bitmap? = null
                 if (track.url.startsWith("content://") && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     try {
-                        resolved = appContext.contentResolver.loadThumbnail(
-                            Uri.parse(track.url),
-                            Size(160, 160),
-                            null
+                        resolved = ensureSoftwareBitmap(
+                            appContext.contentResolver.loadThumbnail(
+                                Uri.parse(track.url),
+                                Size(160, 160),
+                                null
+                            )
                         )
                     } catch (_: Throwable) {}
                 }
@@ -565,16 +593,15 @@ class SonanceMusicWidgetProvider : AppWidgetProvider() {
                             .build()
                         val result = appContext.imageLoader.execute(request)
                         val bmp = ((result as? SuccessResult)?.drawable as? BitmapDrawable)?.bitmap
-                        if (bmp != null && !bmp.isRecycled) {
-                            resolved = bmp
-                        }
+                        resolved = ensureSoftwareBitmap(bmp)
                     } catch (_: Throwable) {}
                 }
                 cachedArtKey = key
-                if (resolved != null && !resolved.isRecycled) {
-                    cachedSquareBitmap = createRoundedBitmap(resolved, 144, 22f)
-                    cachedCircleBitmap = createCircularBitmap(resolved, 144)
-                    true
+                val safeResolved = ensureSoftwareBitmap(resolved)
+                if (safeResolved != null) {
+                    cachedSquareBitmap = createRoundedBitmap(safeResolved, 144, 22f)
+                    cachedCircleBitmap = createCircularBitmap(safeResolved, 144)
+                    cachedSquareBitmap != null || cachedCircleBitmap != null
                 } else {
                     cachedSquareBitmap = null
                     cachedCircleBitmap = null
@@ -585,27 +612,37 @@ class SonanceMusicWidgetProvider : AppWidgetProvider() {
             }
         }
 
-        private fun createRoundedBitmap(src: Bitmap, targetPx: Int, radiusPx: Float): Bitmap {
-            val out = Bitmap.createBitmap(targetPx, targetPx, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(out)
-            val scaled = Bitmap.createScaledBitmap(src, targetPx, targetPx, true)
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = BitmapShader(scaled, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        private fun createRoundedBitmap(src: Bitmap, targetPx: Int, radiusPx: Float): Bitmap? {
+            return try {
+                val safeSrc = ensureSoftwareBitmap(src) ?: return null
+                val out = Bitmap.createBitmap(targetPx, targetPx, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(out)
+                val scaled = Bitmap.createScaledBitmap(safeSrc, targetPx, targetPx, true)
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = BitmapShader(scaled, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                }
+                canvas.drawRoundRect(RectF(0f, 0f, targetPx.toFloat(), targetPx.toFloat()), radiusPx, radiusPx, paint)
+                out
+            } catch (_: Throwable) {
+                null
             }
-            canvas.drawRoundRect(RectF(0f, 0f, targetPx.toFloat(), targetPx.toFloat()), radiusPx, radiusPx, paint)
-            return out
         }
 
-        private fun createCircularBitmap(src: Bitmap, targetPx: Int): Bitmap {
-            val out = Bitmap.createBitmap(targetPx, targetPx, Bitmap.Config.ARGB_8888)
-            val canvas = Canvas(out)
-            val scaled = Bitmap.createScaledBitmap(src, targetPx, targetPx, true)
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                shader = BitmapShader(scaled, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        private fun createCircularBitmap(src: Bitmap, targetPx: Int): Bitmap? {
+            return try {
+                val safeSrc = ensureSoftwareBitmap(src) ?: return null
+                val out = Bitmap.createBitmap(targetPx, targetPx, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(out)
+                val scaled = Bitmap.createScaledBitmap(safeSrc, targetPx, targetPx, true)
+                val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = BitmapShader(scaled, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+                }
+                val r = targetPx / 2f
+                canvas.drawCircle(r, r, r, paint)
+                out
+            } catch (_: Throwable) {
+                null
             }
-            val r = targetPx / 2f
-            canvas.drawCircle(r, r, r, paint)
-            return out
         }
 
         private fun updateSingleWidget(

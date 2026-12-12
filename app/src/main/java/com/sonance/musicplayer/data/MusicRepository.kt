@@ -371,7 +371,7 @@ class MusicRepository(private val context: Context) {
     private val _settings = MutableStateFlow(PlayerSettings())
     val settings: StateFlow<PlayerSettings> = _settings.asStateFlow()
 
-    private val _currentTheme = MutableStateFlow(AppTheme.DARK_AMOLED)
+    private val _currentTheme = MutableStateFlow(DEFAULT_APP_THEME)
     val currentTheme: StateFlow<AppTheme> = _currentTheme.asStateFlow()
 
     private val _playerTheme = MutableStateFlow(PlayerTheme.CLASSIC)
@@ -817,12 +817,12 @@ class MusicRepository(private val context: Context) {
                 }
             }
 
-            // Load Theme & Unlocked Themes
-            val themeStr = prefs.getString("app_theme", AppTheme.DARK_AMOLED.idStr)
+            // Load Theme & Unlocked Themes (default: Dandelion Blue Sky for all new installs)
+            val themeStr = prefs.getString("app_theme", DEFAULT_APP_THEME.idStr)
             val matchingTheme = if (themeStr == null) {
-                AppTheme.DARK_AMOLED
+                DEFAULT_APP_THEME
             } else {
-                AppTheme.entries.find { it.idStr == themeStr } ?: AppTheme.DARK_AMOLED
+                AppTheme.entries.find { it.idStr == themeStr } ?: DEFAULT_APP_THEME
             }
             _currentTheme.value = matchingTheme
             val playerThemeStr = prefs.getString("player_theme", PlayerTheme.CLASSIC.idStr)
@@ -1668,6 +1668,8 @@ class MusicRepository(private val context: Context) {
     }
 
     companion object {
+        internal val DEFAULT_APP_THEME: AppTheme = AppTheme.DANDELION_SKY
+
         @Volatile
         private var instance: MusicRepository? = null
 

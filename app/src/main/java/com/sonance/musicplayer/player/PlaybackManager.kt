@@ -833,8 +833,10 @@ class PlaybackManager(
 
         playJob = playerScope.launch {
             releasePlayerSync()
+            var createdPlayer: MediaPlayer? = null
             try {
                 val mp = MediaPlayer()
+                createdPlayer = mp
                 mp.setAudioAttributes(
                     AudioAttributes.Builder()
                         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
@@ -903,7 +905,6 @@ class PlaybackManager(
                             if (pDur > 0L && track.duration <= 0L) {
                                 repository?.updateTrackDuration(track.id, pDur / 1000L)
                             }
-                            applySpeedInternal(preparedPlayer, _playbackSpeed.value)
                             if (startPositionMs > 0L) {
                                 try {
                                     preparedPlayer.seekTo(startPositionMs.toInt())
@@ -919,7 +920,7 @@ class PlaybackManager(
 
                             repository?.let { currentEqSettings = it.equalizerSettings.value }
                             val sessionId = try { preparedPlayer.audioSessionId } catch (_: Throwable) { 0 }
-                            attachAudioEffects(sessionId)
+                            attachAudioEffects(sessionId, allowStallRecovery = false)
 
                             val updatedTrack = track.copy(
                                 duration = if (safeDuration > 0L) safeDuration / 1000L else track.duration,
@@ -958,6 +959,10 @@ class PlaybackManager(
                             pausedDueToTransientLoss = false
                             lastPausedByFocusLossTimeMs = 0L
                             preparedPlayer.start()
+                            val speed = _playbackSpeed.value
+                            if (kotlin.math.abs(speed - 1.0f) > 0.01f) {
+                                applySpeedInternal(preparedPlayer, speed)
+                            }
                             _isPlaying.value = true
 
                             // Brief settle & smooth ramp so DSP engage never clicks or pops on next track
@@ -1004,9 +1009,17 @@ class PlaybackManager(
                     true
                 }
 
+                if (!isActive) {
+                    try { mp.release() } catch (_: Throwable) {}
+                    return@launch
+                }
                 mediaPlayer = mp
                 mp.prepareAsync()
             } catch (t: Throwable) {
+                if (mediaPlayer === createdPlayer) {
+                    mediaPlayer = null
+                }
+                try { createdPlayer?.release() } catch (_: Throwable) {}
                 Log.e(tag, "Error loading track ${track.title}", t)
                 _isPlaying.value = false
             }
@@ -1274,83 +1287,96 @@ class PlaybackManager(
     }
 
     fun next() {
-        if (isCallInProgress()) {
-            Log.i(tag, "Blocked next() while call is active.")
-            showCallBlockedToast()
-            return
-        }
-        var q = _queue.value
-        if (q.isEmpty() || q.size <= 1) {
-            val libraryTracks = repository?.tracks?.value ?: emptyList()
-            if (libraryTracks.isNotEmpty()) {
-                val currentId = _currentTrack.value?.id
-                val curIdx = if (currentId != null) libraryTracks.indexOfFirst { it.id == currentId } else -1
-                _queue.value = libraryTracks
-                q = libraryTracks
-                _queueIndex.value = if (curIdx >= 0) curIdx else 0
-            }
-        }
-        if (q.isEmpty()) return
-
-        val playNextTarget = pendingPlayNextTrack
-        if (playNextTarget != null) {
-            pendingPlayNextTrack = null
-            val idx = q.indexOfFirst { it.id == playNextTarget.id }
-            if (idx >= 0) {
-                _queueIndex.value = idx
-                _currentTrack.value = playNextTarget
-                loadAndPlay(playNextTarget)
+        try {
+            if (isCallInProgress()) {
+                Log.i(tag, "Blocked next() while call is active.")
+                showCallBlockedToast()
                 return
             }
-        }
-
-        val nextIndex = if (_isShuffle.value) {
-            if (q.size > 1) {
-                var rand = (0 until q.size).random()
-                if (rand == _queueIndex.value) {
-                    rand = (rand + 1) % q.size
+            var q = _queue.value.toList()
+            if (q.isEmpty() || q.size <= 1) {
+                val libraryTracks = repository?.tracks?.value?.toList() ?: emptyList()
+                if (libraryTracks.isNotEmpty()) {
+                    val currentId = _currentTrack.value?.id
+                    val curIdx = if (currentId != null) libraryTracks.indexOfFirst { it.id == currentId } else -1
+                    _queue.value = libraryTracks
+                    q = libraryTracks
+                    _queueIndex.value = if (curIdx >= 0) curIdx else 0
                 }
-                rand
-            } else 0
-        } else {
-            (_queueIndex.value + 1) % q.size
+            }
+            if (q.isEmpty()) return
+
+            val playNextTarget = pendingPlayNextTrack
+            if (playNextTarget != null) {
+                pendingPlayNextTrack = null
+                val idx = q.indexOfFirst { it.id == playNextTarget.id }
+                if (idx >= 0) {
+                    _queueIndex.value = idx
+                    _currentTrack.value = playNextTarget
+                    repository?.recordRecentPlay(playNextTarget.id, playNextTarget.title, playNextTarget.artist)
+                    loadAndPlay(playNextTarget)
+                    return
+                }
+            }
+
+            val currentIdx = _queueIndex.value.coerceIn(0, q.size - 1)
+            val nextIndex = if (_isShuffle.value) {
+                if (q.size > 1) {
+                    var rand = (0 until q.size).random()
+                    if (rand == currentIdx) {
+                        rand = (rand + 1) % q.size
+                    }
+                    rand
+                } else 0
+            } else {
+                (currentIdx + 1) % q.size
+            }
+            _queueIndex.value = nextIndex
+            val nextTrack = q[nextIndex]
+            _currentTrack.value = nextTrack
+            repository?.recordRecentPlay(nextTrack.id, nextTrack.title, nextTrack.artist)
+            loadAndPlay(nextTrack)
+        } catch (t: Throwable) {
+            Log.e(tag, "Safe catch in next(): ${t.message}", t)
         }
-        _queueIndex.value = nextIndex
-        val nextTrack = q[nextIndex]
-        _currentTrack.value = nextTrack
-        loadAndPlay(nextTrack)
     }
 
     fun previous() {
-        if (isCallInProgress()) {
-            Log.i(tag, "Blocked previous() while call is active.")
-            showCallBlockedToast()
-            return
-        }
-        var q = _queue.value
-        if (q.isEmpty() || q.size <= 1) {
-            val libraryTracks = repository?.tracks?.value ?: emptyList()
-            if (libraryTracks.isNotEmpty()) {
-                val currentId = _currentTrack.value?.id
-                val curIdx = if (currentId != null) libraryTracks.indexOfFirst { it.id == currentId } else -1
-                _queue.value = libraryTracks
-                q = libraryTracks
-                _queueIndex.value = if (curIdx >= 0) curIdx else 0
+        try {
+            if (isCallInProgress()) {
+                Log.i(tag, "Blocked previous() while call is active.")
+                showCallBlockedToast()
+                return
             }
-        }
-        if (q.isEmpty()) return
+            var q = _queue.value.toList()
+            if (q.isEmpty() || q.size <= 1) {
+                val libraryTracks = repository?.tracks?.value?.toList() ?: emptyList()
+                if (libraryTracks.isNotEmpty()) {
+                    val currentId = _currentTrack.value?.id
+                    val curIdx = if (currentId != null) libraryTracks.indexOfFirst { it.id == currentId } else -1
+                    _queue.value = libraryTracks
+                    q = libraryTracks
+                    _queueIndex.value = if (curIdx >= 0) curIdx else 0
+                }
+            }
+            if (q.isEmpty()) return
 
-        // If played more than 3 seconds and actively playing, restart current track
-        if (_currentPositionMs.value > 3000L && _isPlaying.value) {
-            seekTo(0L)
-            return
-        }
+            // If played more than 3 seconds and actively playing, restart current track
+            if (_currentPositionMs.value > 3000L && _isPlaying.value) {
+                seekTo(0L)
+                return
+            }
 
-        val prevIndex = if (_queueIndex.value > 0) _queueIndex.value - 1 else q.size - 1
-        _queueIndex.value = prevIndex
-        val prevTrack = q[prevIndex]
-        _currentTrack.value = prevTrack
-        loadAndPlay(prevTrack)
+            val currentIdx = _queueIndex.value.coerceIn(0, q.size - 1)
+            val prevIndex = if (currentIdx > 0) currentIdx - 1 else q.size - 1
+            _queueIndex.value = prevIndex
+            val prevTrack = q[prevIndex]
+            _currentTrack.value = prevTrack
+            repository?.recordRecentPlay(prevTrack.id, prevTrack.title, prevTrack.artist)
+            loadAndPlay(prevTrack)
+        } catch (t: Throwable) {
+            Log.e(tag, "Safe catch in previous(): ${t.message}", t)
+        }
     }
 
     fun seekTo(positionMs: Long) {
@@ -1586,7 +1612,7 @@ class PlaybackManager(
         }
     }
 
-    private fun applyEffectiveAudioEffectsInternal() {
+    private fun applyEffectiveAudioEffectsInternal(allowStallRecovery: Boolean = true) {
         val shouldStayPlaying = _isPlaying.value && !pausedDueToTransientLoss
         val mpSessionId = try { mediaPlayer?.audioSessionId ?: 0 } catch (_: Throwable) { 0 }
 
@@ -1744,7 +1770,7 @@ class PlaybackManager(
         }
 
         // 5. Post-DSP continuity safeguard: ensure turning EQ/Bass/Virtualizer/Karaoke ON never pauses playback
-        if (shouldStayPlaying) {
+        if (allowStallRecovery && shouldStayPlaying) {
             verifyAndRecoverPlaybackIfStalled()
             playerScope.launch {
                 kotlinx.coroutines.delay(90L)
@@ -1846,7 +1872,7 @@ class PlaybackManager(
         lastAppliedBalanceRight = null
     }
 
-    private fun attachAudioEffects(audioSessionId: Int) {
+    private fun attachAudioEffects(audioSessionId: Int, allowStallRecovery: Boolean = true) {
         if (audioSessionId == 0) return
         resetEffectCaches()
 
@@ -1913,7 +1939,7 @@ class PlaybackManager(
         // Soft-knee headroom attenuation in applyVolumeInternal + EQ scaling protects against clipping
         // without creating unneeded AudioEffects on MediaPlayer's session (prevents OEM AudioHAL stalls).
 
-        applyEffectiveAudioEffectsInternal()
+        applyEffectiveAudioEffectsInternal(allowStallRecovery = allowStallRecovery)
 
         val hasRecordAudioPermission = androidx.core.content.ContextCompat.checkSelfPermission(
             context,
