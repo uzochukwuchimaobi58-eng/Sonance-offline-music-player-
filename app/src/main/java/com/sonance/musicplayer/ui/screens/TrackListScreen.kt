@@ -755,16 +755,6 @@ fun TrackListScreen(
                                             }
                                         }
                                     }
-
-                                    // Inline Ads
-                                    if (!isPro && admobEnabled && (index == 7 || index == 99)) {
-                                        com.sonance.musicplayer.ui.components.InlineTrackAdCard(
-                                            isPro = isPro,
-                                            admobEnabled = admobEnabled,
-                                            onOpenProUpgrade = onOpenProUpgrade,
-                                            theme = theme
-                                        )
-                                    }
                                 }
                             }
 

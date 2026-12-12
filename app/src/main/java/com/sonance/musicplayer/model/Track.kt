@@ -75,7 +75,30 @@ enum class AppTheme(val idStr: String, val displayName: String, val isProOnly: B
     ROSE_GOLD_LUXE("rose-gold-luxe", "Rose Gold Champagne", false),
     NEON_MATRIX("neon-matrix", "Neon Green Matrix", false),
 
-    // 9 Exclusive PRO Wildlife Wallpapers (accessible via PRO icon in Wallpaper dialog)
+    // 13 New Free Cityscape & Twilight Wallpapers
+    CRUISE_NIGHT("cruise-night", "Midnight Harbor Cruise", false),
+    MOONLIT_BRIDGE("moonlit-bridge", "Moonlit Bridge Lights", false),
+    STADIUM_NIGHT("stadium-night", "Illuminated Arena Night", false),
+    HARBOR_FIREWORKS("harbor-fireworks", "Pink Harbor Fireworks", false),
+    TWILIGHT_COAST("twilight-coast", "Twilight Coastline Bay", false),
+    AQUEDUCT_AVENUES("aqueduct-avenues", "Glowing Aqueduct Avenue", false),
+    CRIMSON_TOWER("crimson-tower", "Crimson Dusk Beacon", false),
+    GOLDEN_HARBOR_NIGHT("golden-harbor-night", "Golden Harbor Lights", false),
+    SUNSET_STAIRWAY("sunset-stairway", "Sunset Garden Overlook", false),
+    GALATA_EVENING("galata-evening", "Lantern Street Tower", false),
+    SUNSET_PROMENADE("sunset-promenade", "Glowing Sunset Promenade", false),
+    PASTEL_FERRY("pastel-ferry", "Pastel Dusk Ferry Pier", false),
+    ROSE_SKYLINE_TRAM("rose-skyline-tram", "Rose Sky City Tramway", false),
+
+    // 17 Exclusive PRO Wallpapers (accessible via PRO icon in Wallpaper dialog)
+    REEDS_TWILIGHT("reeds-twilight", "Sunset Meadow Reeds", true),
+    OPEN_BOOK_PAGES("open-book-pages", "Acoustic Reading Pages", true),
+    SUNLIT_EMBRACE("sunlit-embrace", "Sunlit Soft Embrace", true),
+    SUNLIT_WINDOW("sunlit-window", "Morning Window Breeze", true),
+    ALPINE_CLOUD_DUSK("alpine-cloud-dusk", "Snowy Pines & Cloud Sea", true),
+    ALPINE_GOLDEN_DAWN("alpine-golden-dawn", "Golden Alpine Sunrise", true),
+    SPRING_BLOSSOMS("spring-blossoms", "White Spring Blossoms", true),
+    MORNING_KITCHEN("morning-kitchen", "Cozy Morning Kitchen", true),
     BISON_SUNSET("bison-sunset", "Prairie Bison Sunset", true),
     GIRAFFE_SAVANNAH("giraffe-savannah", "Golden Savannah Giraffes", true),
     FOX_MEADOW("fox-meadow", "Sunlit Meadow Fox", true),

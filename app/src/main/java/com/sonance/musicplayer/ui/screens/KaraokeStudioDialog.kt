@@ -1,5 +1,6 @@
 package com.sonance.musicplayer.ui.screens
 
+import android.app.Activity
 import android.view.HapticFeedbackConstants
 import android.widget.Toast
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -25,6 +26,8 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.PlayCircle
+import androidx.compose.material.icons.filled.WorkspacePremium
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -52,6 +55,8 @@ import com.sonance.musicplayer.model.ThemeConfig
 import com.sonance.musicplayer.model.Track
 import com.sonance.musicplayer.player.PlaybackManager
 import com.sonance.musicplayer.ui.components.AdMobBanner
+import com.sonance.musicplayer.ui.components.PRODUCTION_REWARDED_UNIT_ID
+import com.sonance.musicplayer.ui.components.RewardedAdController
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlin.math.PI
@@ -87,24 +92,33 @@ fun KaraokeStudioDialog(
     onPlayTrack: ((Track) -> Unit)? = null,
     onOpenLyrics: (() -> Unit)? = null,
     isPro: Boolean = false,
+    hasKaraokeAccess: Boolean = isPro,
     admobEnabled: Boolean = true,
-    onOpenProUpgrade: () -> Unit = {}
+    onOpenProUpgrade: () -> Unit = {},
+    onUnlockKaraokeByAd: () -> Unit = {},
+    rewardedAdUnitId: String = PRODUCTION_REWARDED_UNIT_ID,
+    monthlyPriceLabel: String = "$0.65"
 ) {
     if (!isOpen) return
 
     val context = LocalContext.current
     val view = LocalView.current
-    val isLocked = !isPro
+    val isLocked = !hasKaraokeAccess
+    val isTrialPassActive = !isPro && hasKaraokeAccess
     val proGold = Color(0xFFFFD700)
+    var showUnlockChoiceDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(isOpen) {
+    LaunchedEffect(isOpen, isLocked, admobEnabled) {
         if (isOpen) {
             playbackManager?.notifyStudioModalOpened()
+            if (isLocked && admobEnabled) {
+                RewardedAdController.loadRewardedAd(context.applicationContext, rewardedAdUnitId)
+            }
         }
     }
 
-    var localIsKaraokeActive by remember(isKaraokeActive, isPro) {
-        mutableStateOf(isPro && isKaraokeActive)
+    var localIsKaraokeActive by remember(isKaraokeActive, hasKaraokeAccess) {
+        mutableStateOf(hasKaraokeAccess && isKaraokeActive)
     }
     var lastToastMs by remember { mutableLongStateOf(0L) }
     fun showTurnOnKaraokeToast() {
@@ -116,12 +130,7 @@ fun KaraokeStudioDialog(
     }
     fun promptProUnlock() {
         view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-        val now = System.currentTimeMillis()
-        if (now - lastToastMs > 1400L) {
-            lastToastMs = now
-            Toast.makeText(context, "Karaoke Studio is a PRO feature", Toast.LENGTH_SHORT).show()
-        }
-        onOpenProUpgrade()
+        showUnlockChoiceDialog = true
     }
     var vocalReduction by remember(isOpen) {
         mutableFloatStateOf(
@@ -137,9 +146,9 @@ fun KaraokeStudioDialog(
     val visualizerBytes by playbackManager?.visualizerFft?.collectAsState()
         ?: remember { mutableStateOf(ByteArray(64)) }
 
-    // Apply real-time DSP changes only for unlocked PRO users when active parameters actually differ
-    LaunchedEffect(localIsKaraokeActive, vocalReduction, musicVolume, isPro) {
-        if (!isPro) return@LaunchedEffect
+    // Apply real-time DSP changes only for unlocked users when active parameters actually differ
+    LaunchedEffect(localIsKaraokeActive, vocalReduction, musicVolume, hasKaraokeAccess) {
+        if (!hasKaraokeAccess) return@LaunchedEffect
         val pm = playbackManager ?: return@LaunchedEffect
         if (localIsKaraokeActive) {
             val alreadyMatches = pm.isKaraokeMode.value &&
@@ -267,13 +276,14 @@ fun KaraokeStudioDialog(
                                 }
                             }
                             Text(
-                                text = if (isLocked) {
-                                    "AI Vocal Remover • Locked (Upgrade to PRO)"
-                                } else {
-                                    "AI Vocal Remover"
+                                text = when {
+                                    isLocked -> "Try free 24h with 1 short ad or Go PRO ($monthlyPriceLabel/mo)"
+                                    isTrialPassActive -> "AI Vocal Remover • 24h Free Pass Active"
+                                    else -> "AI Vocal Remover"
                                 },
                                 color = when {
                                     isLocked -> proGold.copy(alpha = 0.85f)
+                                    isTrialPassActive -> Color(0xFF4ADE80)
                                     localIsKaraokeActive -> cyanGlow
                                     else -> Color(0xFF94A3B8)
                                 },
@@ -705,6 +715,139 @@ fun KaraokeStudioDialog(
             )
             }
         }
+    }
+
+    if (showUnlockChoiceDialog) {
+        AlertDialog(
+            onDismissRequest = { showUnlockChoiceDialog = false },
+            containerColor = Color(0xFF151923),
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(proGold.copy(alpha = 0.16f))
+                            .border(1.dp, proGold.copy(alpha = 0.7f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Mic,
+                            contentDescription = null,
+                            tint = proGold,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "Unlock Karaoke Studio",
+                            color = Color.White,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Sing with AI Vocal Remover & Live Lyrics",
+                            color = proGold,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (admobEnabled) {
+                        Button(
+                            onClick = {
+                                val activity = context as? Activity
+                                if (activity == null) {
+                                    Toast.makeText(context, RewardedAdController.MESSAGE_AD_STILL_LOADING, Toast.LENGTH_SHORT).show()
+                                    return@Button
+                                }
+                                RewardedAdController.showRewardedAd(
+                                    activity = activity,
+                                    adUnitId = rewardedAdUnitId,
+                                    onUserEarnedReward = {
+                                        onUnlockKaraokeByAd()
+                                        showUnlockChoiceDialog = false
+                                        localIsKaraokeActive = true
+                                        playbackManager?.notifyStudioModalOpened()
+                                        playbackManager?.setKaraokeMode(true, vocalReduction, musicVolume)
+                                        Toast.makeText(
+                                            context,
+                                            "Karaoke Studio unlocked for 24 hours!",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    },
+                                    onAdUnavailable = {
+                                        Toast.makeText(
+                                            context,
+                                            RewardedAdController.MESSAGE_AD_STILL_LOADING,
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                )
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("btn_watch_ad_karaoke_unlock"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayCircle,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Watch Short Ad • Free 24h Pass",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            showUnlockChoiceDialog = false
+                            onOpenProUpgrade()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("btn_pro_karaoke_upgrade_choice"),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.2.dp, proGold)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.WorkspacePremium,
+                            contentDescription = null,
+                            tint = proGold,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Go PRO Forever • From $monthlyPriceLabel/mo",
+                            color = proGold,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showUnlockChoiceDialog = false }) {
+                    Text("Not Now", color = Color.White.copy(alpha = 0.7f))
+                }
+            }
+        )
     }
 }
 

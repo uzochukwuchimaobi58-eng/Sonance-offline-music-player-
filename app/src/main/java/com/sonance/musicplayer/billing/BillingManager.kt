@@ -15,9 +15,12 @@ class BillingManager private constructor(context: Context) {
         const val PRODUCT_LIFETIME = GooglePlayBillingManager.PRODUCT_LIFETIME
         const val PRODUCT_YEARLY = GooglePlayBillingManager.PRODUCT_YEARLY
         const val BASE_PLAN_YEARLY = GooglePlayBillingManager.BASE_PLAN_YEARLY
+        const val PRODUCT_MONTHLY = GooglePlayBillingManager.PRODUCT_MONTHLY
+        const val BASE_PLAN_MONTHLY = GooglePlayBillingManager.BASE_PLAN_MONTHLY
 
         const val LEGACY_PRODUCT_LIFETIME = "sonance_pro_lifetime"
         const val LEGACY_PRODUCT_YEARLY = "sonance_pro_yearly"
+        const val LEGACY_PRODUCT_MONTHLY = "sonance_pro_monthly"
 
         val INAPP_PRODUCT_IDS = GooglePlayBillingManager.INAPP_CANDIDATE_IDS
         val SUBS_PRODUCT_IDS = GooglePlayBillingManager.SUBS_CANDIDATE_IDS

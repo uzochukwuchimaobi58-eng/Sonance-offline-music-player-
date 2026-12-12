@@ -229,7 +229,7 @@ fun SidebarDrawer(
                                                 overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
-                                                text = if (isPro) "Ad-free listening enabled" else "Remove all ads • From $1/yr",
+                                                text = if (isPro) "Ad-free listening enabled" else "Remove all ads • From $0.65/mo",
                                                 color = theme.textSecondary,
                                                 fontSize = 10.5.sp,
                                                 maxLines = 1,

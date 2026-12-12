@@ -1,5 +1,6 @@
 package com.sonance.musicplayer.ui.screens
 
+import android.app.Activity
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -18,6 +19,11 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,6 +42,8 @@ import androidx.compose.ui.window.DialogProperties
 import com.sonance.musicplayer.model.PlayerTheme
 import com.sonance.musicplayer.model.ThemeConfig
 import com.sonance.musicplayer.ui.components.AdMobBanner
+import com.sonance.musicplayer.ui.components.PRODUCTION_REWARDED_UNIT_ID
+import com.sonance.musicplayer.ui.components.RewardedAdController
 
 @Composable
 fun PlayerThemePickerDialog(
@@ -46,13 +54,24 @@ fun PlayerThemePickerDialog(
     theme: ThemeConfig,
     isPro: Boolean = false,
     admobEnabled: Boolean = true,
-    onOpenProUpgrade: () -> Unit = {}
+    onOpenProUpgrade: () -> Unit = {},
+    unlockedPlayerThemeIds: Set<String> = emptySet(),
+    onUnlockPlayerThemeByAd: (PlayerTheme) -> Unit = {},
+    rewardedAdUnitId: String = PRODUCTION_REWARDED_UNIT_ID,
+    monthlyPriceLabel: String = "$0.65"
 ) {
     if (!isOpen) return
 
     val context = LocalContext.current
     val goldColor = Color(0xFFFFD700)
     val allThemes = PlayerTheme.entries
+    var pendingUnlockTheme by remember { mutableStateOf<PlayerTheme?>(null) }
+
+    LaunchedEffect(isOpen, isPro, admobEnabled) {
+        if (isOpen && !isPro && admobEnabled) {
+            RewardedAdController.loadRewardedAd(context.applicationContext, rewardedAdUnitId)
+        }
+    }
 
     Dialog(
         onDismissRequest = onClose,
@@ -105,7 +124,7 @@ fun PlayerThemePickerDialog(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = if (isPro) "All 17 player styles unlocked (PRO)" else "Switch between 5 free styles • Unlock 12 PRO themes",
+                            text = if (isPro) "All 17 player styles unlocked (PRO)" else "5 free styles • Watch 1 ad to try any PRO style 24h",
                             color = if (isPro) goldColor else theme.textSecondary,
                             fontSize = 11.5.sp,
                             maxLines = 1,
@@ -193,21 +212,18 @@ fun PlayerThemePickerDialog(
 
                     items(allThemes, key = { it.idStr }) { playerTheme ->
                         val isSelected = currentPlayerTheme == playerTheme
-                        val isLocked = playerTheme.isProOnly && !isPro
+                        val isTrialUnlocked = playerTheme.isProOnly && !isPro && unlockedPlayerThemeIds.contains(playerTheme.idStr)
+                        val isLocked = playerTheme.isProOnly && !isPro && !isTrialUnlocked
 
                         PlayerThemePreviewCard(
                             playerTheme = playerTheme,
                             isSelected = isSelected,
                             isLocked = isLocked,
+                            isTrialUnlocked = isTrialUnlocked,
                             accentColor = theme.accentColor,
                             onClick = {
                                 if (isLocked) {
-                                    Toast.makeText(
-                                        context,
-                                        "${playerTheme.displayName} is a PRO Player Theme",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                    onOpenProUpgrade()
+                                    pendingUnlockTheme = playerTheme
                                 } else {
                                     onSelectPlayerTheme(playerTheme)
                                     Toast.makeText(
@@ -231,6 +247,134 @@ fun PlayerThemePickerDialog(
                 )
             }
         }
+
+        val targetTheme = pendingUnlockTheme
+        if (targetTheme != null) {
+            AlertDialog(
+                onDismissRequest = { pendingUnlockTheme = null },
+                containerColor = Color(0xFF151923),
+                title = {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(id = targetTheme.previewDrawableRes),
+                            contentDescription = targetTheme.displayName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .border(1.dp, goldColor.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+                        )
+                        Column {
+                            Text(
+                                text = targetTheme.displayName,
+                                color = Color.White,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Try free for 24h or unlock all with PRO",
+                                color = goldColor,
+                                fontSize = 12.sp
+                            )
+                        }
+                    }
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (admobEnabled) {
+                            Button(
+                                onClick = {
+                                    val activity = context as? Activity
+                                    if (activity == null) {
+                                        Toast.makeText(context, RewardedAdController.MESSAGE_AD_STILL_LOADING, Toast.LENGTH_SHORT).show()
+                                        return@Button
+                                    }
+                                    RewardedAdController.showRewardedAd(
+                                        activity = activity,
+                                        adUnitId = rewardedAdUnitId,
+                                        onUserEarnedReward = {
+                                            onUnlockPlayerThemeByAd(targetTheme)
+                                            onSelectPlayerTheme(targetTheme)
+                                            pendingUnlockTheme = null
+                                            Toast.makeText(
+                                                context,
+                                                "${targetTheme.displayName} unlocked for 24 hours!",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                            onClose()
+                                        },
+                                        onAdUnavailable = {
+                                            Toast.makeText(
+                                                context,
+                                                RewardedAdController.MESSAGE_AD_STILL_LOADING,
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    )
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("btn_watch_ad_player_theme_unlock"),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981))
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayCircle,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Watch Short Ad • Unlock 24h Free",
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                pendingUnlockTheme = null
+                                onClose()
+                                onOpenProUpgrade()
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("btn_pro_player_theme_upgrade_choice"),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.2.dp, goldColor)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.WorkspacePremium,
+                                contentDescription = null,
+                                tint = goldColor,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Go PRO Forever • From $monthlyPriceLabel/mo",
+                                color = goldColor,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+                },
+                confirmButton = {},
+                dismissButton = {
+                    TextButton(onClick = { pendingUnlockTheme = null }) {
+                        Text("Not Now", color = Color.White.copy(alpha = 0.7f))
+                    }
+                }
+            )
+        }
     }
 }
 
@@ -239,6 +383,7 @@ private fun PlayerThemePreviewCard(
     playerTheme: PlayerTheme,
     isSelected: Boolean,
     isLocked: Boolean,
+    isTrialUnlocked: Boolean = false,
     accentColor: Color,
     onClick: () -> Unit
 ) {
@@ -300,19 +445,23 @@ private fun PlayerThemePreviewCard(
                 }
             }
 
-            // Top-left FREE / PRO badge
+            // Top-left FREE / 24H / PRO badge
             Surface(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(8.dp),
                 shape = RoundedCornerShape(8.dp),
-                color = if (playerTheme.isProOnly) goldColor.copy(alpha = 0.92f) else Color(0xFF22C55E).copy(alpha = 0.92f)
+                color = when {
+                    isTrialUnlocked -> Color(0xFF22C55E).copy(alpha = 0.92f)
+                    playerTheme.isProOnly -> goldColor.copy(alpha = 0.92f)
+                    else -> Color(0xFF22C55E).copy(alpha = 0.92f)
+                }
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.5.dp)
                 ) {
-                    if (playerTheme.isProOnly) {
+                    if (playerTheme.isProOnly && !isTrialUnlocked) {
                         Icon(
                             imageVector = Icons.Default.WorkspacePremium,
                             contentDescription = "PRO",
@@ -322,8 +471,12 @@ private fun PlayerThemePreviewCard(
                         Spacer(modifier = Modifier.width(3.dp))
                     }
                     Text(
-                        text = if (playerTheme.isProOnly) "PRO" else "FREE",
-                        color = Color.Black,
+                        text = when {
+                            isTrialUnlocked -> "24H PASS"
+                            playerTheme.isProOnly -> "PRO"
+                            else -> "FREE"
+                        },
+                        color = if (isTrialUnlocked || !playerTheme.isProOnly) Color.White else Color.Black,
                         fontSize = 9.sp,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,

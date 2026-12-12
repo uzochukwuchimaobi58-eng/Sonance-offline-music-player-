@@ -44,6 +44,7 @@ fun LyricsModeScreen(
     onClose: () -> Unit,
     theme: ThemeConfig,
     isPro: Boolean = false,
+    hasKaraokeAccess: Boolean = isPro,
     admobEnabled: Boolean = false,
     onOpenProUpgrade: () -> Unit = {},
     onUpdateLyrics: ((String) -> Unit)? = null,
@@ -185,15 +186,15 @@ fun LyricsModeScreen(
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (onToggleKaraoke != null) {
-                    val karaokeOnForPro = isKaraokeMode && isPro
+                    val karaokeOnForUser = isKaraokeMode && hasKaraokeAccess
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = if (karaokeOnForPro) Color(0xFFFB7185) else theme.headerBg.copy(alpha = 0.8f),
+                        color = if (karaokeOnForUser) Color(0xFFFB7185) else theme.headerBg.copy(alpha = 0.8f),
                         border = androidx.compose.foundation.BorderStroke(
                             1.dp,
                             when {
-                                karaokeOnForPro -> Color(0xFFFB7185)
-                                !isPro -> Color(0xFFFFD700).copy(alpha = 0.75f)
+                                karaokeOnForUser -> Color(0xFFFB7185)
+                                !hasKaraokeAccess -> Color(0xFFFFD700).copy(alpha = 0.75f)
                                 else -> theme.headerBorder
                             }
                         ),
@@ -210,8 +211,8 @@ fun LyricsModeScreen(
                                 imageVector = Icons.Default.Mic,
                                 contentDescription = null,
                                 tint = when {
-                                    karaokeOnForPro -> Color.White
-                                    !isPro -> Color(0xFFFFD700)
+                                    karaokeOnForUser -> Color.White
+                                    !hasKaraokeAccess -> Color(0xFFFFD700)
                                     else -> theme.textSecondary
                                 },
                                 modifier = Modifier.size(14.dp)
@@ -219,13 +220,13 @@ fun LyricsModeScreen(
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
                                 text = when {
-                                    karaokeOnForPro -> "Karaoke ON"
-                                    isPro -> "Karaoke"
-                                    else -> "Karaoke • PRO"
+                                    karaokeOnForUser -> "Karaoke ON"
+                                    hasKaraokeAccess -> "Karaoke"
+                                    else -> "Karaoke • 24h"
                                 },
                                 color = when {
-                                    karaokeOnForPro -> Color.White
-                                    !isPro -> Color(0xFFFFD700)
+                                    karaokeOnForUser -> Color.White
+                                    !hasKaraokeAccess -> Color(0xFFFFD700)
                                     else -> theme.textPrimary
                                 },
                                 fontSize = 11.sp,

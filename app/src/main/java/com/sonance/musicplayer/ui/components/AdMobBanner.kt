@@ -1,16 +1,35 @@
 package com.sonance.musicplayer.ui.components
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.os.SystemClock
 import android.util.Log
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.WebView
+import android.widget.FrameLayout
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -21,9 +40,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.android.gms.ads.AdListener
 import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.AdSize
@@ -31,11 +47,18 @@ import com.google.android.gms.ads.AdView
 import com.google.android.gms.ads.LoadAdError
 import com.sonance.musicplayer.MusicApplication
 import com.sonance.musicplayer.model.ThemeConfig
-import kotlinx.coroutines.delay
+import com.sonance.musicplayer.player.PlaybackManager
 
 private const val TAG = "AdMobBanner"
 const val PRODUCTION_BANNER_UNIT_ID = "ca-app-pub-6322953088287505/5517813262"
 const val TEST_BANNER_UNIT_ID = "ca-app-pub-3940256099942544/6300978111"
+private const val RELOAD_COOLDOWN_MS = 60_000L
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 private fun checkCurrentNetworkConnected(context: Context): Boolean {
     return try {
@@ -53,191 +76,272 @@ private fun checkCurrentNetworkConnected(context: Context): Boolean {
     }
 }
 
-@Composable
-private fun rememberNetworkConnected(): Boolean {
-    val context = LocalContext.current
-    var isConnected by remember(context) { mutableStateOf(checkCurrentNetworkConnected(context)) }
-
-    DisposableEffect(context) {
-        val cm = context.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-        if (cm == null) {
-            onDispose {}
-        } else {
-            val callback = object : ConnectivityManager.NetworkCallback() {
-                override fun onAvailable(network: Network) {
-                    isConnected = true
-                }
-
-                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                    isConnected = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                }
-
-                override fun onLost(network: Network) {
-                    isConnected = checkCurrentNetworkConnected(context)
-                }
-            }
-            try {
-                val request = NetworkRequest.Builder()
-                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                    .build()
-                cm.registerNetworkCallback(request, callback)
-            } catch (_: Throwable) {
-                isConnected = checkCurrentNetworkConnected(context)
-            }
-            onDispose {
-                try {
-                    cm.unregisterNetworkCallback(callback)
-                } catch (_: Throwable) {}
-            }
-        }
-    }
-
-    return isConnected
-}
-
-@Composable
-private fun AdaptiveAdMobSlot(
-    effectiveUnitId: String,
-    isOnline: Boolean,
-    adFailed: Boolean,
-    retryToken: Int,
-    loadDebounceMs: Long = 0L,
-    onAdLoaded: () -> Unit,
-    onAdFailed: () -> Unit,
-    onHeightResolved: (Dp) -> Unit = {},
-    modifier: Modifier = Modifier
-) {
-    if (LocalInspectionMode.current) return
-
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val isAdsReady by MusicApplication.isAdsInitialized.collectAsState()
-
-    BoxWithConstraints(
-        modifier = modifier.fillMaxWidth(),
-        contentAlignment = Alignment.Center
-    ) {
-        val adWidthDp = maxWidth.value.toInt().coerceAtLeast(320)
-        val adSize = remember(context, adWidthDp) {
-            try {
-                val adaptive = AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(context, adWidthDp)
-                if (adaptive.width > 0 && adaptive.height > 0) adaptive else AdSize.BANNER
-            } catch (_: Throwable) {
-                AdSize.BANNER
-            }
-        }
-        val bannerWidthDp = adSize.width.coerceAtLeast(320).dp
-        val bannerHeightDp = adSize.height.coerceAtLeast(50).dp
-
-        LaunchedEffect(bannerHeightDp) {
-            onHeightResolved(bannerHeightDp)
-        }
-
-        key(effectiveUnitId, adWidthDp) {
-            var activeAdView by remember { mutableStateOf<AdView?>(null) }
-            var lastLoadedToken by remember { mutableIntStateOf(-1) }
-
-            DisposableEffect(activeAdView, lifecycleOwner) {
-                val view = activeAdView
-                if (view == null) {
-                    onDispose {}
-                } else {
-                    val observer = LifecycleEventObserver { _, event ->
-                        try {
-                            when (event) {
-                                Lifecycle.Event.ON_RESUME -> {
-                                    com.sonance.musicplayer.player.PlaybackManager.peekInstance()?.markInternalAdActivity()
-                                    view.resume()
-                                }
-                                Lifecycle.Event.ON_PAUSE -> view.pause()
-                                else -> Unit
-                            }
-                        } catch (_: Throwable) {}
-                    }
-                    lifecycleOwner.lifecycle.addObserver(observer)
-                    onDispose {
-                        lifecycleOwner.lifecycle.removeObserver(observer)
-                        try {
-                            view.pause()
-                        } catch (_: Throwable) {}
-                    }
-                }
-            }
-
-            LaunchedEffect(activeAdView, isAdsReady, isOnline, retryToken) {
-                val view = activeAdView ?: return@LaunchedEffect
-                if (!isAdsReady || !isOnline) return@LaunchedEffect
-                if (lastLoadedToken == retryToken) return@LaunchedEffect
-                if (loadDebounceMs > 0L) {
-                    delay(loadDebounceMs)
-                }
-                lastLoadedToken = retryToken
-                try {
-                    com.sonance.musicplayer.player.PlaybackManager.peekInstance()?.markInternalAdActivity()
-                    hardenAdWebViewAudio(view)
-                    view.loadAd(AdRequest.Builder().build())
-                } catch (t: Throwable) {
-                    Log.w(TAG, "Safe catch during AdView.loadAd: ${t.message}")
-                    onAdFailed()
-                }
-            }
-
-            AndroidView(
-                modifier = Modifier
-                    .width(bannerWidthDp)
-                    .height(if (!isOnline || adFailed) 0.dp else bannerHeightDp),
-                factory = { ctx ->
-                    AdView(ctx).apply {
-                        setAdSize(adSize)
-                        this.adUnitId = effectiveUnitId
-                        this.adListener = object : AdListener() {
-                            override fun onAdLoaded() {
-                                super.onAdLoaded()
-                                com.sonance.musicplayer.player.PlaybackManager.peekInstance()?.markInternalAdActivity()
-                                hardenAdWebViewAudio(this@apply)
-                                onAdLoaded()
-                                Log.d(TAG, "AdMob banner loaded successfully ($effectiveUnitId).")
-                            }
-
-                            override fun onAdFailedToLoad(error: LoadAdError) {
-                                super.onAdFailedToLoad(error)
-                                onAdFailed()
-                                Log.w(TAG, "AdMob banner notice: ${error.message} (code ${error.code})")
-                            }
-
-                            override fun onAdOpened() {
-                                super.onAdOpened()
-                                Log.d(TAG, "AdMob banner opened by user.")
-                            }
-                        }
-                        activeAdView = this
-                    }
-                },
-                onRelease = { adView ->
-                    activeAdView = null
-                    try {
-                        adView.pause()
-                        adView.removeAllViews()
-                        adView.destroy()
-                    } catch (t: Throwable) {
-                        Log.e(TAG, "Error destroying AdView", t)
-                    }
-                }
-            )
-        }
-    }
-}
-
-private fun hardenAdWebViewAudio(root: android.view.View) {
+private fun hardenAdWebViewAudio(root: View) {
     try {
-        if (root is android.webkit.WebView) {
+        if (root is WebView) {
             root.settings.mediaPlaybackRequiresUserGesture = true
-        } else if (root is android.view.ViewGroup) {
+        } else if (root is ViewGroup) {
             for (i in 0 until root.childCount) {
                 hardenAdWebViewAudio(root.getChildAt(i))
             }
         }
     } catch (_: Throwable) {}
+}
+
+/**
+ * Holds ONE persistent AdView across the entire app session so navigating screens or
+ * opening/closing modals never destroys the WebView or discards matched banner ads.
+ */
+object PersistentBannerManager {
+    private var nextSlotCounter = 1L
+    private val slotStack = mutableListOf<Long>()
+    val topSlotId = mutableStateOf<Long?>(null)
+
+    private var cachedAdView: AdView? = null
+    private var cachedUnitId: String? = null
+    private var cachedActivityHash: Int = 0
+    private var resolvedAdWidthDp: Int = 320
+    private var resolvedAdHeightDp: Int = 50
+
+    val isOnlineState = mutableStateOf(false)
+    val isAdLoadedState = mutableStateOf(false)
+    val adFailedState = mutableStateOf(false)
+    val bannerWidthDpState = mutableStateOf(320.dp)
+    val bannerHeightDpState = mutableStateOf(50.dp)
+
+    private var isLoadingInFlight = false
+    private var lastLoadAttemptElapsedMs = 0L
+
+    private var registeredConnectivityManager: ConnectivityManager? = null
+    private var registeredNetworkCallback: ConnectivityManager.NetworkCallback? = null
+
+    fun allocateSlotId(): Long = nextSlotCounter++
+
+    fun registerSlot(slotId: Long) {
+        if (!slotStack.contains(slotId)) {
+            slotStack.add(slotId)
+        }
+        topSlotId.value = slotStack.lastOrNull()
+    }
+
+    fun unregisterSlot(slotId: Long) {
+        slotStack.remove(slotId)
+        topSlotId.value = slotStack.lastOrNull()
+    }
+
+    fun ensureNetworkMonitor(context: Context) {
+        val appCtx = context.applicationContext
+        isOnlineState.value = checkCurrentNetworkConnected(appCtx)
+        if (registeredNetworkCallback != null) return
+
+        val cm = appCtx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                isOnlineState.value = true
+            }
+
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                isOnlineState.value = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            }
+
+            override fun onLost(network: Network) {
+                isOnlineState.value = checkCurrentNetworkConnected(appCtx)
+            }
+        }
+        try {
+            val request = NetworkRequest.Builder()
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .build()
+            cm.registerNetworkCallback(request, callback)
+            registeredConnectivityManager = cm
+            registeredNetworkCallback = callback
+        } catch (_: Throwable) {
+            isOnlineState.value = checkCurrentNetworkConnected(appCtx)
+        }
+    }
+
+    private fun resolveStableBannerSize(context: Context): AdSize {
+        val dm = context.resources.displayMetrics
+        val density = dm.density.coerceAtLeast(1f)
+        val screenWidthDp = (dm.widthPixels / density).toInt().coerceIn(320, 728)
+        return try {
+            val adaptive = AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(context, screenWidthDp)
+            if (adaptive.width > 0 && adaptive.height > 0) adaptive else AdSize.BANNER
+        } catch (_: Throwable) {
+            AdSize.BANNER
+        }
+    }
+
+    fun attachToHost(
+        host: FrameLayout,
+        unitId: String,
+        context: Context,
+        isAdsReady: Boolean,
+        isOnline: Boolean
+    ) {
+        val activity = context.findActivity()
+        val hostContext: Context = activity ?: context.applicationContext
+        val activityHash = activity?.let { System.identityHashCode(it) } ?: 0
+
+        if (cachedAdView != null && (cachedUnitId != unitId || (activityHash != 0 && cachedActivityHash != activityHash))) {
+            destroyCachedAdView()
+        }
+
+        val adView = cachedAdView ?: run {
+            val adSize = resolveStableBannerSize(hostContext)
+            resolvedAdWidthDp = adSize.width.coerceAtLeast(320)
+            resolvedAdHeightDp = adSize.height.coerceAtLeast(50)
+            bannerWidthDpState.value = resolvedAdWidthDp.dp
+            bannerHeightDpState.value = resolvedAdHeightDp.dp
+
+            AdView(hostContext).apply {
+                setAdSize(adSize)
+                this.adUnitId = unitId
+                this.adListener = object : AdListener() {
+                    override fun onAdLoaded() {
+                        super.onAdLoaded()
+                        isLoadingInFlight = false
+                        isAdLoadedState.value = true
+                        adFailedState.value = false
+                        PlaybackManager.peekInstance()?.markInternalAdActivity()
+                        hardenAdWebViewAudio(this@apply)
+                        Log.d(TAG, "Persistent AdMob banner loaded successfully ($unitId).")
+                    }
+
+                    override fun onAdFailedToLoad(error: LoadAdError) {
+                        super.onAdFailedToLoad(error)
+                        isLoadingInFlight = false
+                        isAdLoadedState.value = false
+                        adFailedState.value = true
+                        Log.w(TAG, "Persistent AdMob banner notice: ${error.message} (code ${error.code})")
+                    }
+
+                    override fun onAdOpened() {
+                        super.onAdOpened()
+                        Log.d(TAG, "AdMob banner opened by user.")
+                    }
+                }
+            }.also { created ->
+                cachedAdView = created
+                cachedUnitId = unitId
+                cachedActivityHash = activityHash
+            }
+        }
+
+        val currentParent = adView.parent as? ViewGroup
+        if (currentParent !== host) {
+            currentParent?.removeView(adView)
+            host.removeAllViews()
+            host.addView(
+                adView,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.CENTER
+                )
+            )
+        }
+
+        ensureLoadedIfNeeded(
+            unitId = unitId,
+            isAdsReady = isAdsReady,
+            isOnline = isOnline
+        )
+    }
+
+    fun detachHost(host: FrameLayout) {
+        try {
+            // Only detach from the closing container; keep cachedAdView alive and loaded
+            host.removeAllViews()
+        } catch (_: Throwable) {}
+    }
+
+    fun ensureLoadedIfNeeded(
+        unitId: String,
+        isAdsReady: Boolean,
+        isOnline: Boolean
+    ) {
+        val adView = cachedAdView ?: return
+        if (cachedUnitId != unitId) return
+        if (!isAdsReady || !isOnline) return
+        if (isAdLoadedState.value || isLoadingInFlight) return
+
+        val now = SystemClock.elapsedRealtime()
+        if (lastLoadAttemptElapsedMs > 0L && (now - lastLoadAttemptElapsedMs) < RELOAD_COOLDOWN_MS) {
+            return
+        }
+
+        isLoadingInFlight = true
+        lastLoadAttemptElapsedMs = now
+        adFailedState.value = false
+
+        try {
+            PlaybackManager.peekInstance()?.markInternalAdActivity()
+            hardenAdWebViewAudio(adView)
+            adView.loadAd(AdRequest.Builder().build())
+        } catch (t: Throwable) {
+            isLoadingInFlight = false
+            adFailedState.value = true
+            Log.w(TAG, "Safe catch during persistent AdView.loadAd: ${t.message}")
+        }
+    }
+
+    fun onResume() {
+        try {
+            PlaybackManager.peekInstance()?.markInternalAdActivity()
+            cachedAdView?.resume()
+        } catch (_: Throwable) {}
+    }
+
+    fun onPause() {
+        try {
+            cachedAdView?.pause()
+        } catch (_: Throwable) {}
+    }
+
+    fun release() {
+        destroyCachedAdView()
+        slotStack.clear()
+        topSlotId.value = null
+    }
+
+    fun destroyForActivity(activity: Activity) {
+        val hash = System.identityHashCode(activity)
+        if (cachedActivityHash == 0 || cachedActivityHash == hash) {
+            destroyCachedAdView()
+        }
+        try {
+            registeredNetworkCallback?.let { cb ->
+                registeredConnectivityManager?.unregisterNetworkCallback(cb)
+            }
+        } catch (_: Throwable) {}
+        registeredNetworkCallback = null
+        registeredConnectivityManager = null
+        slotStack.clear()
+        topSlotId.value = null
+    }
+
+    private fun destroyCachedAdView() {
+        val adView = cachedAdView
+        cachedAdView = null
+        cachedUnitId = null
+        cachedActivityHash = 0
+        isLoadingInFlight = false
+        isAdLoadedState.value = false
+        adFailedState.value = false
+        lastLoadAttemptElapsedMs = 0L
+
+        if (adView != null) {
+            try {
+                (adView.parent as? ViewGroup)?.removeView(adView)
+                adView.pause()
+                adView.removeAllViews()
+                adView.destroy()
+            } catch (t: Throwable) {
+                Log.e(TAG, "Error destroying persistent AdView", t)
+            }
+        }
+    }
 }
 
 @Composable
@@ -250,32 +354,43 @@ fun AdMobBanner(
     modifier: Modifier = Modifier
 ) {
     if (isPro || !admobEnabled) return
+    if (LocalInspectionMode.current) return
 
-    val isOnline = rememberNetworkConnected()
+    val context = LocalContext.current
+    val isAdsReady by MusicApplication.isAdsInitialized.collectAsState()
     val effectiveUnitId = remember(adUnitId) {
         adUnitId.ifBlank { PRODUCTION_BANNER_UNIT_ID }
     }
-    var isAdLoaded by remember(effectiveUnitId) { mutableStateOf(false) }
-    var adFailed by remember(effectiveUnitId) { mutableStateOf(false) }
-    var retryToken by remember(effectiveUnitId) { mutableIntStateOf(0) }
-    var retryAttempts by remember(effectiveUnitId) { mutableIntStateOf(0) }
-    var resolvedHeightDp by remember { mutableStateOf(50.dp) }
 
-    // Automatically reload banner when network reconnects or retry safely after transient failures while online
-    LaunchedEffect(isOnline) {
-        if (isOnline && (!isAdLoaded || adFailed)) {
-            adFailed = false
-            retryToken++
+    val slotId by remember { mutableLongStateOf(PersistentBannerManager.allocateSlotId()) }
+
+    LaunchedEffect(context) {
+        PersistentBannerManager.ensureNetworkMonitor(context)
+    }
+
+    DisposableEffect(slotId) {
+        PersistentBannerManager.registerSlot(slotId)
+        onDispose {
+            PersistentBannerManager.unregisterSlot(slotId)
         }
     }
-    LaunchedEffect(adFailed, isOnline, retryAttempts) {
-        if (adFailed && isOnline && retryAttempts < 3) {
-            delay(8_000L * (retryAttempts + 1))
-            if (isOnline) {
-                retryAttempts++
-                adFailed = false
-                retryToken++
-            }
+
+    val topSlotId by PersistentBannerManager.topSlotId
+    val isTopSlot = topSlotId == slotId
+    val isOnline by PersistentBannerManager.isOnlineState
+    val isAdLoaded by PersistentBannerManager.isAdLoadedState
+    val adFailed by PersistentBannerManager.adFailedState
+    val bannerWidthDp by PersistentBannerManager.bannerWidthDpState
+    val bannerHeightDp: Dp by PersistentBannerManager.bannerHeightDpState
+
+    // Trigger at most one initial load (or one cooldown-gated load on reconnect)
+    LaunchedEffect(isTopSlot, isAdsReady, isOnline, effectiveUnitId) {
+        if (isTopSlot) {
+            PersistentBannerManager.ensureLoadedIfNeeded(
+                unitId = effectiveUnitId,
+                isAdsReady = isAdsReady,
+                isOnline = isOnline
+            )
         }
     }
 
@@ -283,7 +398,7 @@ fun AdMobBanner(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(if (hideBanner) 0.dp else (resolvedHeightDp + 4.dp)),
+            .height(if (hideBanner) 0.dp else (bannerHeightDp + 4.dp)),
         contentAlignment = Alignment.Center
     ) {
         if (!hideBanner) {
@@ -291,7 +406,7 @@ fun AdMobBanner(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 2.dp)
-                    .height(resolvedHeightDp)
+                    .height(bannerHeightDp)
                     .clip(RoundedCornerShape(8.dp))
                     .border(0.8.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(8.dp))
                     .testTag("admob_banner_container"),
@@ -300,103 +415,35 @@ fun AdMobBanner(
             ) {}
         }
 
-        AdaptiveAdMobSlot(
-            effectiveUnitId = effectiveUnitId,
-            isOnline = isOnline,
-            adFailed = adFailed,
-            retryToken = retryToken,
-            onAdLoaded = {
-                isAdLoaded = true
-                adFailed = false
-                retryAttempts = 0
-            },
-            onAdFailed = {
-                isAdLoaded = false
-                adFailed = true
-            },
-            onHeightResolved = { resolvedHeightDp = it }
-        )
-    }
-}
-
-@Composable
-fun InlineTrackAdCard(
-    isPro: Boolean,
-    admobEnabled: Boolean,
-    onOpenProUpgrade: () -> Unit,
-    theme: ThemeConfig,
-    adUnitId: String = PRODUCTION_BANNER_UNIT_ID,
-    modifier: Modifier = Modifier
-) {
-    if (isPro || !admobEnabled) return
-
-    val isOnline = rememberNetworkConnected()
-    val effectiveUnitId = remember(adUnitId) {
-        adUnitId.ifBlank { PRODUCTION_BANNER_UNIT_ID }
-    }
-    var inlineAdLoaded by remember(effectiveUnitId) { mutableStateOf(false) }
-    var inlineAdFailed by remember(effectiveUnitId) { mutableStateOf(false) }
-    var retryToken by remember(effectiveUnitId) { mutableIntStateOf(0) }
-    var retryAttempts by remember(effectiveUnitId) { mutableIntStateOf(0) }
-    var resolvedHeightDp by remember { mutableStateOf(50.dp) }
-
-    LaunchedEffect(isOnline) {
-        if (isOnline && (!inlineAdLoaded || inlineAdFailed)) {
-            inlineAdFailed = false
-            retryToken++
-        }
-    }
-    LaunchedEffect(inlineAdFailed, isOnline, retryAttempts) {
-        if (inlineAdFailed && isOnline && retryAttempts < 3) {
-            delay(8_000L * (retryAttempts + 1))
-            if (isOnline) {
-                retryAttempts++
-                inlineAdFailed = false
-                retryToken++
-            }
-        }
-    }
-
-    val hideBanner = !isOnline || inlineAdFailed
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(if (hideBanner) 0.dp else (resolvedHeightDp + 14.dp)),
-        contentAlignment = Alignment.Center
-    ) {
-        if (!hideBanner) {
-            Surface(
+        if (isTopSlot) {
+            AndroidView(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 4.dp, horizontal = 4.dp)
-                    .height(resolvedHeightDp + 6.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .border(
-                        1.dp,
-                        Color(0xFFFFB300).copy(alpha = if (inlineAdLoaded) 0.35f else 0.16f),
-                        RoundedCornerShape(10.dp)
+                    .width(bannerWidthDp)
+                    .height(if (hideBanner) 0.dp else bannerHeightDp),
+                factory = { ctx ->
+                    FrameLayout(ctx).apply {
+                        PersistentBannerManager.attachToHost(
+                            host = this,
+                            unitId = effectiveUnitId,
+                            context = context,
+                            isAdsReady = isAdsReady,
+                            isOnline = isOnline
+                        )
+                    }
+                },
+                update = { host ->
+                    PersistentBannerManager.attachToHost(
+                        host = host,
+                        unitId = effectiveUnitId,
+                        context = context,
+                        isAdsReady = isAdsReady,
+                        isOnline = isOnline
                     )
-                    .testTag("inline_track_ad_banner"),
-                color = theme.sidebarBg.copy(alpha = 0.85f)
-            ) {}
+                },
+                onRelease = { host ->
+                    PersistentBannerManager.detachHost(host)
+                }
+            )
         }
-
-        AdaptiveAdMobSlot(
-            effectiveUnitId = effectiveUnitId,
-            isOnline = isOnline,
-            adFailed = inlineAdFailed,
-            retryToken = retryToken,
-            loadDebounceMs = 350L,
-            onAdLoaded = {
-                inlineAdLoaded = true
-                inlineAdFailed = false
-                retryAttempts = 0
-            },
-            onAdFailed = {
-                inlineAdLoaded = false
-                inlineAdFailed = true
-            },
-            onHeightResolved = { resolvedHeightDp = it }
-        )
     }
 }

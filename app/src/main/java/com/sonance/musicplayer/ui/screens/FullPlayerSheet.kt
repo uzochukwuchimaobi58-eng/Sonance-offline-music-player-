@@ -83,6 +83,7 @@ fun FullPlayerSheet(
     onOpenQueue: () -> Unit,
     onOpenMusicTrim: (Track) -> Unit,
     isPro: Boolean = false,
+    hasKaraokeAccess: Boolean = isPro,
     admobEnabled: Boolean = true,
     playerTheme: PlayerTheme = PlayerTheme.CLASSIC,
     onOpenPlayerThemes: () -> Unit = {},
@@ -306,7 +307,7 @@ fun FullPlayerSheet(
                             playbackSpeed = playbackSpeed,
                             activeEffect = activeEffect,
                             isKaraokeMode = isKaraokeMode,
-                            isPro = isPro,
+                            hasKaraokeAccess = hasKaraokeAccess,
                             isLyricsActive = false,
                             theme = theme,
                             useDarkContrastCapsule = playerTheme != PlayerTheme.CLASSIC,
@@ -1338,7 +1339,7 @@ private fun UnifiedPlayerQuickActionsBar(
     playbackSpeed: Float,
     activeEffect: TrendingAudioEffect,
     isKaraokeMode: Boolean,
-    isPro: Boolean,
+    hasKaraokeAccess: Boolean,
     isLyricsActive: Boolean,
     theme: ThemeConfig,
     useDarkContrastCapsule: Boolean,
@@ -1389,8 +1390,8 @@ private fun UnifiedPlayerQuickActionsBar(
                 Spacer(modifier = Modifier.width(6.dp))
 
                 PlayerPillChip(
-                    label = if (isKaraokeMode && isPro) "🎤 Karaoke ON" else if (isPro) "Karaoke" else "Karaoke • PRO",
-                    isActive = isKaraokeMode && isPro,
+                    label = if (isKaraokeMode && hasKaraokeAccess) "🎤 Karaoke ON" else if (hasKaraokeAccess) "Karaoke" else "Karaoke • 24h / PRO",
+                    isActive = isKaraokeMode && hasKaraokeAccess,
                     onClick = onToggleKaraoke,
                     accentColor = theme.accentColor,
                     defaultBg = chipBg,

@@ -1369,6 +1369,531 @@ object ThemeRepository {
         styleDescription = "Serene red fox framed by spring cherry blossoms"
     )
 
+    private val cruiseNight = ThemeConfig(
+        theme = AppTheme.CRUISE_NIGHT,
+        isDark = true,
+        accentColor = Color(0xFFFBBF24),
+        bgCanvas = Color(0xFF0A1424),
+        headerBg = Color(0xFF101F36),
+        headerBorder = Color(0xFF1E3659),
+        miniPlayerBg = Color(0xFF0C182B),
+        miniPlayerBorder = Color(0xFF1E3659),
+        sidebarBg = Color(0xFF101F36),
+        textPrimary = Color(0xFFF8FAFC),
+        textSecondary = Color(0xFFFDE68A),
+        cardBorder = Color(0x33FBBF24),
+        libraryCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0369A1), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF0D9488), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF4F46E5), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFFBBF24),
+        coverDrawableRes = R.drawable.img_theme_cruise_night,
+        previewTag = "HARBOR NIGHT",
+        styleDescription = "Illuminated cruise liner gliding across deep midnight waters"
+    )
+
+    private val moonlitBridge = ThemeConfig(
+        theme = AppTheme.MOONLIT_BRIDGE,
+        isDark = true,
+        accentColor = Color(0xFFF59E0B),
+        bgCanvas = Color(0xFF0B1320),
+        headerBg = Color(0xFF121E32),
+        headerBorder = Color(0xFF1F3252),
+        miniPlayerBg = Color(0xFF0E1726),
+        miniPlayerBorder = Color(0xFF1F3252),
+        sidebarBg = Color(0xFF121E32),
+        textPrimary = Color(0xFFF8FAFC),
+        textSecondary = Color(0xFFFED7AA),
+        cardBorder = Color(0x33F59E0B),
+        libraryCard = CardTheme(Color(0xFF2563EB), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF10B981), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF6366F1), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFF59E0B),
+        coverDrawableRes = R.drawable.img_theme_moonlit_bridge,
+        previewTag = "NIGHT LIGHTS",
+        styleDescription = "Full moon above a glowing night suspension bridge & harbor"
+    )
+
+    private val stadiumNight = ThemeConfig(
+        theme = AppTheme.STADIUM_NIGHT,
+        isDark = true,
+        accentColor = Color(0xFFF97316),
+        bgCanvas = Color(0xFF10121C),
+        headerBg = Color(0xFF181C2B),
+        headerBorder = Color(0xFF2A314A),
+        miniPlayerBg = Color(0xFF131622),
+        miniPlayerBorder = Color(0xFF2A314A),
+        sidebarBg = Color(0xFF181C2B),
+        textPrimary = Color.White,
+        textSecondary = Color(0xFFFDBA74),
+        cardBorder = Color(0x33F97316),
+        libraryCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFEA580C), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0EA5E9), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF16A34A), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF7C3AED), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFF97316),
+        coverDrawableRes = R.drawable.img_theme_stadium_lights,
+        previewTag = "CITY NIGHT",
+        styleDescription = "Illuminated coastal stadium & golden avenues at midnight"
+    )
+
+    private val harborFireworks = ThemeConfig(
+        theme = AppTheme.HARBOR_FIREWORKS,
+        isDark = true,
+        accentColor = Color(0xFFF43F5E),
+        bgCanvas = Color(0xFF141129),
+        headerBg = Color(0xFF1E1A3D),
+        headerBorder = Color(0xFF332D66),
+        miniPlayerBg = Color(0xFF181430),
+        miniPlayerBorder = Color(0xFF332D66),
+        sidebarBg = Color(0xFF1E1A3D),
+        textPrimary = Color(0xFFFFF1F2),
+        textSecondary = Color(0xFFFECDD3),
+        cardBorder = Color(0x33F43F5E),
+        libraryCard = CardTheme(Color(0xFF4F46E5), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFF43F5E), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF10B981), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFF43F5E),
+        coverDrawableRes = R.drawable.img_theme_harbor_fireworks,
+        previewTag = "FESTIVAL",
+        styleDescription = "Rose-gold fireworks bursting over a glowing coastal promenade"
+    )
+
+    private val twilightCoast = ThemeConfig(
+        theme = AppTheme.TWILIGHT_COAST,
+        isDark = true,
+        accentColor = Color(0xFFFB923C),
+        bgCanvas = Color(0xFF0E1624),
+        headerBg = Color(0xFF152236),
+        headerBorder = Color(0xFF233859),
+        miniPlayerBg = Color(0xFF111B2B),
+        miniPlayerBorder = Color(0xFF233859),
+        sidebarBg = Color(0xFF152236),
+        textPrimary = Color(0xFFFFF7ED),
+        textSecondary = Color(0xFFFED7AA),
+        cardBorder = Color(0x33FB923C),
+        libraryCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFEA580C), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0EA5E9), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF059669), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF6366F1), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFFB923C),
+        coverDrawableRes = R.drawable.img_theme_twilight_coast,
+        previewTag = "TWILIGHT",
+        styleDescription = "Aerial peach dusk sweeping across illuminated coastal bay"
+    )
+
+    private val aqueductAvenues = ThemeConfig(
+        theme = AppTheme.AQUEDUCT_AVENUES,
+        isDark = true,
+        accentColor = Color(0xFFFBBF24),
+        bgCanvas = Color(0xFF14161D),
+        headerBg = Color(0xFF1E222D),
+        headerBorder = Color(0xFF32384A),
+        miniPlayerBg = Color(0xFF171A23),
+        miniPlayerBorder = Color(0xFF32384A),
+        sidebarBg = Color(0xFF1E222D),
+        textPrimary = Color.White,
+        textSecondary = Color(0xFFFDE68A),
+        cardBorder = Color(0x33FBBF24),
+        libraryCard = CardTheme(Color(0xFF2563EB), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF16A34A), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFFBBF24),
+        coverDrawableRes = R.drawable.img_theme_aqueduct_lights,
+        previewTag = "CITY GLOW",
+        styleDescription = "Historic stone arches spanning a glowing amber night boulevard"
+    )
+
+    private val crimsonTower = ThemeConfig(
+        theme = AppTheme.CRIMSON_TOWER,
+        isDark = true,
+        accentColor = Color(0xFFEF4444),
+        bgCanvas = Color(0xFF1A0F18),
+        headerBg = Color(0xFF291725),
+        headerBorder = Color(0xFF472740),
+        miniPlayerBg = Color(0xFF20121D),
+        miniPlayerBorder = Color(0xFF472740),
+        sidebarBg = Color(0xFF291725),
+        textPrimary = Color(0xFFFFF1F2),
+        textSecondary = Color(0xFFFECDD3),
+        cardBorder = Color(0x33EF4444),
+        libraryCard = CardTheme(Color(0xFFDC2626), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF10B981), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFEF4444),
+        coverDrawableRes = R.drawable.img_theme_crimson_tower,
+        previewTag = "DUSK BEACON",
+        styleDescription = "Crimson sunset clouds above an island lighthouse beacon"
+    )
+
+    private val goldenHarborNight = ThemeConfig(
+        theme = AppTheme.GOLDEN_HARBOR_NIGHT,
+        isDark = true,
+        accentColor = Color(0xFFF97316),
+        bgCanvas = Color(0xFF16131A),
+        headerBg = Color(0xFF231D29),
+        headerBorder = Color(0xFF3C3147),
+        miniPlayerBg = Color(0xFF1B1620),
+        miniPlayerBorder = Color(0xFF3C3147),
+        sidebarBg = Color(0xFF231D29),
+        textPrimary = Color(0xFFFFF7ED),
+        textSecondary = Color(0xFFFED7AA),
+        cardBorder = Color(0x33F97316),
+        libraryCard = CardTheme(Color(0xFF2563EB), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFEA580C), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF16A34A), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFF97316),
+        coverDrawableRes = R.drawable.img_theme_golden_mosque_night,
+        previewTag = "HARBOR",
+        styleDescription = "Warm amber harbor domes & shoreline lights beneath dusk sky"
+    )
+
+    private val sunsetStairway = ThemeConfig(
+        theme = AppTheme.SUNSET_STAIRWAY,
+        isDark = true,
+        accentColor = Color(0xFFFB7185),
+        bgCanvas = Color(0xFF1A161F),
+        headerBg = Color(0xFF292230),
+        headerBorder = Color(0xFF443850),
+        miniPlayerBg = Color(0xFF201A26),
+        miniPlayerBorder = Color(0xFF443850),
+        sidebarBg = Color(0xFF292230),
+        textPrimary = Color(0xFFFFF1F2),
+        textSecondary = Color(0xFFFECDD3),
+        cardBorder = Color(0x33FB7185),
+        libraryCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFFB7185), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0D9488), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF16A34A), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFFB7185),
+        coverDrawableRes = R.drawable.img_theme_sunset_stairway,
+        previewTag = "GARDEN VIEW",
+        styleDescription = "Parkland wooden pathway overlooking pink sunset skyline"
+    )
+
+    private val galataEvening = ThemeConfig(
+        theme = AppTheme.GALATA_EVENING,
+        isDark = true,
+        accentColor = Color(0xFFF472B6),
+        bgCanvas = Color(0xFF1D1321),
+        headerBg = Color(0xFF2E1E34),
+        headerBorder = Color(0xFF4B3154),
+        miniPlayerBg = Color(0xFF231728),
+        miniPlayerBorder = Color(0xFF4B3154),
+        sidebarBg = Color(0xFF2E1E34),
+        textPrimary = Color(0xFFFDF2F8),
+        textSecondary = Color(0xFFFBCFE8),
+        cardBorder = Color(0x33F472B6),
+        libraryCard = CardTheme(Color(0xFF2563EB), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFEA580C), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFEC4899), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF10B981), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFF472B6),
+        coverDrawableRes = R.drawable.img_theme_galata_street,
+        previewTag = "OLD TOWN",
+        styleDescription = "Warm lantern-lit cobblestone street leading to stone tower"
+    )
+
+    private val sunsetPromenade = ThemeConfig(
+        theme = AppTheme.SUNSET_PROMENADE,
+        isDark = true,
+        accentColor = Color(0xFFF97316),
+        bgCanvas = Color(0xFF211218),
+        headerBg = Color(0xFF331B24),
+        headerBorder = Color(0xFF542C3C),
+        miniPlayerBg = Color(0xFF28151C),
+        miniPlayerBorder = Color(0xFF542C3C),
+        sidebarBg = Color(0xFF331B24),
+        textPrimary = Color(0xFFFFF7ED),
+        textSecondary = Color(0xFFFED7AA),
+        cardBorder = Color(0x33F97316),
+        libraryCard = CardTheme(Color(0xFF4F46E5), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFEA580C), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF10B981), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFF97316),
+        coverDrawableRes = R.drawable.img_theme_sunset_promenade,
+        previewTag = "SUNSET BAY",
+        styleDescription = "Curving bayside walkway glowing beneath fiery orange dusk"
+    )
+
+    private val pastelFerry = ThemeConfig(
+        theme = AppTheme.PASTEL_FERRY,
+        isDark = true,
+        accentColor = Color(0xFFE879F9),
+        bgCanvas = Color(0xFF1B1526),
+        headerBg = Color(0xFF2A203B),
+        headerBorder = Color(0xFF463561),
+        miniPlayerBg = Color(0xFF21192E),
+        miniPlayerBorder = Color(0xFF463561),
+        sidebarBg = Color(0xFF2A203B),
+        textPrimary = Color(0xFFFAF5FF),
+        textSecondary = Color(0xFFE9D5FF),
+        cardBorder = Color(0x33E879F9),
+        libraryCard = CardTheme(Color(0xFF2563EB), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFEC4899), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF10B981), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFFA855F7), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFE879F9),
+        coverDrawableRes = R.drawable.img_theme_pastel_ferry,
+        previewTag = "PASTEL DUSK",
+        styleDescription = "Lavender evening sky over waterfront ferry pier & city tram"
+    )
+
+    private val roseSkylineTram = ThemeConfig(
+        theme = AppTheme.ROSE_SKYLINE_TRAM,
+        isDark = true,
+        accentColor = Color(0xFFFB7185),
+        bgCanvas = Color(0xFF21141B),
+        headerBg = Color(0xFF331E29),
+        headerBorder = Color(0xFF543144),
+        miniPlayerBg = Color(0xFF281820),
+        miniPlayerBorder = Color(0xFF543144),
+        sidebarBg = Color(0xFF331E29),
+        textPrimary = Color(0xFFFFF1F2),
+        textSecondary = Color(0xFFFECDD3),
+        cardBorder = Color(0x33FB7185),
+        libraryCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFEA580C), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0EA5E9), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF16A34A), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFFB7185),
+        coverDrawableRes = R.drawable.img_theme_rose_skyline_tram,
+        previewTag = "CITY DUSK",
+        styleDescription = "Rose-tinted sunset clouds drifting over bridges & city trams"
+    )
+
+    private val reedsTwilight = ThemeConfig(
+        theme = AppTheme.REEDS_TWILIGHT,
+        isDark = true,
+        accentColor = Color(0xFFF59E0B),
+        bgCanvas = Color(0xFF1F1B1D),
+        headerBg = Color(0xFF2E282B),
+        headerBorder = Color(0xFF4A4045),
+        miniPlayerBg = Color(0xFF252023),
+        miniPlayerBorder = Color(0xFF4A4045),
+        sidebarBg = Color(0xFF2E282B),
+        textPrimary = Color(0xFFFFFBEB),
+        textSecondary = Color(0xFFFDE68A),
+        cardBorder = Color(0x33F59E0B),
+        libraryCard = CardTheme(Color(0xFF2563EB), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF10B981), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFF59E0B),
+        coverDrawableRes = R.drawable.img_wallpaper_pro_reeds_sky,
+        previewTag = "PRO SCENIC",
+        styleDescription = "Silhouetted meadow reeds swaying against soft pastel dusk"
+    )
+
+    private val openBookPages = ThemeConfig(
+        theme = AppTheme.OPEN_BOOK_PAGES,
+        isDark = true,
+        accentColor = Color(0xFFD97706),
+        bgCanvas = Color(0xFF1F1A17),
+        headerBg = Color(0xFF2E2722),
+        headerBorder = Color(0xFF4A3F37),
+        miniPlayerBg = Color(0xFF26201C),
+        miniPlayerBorder = Color(0xFF4A3F37),
+        sidebarBg = Color(0xFF2E2722),
+        textPrimary = Color(0xFFFAEDCD),
+        textSecondary = Color(0xFFE6CCB2),
+        cardBorder = Color(0x33D97706),
+        libraryCard = CardTheme(Color(0xFF3F80C6), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF16A34A), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFD97706),
+        coverDrawableRes = R.drawable.img_wallpaper_pro_open_book,
+        previewTag = "PRO STUDIO",
+        styleDescription = "Warm close-up of turning open book pages in soft studio light"
+    )
+
+    private val sunlitEmbrace = ThemeConfig(
+        theme = AppTheme.SUNLIT_EMBRACE,
+        isDark = true,
+        accentColor = Color(0xFFFB7185),
+        bgCanvas = Color(0xFF241B19),
+        headerBg = Color(0xFF362825),
+        headerBorder = Color(0xFF57403B),
+        miniPlayerBg = Color(0xFF2B201E),
+        miniPlayerBorder = Color(0xFF57403B),
+        sidebarBg = Color(0xFF362825),
+        textPrimary = Color(0xFFFFF1F2),
+        textSecondary = Color(0xFFFECDD3),
+        cardBorder = Color(0x33FB7185),
+        libraryCard = CardTheme(Color(0xFF2563EB), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFEC4899), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF10B981), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFFB7185),
+        coverDrawableRes = R.drawable.img_wallpaper_pro_sunlit_hands,
+        previewTag = "PRO WARM",
+        styleDescription = "Airy sunlit window portrait with gentle warm ivory tones"
+    )
+
+    private val sunlitWindow = ThemeConfig(
+        theme = AppTheme.SUNLIT_WINDOW,
+        isDark = true,
+        accentColor = Color(0xFF10B981),
+        bgCanvas = Color(0xFF121D1A),
+        headerBg = Color(0xFF1B2C27),
+        headerBorder = Color(0xFF2B473F),
+        miniPlayerBg = Color(0xFF162420),
+        miniPlayerBorder = Color(0xFF2B473F),
+        sidebarBg = Color(0xFF1B2C27),
+        textPrimary = Color(0xFFECFDF5),
+        textSecondary = Color(0xFFA7F3D0),
+        cardBorder = Color(0x3310B981),
+        libraryCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0D9488), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF16A34A), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFF10B981),
+        coverDrawableRes = R.drawable.img_wallpaper_pro_sunlit_window,
+        previewTag = "PRO MORNING",
+        styleDescription = "Bright sunlit window overlooking fresh tropical greenery"
+    )
+
+    private val alpineCloudDusk = ThemeConfig(
+        theme = AppTheme.ALPINE_CLOUD_DUSK,
+        isDark = true,
+        accentColor = Color(0xFF38BDF8),
+        bgCanvas = Color(0xFF0F1829),
+        headerBg = Color(0xFF172540),
+        headerBorder = Color(0xFF263D69),
+        miniPlayerBg = Color(0xFF121D33),
+        miniPlayerBorder = Color(0xFF263D69),
+        sidebarBg = Color(0xFF172540),
+        textPrimary = Color(0xFFF0F9FF),
+        textSecondary = Color(0xFFBAE6FD),
+        cardBorder = Color(0x3338BDF8),
+        libraryCard = CardTheme(Color(0xFF2563EB), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFEA580C), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF10B981), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF6366F1), Color.White, Color.White),
+        shuffleFabBg = Color(0xFF38BDF8),
+        coverDrawableRes = R.drawable.img_wallpaper_pro_snow_clouds_dusk,
+        previewTag = "PRO ALPINE",
+        styleDescription = "Snow-draped pines rising above a sea of twilight clouds"
+    )
+
+    private val alpineGoldenDawn = ThemeConfig(
+        theme = AppTheme.ALPINE_GOLDEN_DAWN,
+        isDark = true,
+        accentColor = Color(0xFFFBBF24),
+        bgCanvas = Color(0xFF1B1612),
+        headerBg = Color(0xFF29211B),
+        headerBorder = Color(0xFF45372D),
+        miniPlayerBg = Color(0xFF211B16),
+        miniPlayerBorder = Color(0xFF45372D),
+        sidebarBg = Color(0xFF29211B),
+        textPrimary = Color(0xFFFFFBEB),
+        textSecondary = Color(0xFFFDE68A),
+        cardBorder = Color(0x33FBBF24),
+        libraryCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0EA5E9), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF16A34A), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFFBBF24),
+        coverDrawableRes = R.drawable.img_wallpaper_pro_alpine_sunrise,
+        previewTag = "PRO SUNRISE",
+        styleDescription = "Golden sunbeams blazing across snowy peaks and cloud waves"
+    )
+
+    private val springBlossoms = ThemeConfig(
+        theme = AppTheme.SPRING_BLOSSOMS,
+        isDark = true,
+        accentColor = Color(0xFF4ADE80),
+        bgCanvas = Color(0xFF0E1F13),
+        headerBg = Color(0xFF15301D),
+        headerBorder = Color(0xFF224D2E),
+        miniPlayerBg = Color(0xFF112617),
+        miniPlayerBorder = Color(0xFF224D2E),
+        sidebarBg = Color(0xFF15301D),
+        textPrimary = Color(0xFFF0FDF4),
+        textSecondary = Color(0xFFBBF7D0),
+        cardBorder = Color(0x334ADE80),
+        libraryCard = CardTheme(Color(0xFF2563EB), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF16A34A), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFF4ADE80),
+        coverDrawableRes = R.drawable.img_wallpaper_pro_white_blossoms,
+        previewTag = "PRO BLOSSOM",
+        styleDescription = "Crisp white spring orchard blossoms over vibrant green grass"
+    )
+
+    private val morningKitchen = ThemeConfig(
+        theme = AppTheme.MORNING_KITCHEN,
+        isDark = true,
+        accentColor = Color(0xFFF59E0B),
+        bgCanvas = Color(0xFF1F1812),
+        headerBg = Color(0xFF2E241B),
+        headerBorder = Color(0xFF4A3A2B),
+        miniPlayerBg = Color(0xFF261E16),
+        miniPlayerBorder = Color(0xFF4A3A2B),
+        sidebarBg = Color(0xFF2E241B),
+        textPrimary = Color(0xFFFFFBEB),
+        textSecondary = Color(0xFFFDE68A),
+        cardBorder = Color(0x33F59E0B),
+        libraryCard = CardTheme(Color(0xFF2563EB), Color.White, Color.White),
+        folderCard = CardTheme(Color(0xFFD97706), Color.White, Color.White),
+        favoriteCard = CardTheme(Color(0xFFE11D48), Color.White, Color.White),
+        recentPlayCard = CardTheme(Color(0xFF0284C7), Color.White, Color.White),
+        recentAddCard = CardTheme(Color(0xFF16A34A), Color.White, Color.White),
+        mostPlayCard = CardTheme(Color(0xFF9333EA), Color.White, Color.White),
+        shuffleFabBg = Color(0xFFF59E0B),
+        coverDrawableRes = R.drawable.img_wallpaper_pro_morning_kitchen,
+        previewTag = "PRO COZY",
+        styleDescription = "Warm wooden breakfast nook beside sunlit garden window"
+    )
+
     fun getTheme(theme: AppTheme): ThemeConfig {
         return when (theme) {
             AppTheme.NATURE_FLOWER -> natureFlower
@@ -1418,6 +1943,27 @@ object ThemeRepository {
             AppTheme.CARBON_TITANIUM -> carbonTitanium
             AppTheme.ROSE_GOLD_LUXE -> roseGoldLuxe
             AppTheme.NEON_MATRIX -> neonMatrix
+            AppTheme.CRUISE_NIGHT -> cruiseNight
+            AppTheme.MOONLIT_BRIDGE -> moonlitBridge
+            AppTheme.STADIUM_NIGHT -> stadiumNight
+            AppTheme.HARBOR_FIREWORKS -> harborFireworks
+            AppTheme.TWILIGHT_COAST -> twilightCoast
+            AppTheme.AQUEDUCT_AVENUES -> aqueductAvenues
+            AppTheme.CRIMSON_TOWER -> crimsonTower
+            AppTheme.GOLDEN_HARBOR_NIGHT -> goldenHarborNight
+            AppTheme.SUNSET_STAIRWAY -> sunsetStairway
+            AppTheme.GALATA_EVENING -> galataEvening
+            AppTheme.SUNSET_PROMENADE -> sunsetPromenade
+            AppTheme.PASTEL_FERRY -> pastelFerry
+            AppTheme.ROSE_SKYLINE_TRAM -> roseSkylineTram
+            AppTheme.REEDS_TWILIGHT -> reedsTwilight
+            AppTheme.OPEN_BOOK_PAGES -> openBookPages
+            AppTheme.SUNLIT_EMBRACE -> sunlitEmbrace
+            AppTheme.SUNLIT_WINDOW -> sunlitWindow
+            AppTheme.ALPINE_CLOUD_DUSK -> alpineCloudDusk
+            AppTheme.ALPINE_GOLDEN_DAWN -> alpineGoldenDawn
+            AppTheme.SPRING_BLOSSOMS -> springBlossoms
+            AppTheme.MORNING_KITCHEN -> morningKitchen
             AppTheme.BISON_SUNSET -> bisonSunset
             AppTheme.GIRAFFE_SAVANNAH -> giraffeSavannah
             AppTheme.FOX_MEADOW -> foxMeadow

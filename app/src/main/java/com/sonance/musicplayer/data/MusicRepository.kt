@@ -41,6 +41,44 @@ import com.sonance.musicplayer.util.MusicFilter
 import java.io.File
 import java.util.UUID
 
+internal object TimedUnlockPassPolicy {
+    const val PASS_DURATION_MS: Long = 24L * 60L * 60L * 1000L
+    const val KEY_KARAOKE_STUDIO = "karaoke_studio"
+
+    fun wallpaperKey(theme: AppTheme): String = "wallpaper:${theme.idStr}"
+    fun playerThemeKey(playerTheme: PlayerTheme): String = "player_theme:${playerTheme.idStr}"
+
+    fun pruneExpired(entries: Map<String, Long>, nowMs: Long): Map<String, Long> {
+        return entries.filterValues { expiryMs -> expiryMs > nowMs }
+    }
+
+    fun grantPass(entries: Map<String, Long>, key: String, nowMs: Long): Map<String, Long> {
+        return pruneExpired(entries, nowMs) + (key to (nowMs + PASS_DURATION_MS))
+    }
+
+    fun activeWallpaperIds(entries: Map<String, Long>, legacyUnlockedIds: Set<String>, nowMs: Long): Set<String> {
+        val activeFromMap = pruneExpired(entries, nowMs)
+            .keys
+            .filter { it.startsWith("wallpaper:") }
+            .map { it.removePrefix("wallpaper:") }
+            .toSet()
+        return activeFromMap + legacyUnlockedIds
+    }
+
+    fun activePlayerThemeIds(entries: Map<String, Long>, nowMs: Long): Set<String> {
+        return pruneExpired(entries, nowMs)
+            .keys
+            .filter { it.startsWith("player_theme:") }
+            .map { it.removePrefix("player_theme:") }
+            .toSet()
+    }
+
+    fun activeKaraokeExpiry(entries: Map<String, Long>, nowMs: Long): Long {
+        val expiry = entries[KEY_KARAOKE_STUDIO] ?: 0L
+        return if (expiry > nowMs) expiry else 0L
+    }
+}
+
 class MusicRepository(private val context: Context) {
 
     private val appContext = context.applicationContext
@@ -332,6 +370,15 @@ class MusicRepository(private val context: Context) {
     private val _unlockedThemeIds = MutableStateFlow<Set<String>>(emptySet())
     val unlockedThemeIds: StateFlow<Set<String>> = _unlockedThemeIds.asStateFlow()
 
+    private val _unlockedPlayerThemeIds = MutableStateFlow<Set<String>>(emptySet())
+    val unlockedPlayerThemeIds: StateFlow<Set<String>> = _unlockedPlayerThemeIds.asStateFlow()
+
+    private val _karaokePassExpiryMs = MutableStateFlow(0L)
+    val karaokePassExpiryMs: StateFlow<Long> = _karaokePassExpiryMs.asStateFlow()
+
+    @Volatile
+    private var timedPassExpiries: Map<String, Long> = emptyMap()
+
     private val _customWallpaperUri = MutableStateFlow<String?>(null)
     val customWallpaperUri: StateFlow<String?> = _customWallpaperUri.asStateFlow()
 
@@ -389,6 +436,8 @@ class MusicRepository(private val context: Context) {
     val themeFlow: StateFlow<AppTheme> get() = currentTheme
     val playerThemeFlow: StateFlow<PlayerTheme> get() = playerTheme
     val unlockedThemeIdsFlow: StateFlow<Set<String>> get() = unlockedThemeIds
+    val unlockedPlayerThemeIdsFlow: StateFlow<Set<String>> get() = unlockedPlayerThemeIds
+    val karaokePassExpiryMsFlow: StateFlow<Long> get() = karaokePassExpiryMs
     val customWallpaperUriFlow: StateFlow<String?> get() = customWallpaperUri
     val equalizerFlow: StateFlow<EqualizerSettings> get() = equalizerSettings
     val remoteSettingsFlow: StateFlow<com.sonance.musicplayer.model.RemoteBackendSettings> get() = remoteSettings
@@ -404,13 +453,65 @@ class MusicRepository(private val context: Context) {
         _customWallpaperUri.value = uri
         prefs.edit().putString("custom_wallpaper_uri", uri).apply()
     }
-    fun unlockThemeByAd(theme: AppTheme) {
-        val updated = _unlockedThemeIds.value + theme.idStr
-        _unlockedThemeIds.value = updated
-        prefs.edit().putStringSet("unlocked_themes", updated).apply()
+
+    private fun refreshTimedUnlockFlows(nowMs: Long = System.currentTimeMillis()) {
+        val pruned = TimedUnlockPassPolicy.pruneExpired(timedPassExpiries, nowMs)
+        if (pruned.size != timedPassExpiries.size) {
+            timedPassExpiries = pruned
+            persistTimedPassMap(pruned)
+        }
+        val legacyUnlocked = prefs.getStringSet("unlocked_themes", emptySet()) ?: emptySet()
+        _unlockedThemeIds.value = TimedUnlockPassPolicy.activeWallpaperIds(pruned, legacyUnlocked, nowMs)
+        _unlockedPlayerThemeIds.value = TimedUnlockPassPolicy.activePlayerThemeIds(pruned, nowMs)
+        _karaokePassExpiryMs.value = TimedUnlockPassPolicy.activeKaraokeExpiry(pruned, nowMs)
     }
+
+    private fun persistTimedPassMap(map: Map<String, Long>) {
+        try {
+            prefs.edit().putString("timed_unlock_expiries", json.encodeToString(map)).apply()
+        } catch (e: Exception) {
+            Log.e("MusicRepository", "Failed saving timed unlock expiries", e)
+        }
+    }
+
+    fun unlockThemeByAd(theme: AppTheme) {
+        val now = System.currentTimeMillis()
+        val updatedMap = TimedUnlockPassPolicy.grantPass(
+            timedPassExpiries,
+            TimedUnlockPassPolicy.wallpaperKey(theme),
+            now
+        )
+        timedPassExpiries = updatedMap
+        persistTimedPassMap(updatedMap)
+        refreshTimedUnlockFlows(now)
+    }
+
+    fun unlockPlayerThemeByAd(playerTheme: PlayerTheme) {
+        val now = System.currentTimeMillis()
+        val updatedMap = TimedUnlockPassPolicy.grantPass(
+            timedPassExpiries,
+            TimedUnlockPassPolicy.playerThemeKey(playerTheme),
+            now
+        )
+        timedPassExpiries = updatedMap
+        persistTimedPassMap(updatedMap)
+        refreshTimedUnlockFlows(now)
+    }
+
+    fun unlockKaraokeByAd() {
+        val now = System.currentTimeMillis()
+        val updatedMap = TimedUnlockPassPolicy.grantPass(
+            timedPassExpiries,
+            TimedUnlockPassPolicy.KEY_KARAOKE_STUDIO,
+            now
+        )
+        timedPassExpiries = updatedMap
+        persistTimedPassMap(updatedMap)
+        refreshTimedUnlockFlows(now)
+    }
+
     fun isThemeUnlocked(theme: AppTheme, isPro: Boolean): Boolean {
-        return !theme.isProOnly || isPro
+        return !theme.isProOnly || isPro || _unlockedThemeIds.value.contains(theme.idStr)
     }
     fun updateTrackDuration(trackId: String, durationSec: Long) {
         val current = _tracks.value
@@ -524,23 +625,26 @@ class MusicRepository(private val context: Context) {
     ) {
         coroutineScope.launch {
             val now = System.currentTimeMillis()
-            val expiry = if (plan.equals("yearly", ignoreCase = true)) {
-                now + 365L * 24 * 60 * 60 * 1000L
-            } else 0L // 0 means lifetime
+            val normalizedPlan = com.sonance.musicplayer.billing.GooglePlayBillingManager.normalizePlanName(plan)
+            val expiry = com.sonance.musicplayer.billing.GooglePlayBillingManager.computeExpiryTimestamp(normalizedPlan, now)
+            val resolvedProductId = com.sonance.musicplayer.billing.GooglePlayBillingManager.resolveProductIdForPlan(normalizedPlan)
+            val resolvedPrice = price.ifBlank {
+                com.sonance.musicplayer.billing.GooglePlayBillingManager.defaultFallbackPriceForPlan(normalizedPlan)
+            }
 
             val sub = com.sonance.musicplayer.model.UserSubscription(
                 isPro = true,
-                plan = plan,
-                price = price,
+                plan = normalizedPlan,
+                price = resolvedPrice,
                 userEmail = email,
                 userName = email.substringBefore("@").replaceFirstChar { it.uppercase() },
                 authProvider = provider,
                 purchaseTimestamp = now,
                 expiryTimestamp = expiry,
-                syncStatus = "Active Pro ($plan)",
+                syncStatus = "Active Pro ($normalizedPlan)",
                 orderId = orderId,
                 purchaseToken = purchaseToken,
-                productId = if (plan == "yearly") com.sonance.musicplayer.billing.GooglePlayBillingManager.PRODUCT_YEARLY else com.sonance.musicplayer.billing.GooglePlayBillingManager.PRODUCT_LIFETIME
+                productId = resolvedProductId
             )
             firebaseService.updateSubscriptionLocal(sub)
             firebaseService.pushSubscriptionToCloud(sub)
@@ -548,7 +652,7 @@ class MusicRepository(private val context: Context) {
             // Also update user profile
             val currentProfile = userProfile.value
             if (currentProfile.isSignedIn) {
-                val updatedProfile = currentProfile.copy(isPro = true, plan = plan)
+                val updatedProfile = currentProfile.copy(isPro = true, plan = normalizedPlan)
                 firebaseService.updateProfileLocal(updatedProfile)
                 firebaseService.pushUserProfileToFirestore(updatedProfile, _playlists.value.size, _tracks.value.count { it.isFavorite })
             }
@@ -585,7 +689,7 @@ class MusicRepository(private val context: Context) {
                 current.copy(
                     isPro = true,
                     plan = if (current.plan == "free") "yearly" else current.plan,
-                    price = if (current.price.isBlank()) "$1.00/yr" else current.price,
+                    price = if (current.price.isBlank()) "$1.99/yr" else current.price,
                     userEmail = if (current.userEmail.isBlank()) "subscriber@sonance.app" else current.userEmail,
                     syncStatus = "Music Player PRO (Active)"
                 )
@@ -696,8 +800,16 @@ class MusicRepository(private val context: Context) {
             _currentTheme.value = matchingTheme
             val playerThemeStr = prefs.getString("player_theme", PlayerTheme.CLASSIC.idStr)
             _playerTheme.value = PlayerTheme.fromId(playerThemeStr)
-            val savedUnlocked = prefs.getStringSet("unlocked_themes", emptySet()) ?: emptySet()
-            _unlockedThemeIds.value = savedUnlocked
+            val savedTimedJson = prefs.getString("timed_unlock_expiries", null)
+            if (!savedTimedJson.isNullOrBlank()) {
+                try {
+                    val parsed: Map<String, Long> = json.decodeFromString(savedTimedJson)
+                    timedPassExpiries = TimedUnlockPassPolicy.pruneExpired(parsed, System.currentTimeMillis())
+                } catch (e: Exception) {
+                    Log.e("MusicRepository", "Failed to parse timed unlock expiries", e)
+                }
+            }
+            refreshTimedUnlockFlows(System.currentTimeMillis())
             _customWallpaperUri.value = prefs.getString("custom_wallpaper_uri", null)
 
             // Load Equalizer

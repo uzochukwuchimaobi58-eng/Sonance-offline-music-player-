@@ -51,6 +51,7 @@ import com.sonance.musicplayer.model.ThemeConfig
 import com.sonance.musicplayer.model.ThemeRepository
 import com.sonance.musicplayer.ui.components.AdMobBanner
 import com.sonance.musicplayer.ui.components.PRODUCTION_REWARDED_UNIT_ID
+import com.sonance.musicplayer.ui.components.RewardedAdController
 
 @Composable
 fun ThemeDialog(
@@ -66,7 +67,8 @@ fun ThemeDialog(
     onUnlockThemeByAd: (AppTheme) -> Unit = {},
     customWallpaperUri: String? = null,
     onSetCustomWallpaperUri: (String?) -> Unit = {},
-    rewardedAdUnitId: String = PRODUCTION_REWARDED_UNIT_ID
+    rewardedAdUnitId: String = PRODUCTION_REWARDED_UNIT_ID,
+    monthlyPriceLabel: String = "$0.65"
 ) {
     if (!isOpen) return
 
@@ -74,6 +76,13 @@ fun ThemeDialog(
     val scope = rememberCoroutineScope()
     var showAccentColorDialog by remember { mutableStateOf(false) }
     var showProWallpapersDialog by remember { mutableStateOf(false) }
+    var pendingUnlockWallpaper by remember { mutableStateOf<AppTheme?>(null) }
+
+    LaunchedEffect(isOpen, isPro, admobEnabled) {
+        if (isOpen && !isPro && admobEnabled) {
+            RewardedAdController.loadRewardedAd(context.applicationContext, rewardedAdUnitId)
+        }
+    }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -116,6 +125,20 @@ fun ThemeDialog(
             // Top Row matching Images 2 & 3 (Album is item 0, then Dandelion Sky [Ad/Pro], Nature Flower [Free])
             AppTheme.DANDELION_SKY,
             AppTheme.NATURE_FLOWER,
+            // Newly added Free Cityscape & Twilight Wallpapers
+            AppTheme.CRUISE_NIGHT,
+            AppTheme.MOONLIT_BRIDGE,
+            AppTheme.STADIUM_NIGHT,
+            AppTheme.HARBOR_FIREWORKS,
+            AppTheme.TWILIGHT_COAST,
+            AppTheme.AQUEDUCT_AVENUES,
+            AppTheme.CRIMSON_TOWER,
+            AppTheme.GOLDEN_HARBOR_NIGHT,
+            AppTheme.SUNSET_STAIRWAY,
+            AppTheme.GALATA_EVENING,
+            AppTheme.SUNSET_PROMENADE,
+            AppTheme.PASTEL_FERRY,
+            AppTheme.ROSE_SKYLINE_TRAM,
             AppTheme.WHEAT_CYAN,
             AppTheme.MARIGOLD_TEAL,
             AppTheme.DAISY_TURQUOISE,
@@ -172,6 +195,16 @@ fun ThemeDialog(
 
     val proWildlifeThemes = remember {
         listOf(
+            // Newly added PRO Wallpapers
+            AppTheme.REEDS_TWILIGHT,
+            AppTheme.OPEN_BOOK_PAGES,
+            AppTheme.SUNLIT_EMBRACE,
+            AppTheme.SUNLIT_WINDOW,
+            AppTheme.ALPINE_CLOUD_DUSK,
+            AppTheme.ALPINE_GOLDEN_DAWN,
+            AppTheme.SPRING_BLOSSOMS,
+            AppTheme.MORNING_KITCHEN,
+            // Existing PRO Wildlife Wallpapers
             AppTheme.BISON_SUNSET,
             AppTheme.GIRAFFE_SAVANNAH,
             AppTheme.FOX_MEADOW,
@@ -185,7 +218,7 @@ fun ThemeDialog(
     }
 
     fun isThemeUnlocked(item: AppTheme): Boolean {
-        return !item.isProOnly || isPro
+        return !item.isProOnly || isPro || unlockedThemeIds.contains(item.idStr)
     }
 
     Dialog(
@@ -526,7 +559,11 @@ fun ThemeDialog(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = if (isPro) "9 Exclusive PRO Wallpapers Unlocked" else "Exclusive for PRO Members",
+                                    text = if (isPro) {
+                                        "${proWildlifeThemes.size} Exclusive PRO Wallpapers Unlocked"
+                                    } else {
+                                        "Tap any wallpaper to unlock 24h free or Go PRO"
+                                    },
                                     color = goldColor,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -562,21 +599,17 @@ fun ThemeDialog(
                             val cfg = ThemeRepository.getTheme(item)
                             val isCurrentlyActive = (item == currentTheme && customWallpaperUri == null)
                             val unlocked = isThemeUnlocked(item)
+                            val isTrialPass = item.isProOnly && !isPro && unlocked
 
                             ThemeWallpaperCard(
                                 theme = item,
                                 cfg = cfg,
                                 isActive = isCurrentlyActive,
                                 isUnlocked = unlocked,
+                                isTrialPass = isTrialPass,
                                 onClick = {
                                     if (!unlocked) {
-                                        Toast.makeText(
-                                            context,
-                                            "${item.displayName} is a PRO Wallpaper",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                        showProWallpapersDialog = false
-                                        onOpenProUpgrade()
+                                        pendingUnlockWallpaper = item
                                     } else {
                                         if (customWallpaperUri != null) {
                                             onSetCustomWallpaperUri(null)
@@ -612,16 +645,153 @@ fun ThemeDialog(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "Unlock All 9 PRO Wallpapers",
+                                text = "Unlock All ${proWildlifeThemes.size} PRO Wallpapers • From $monthlyPriceLabel/mo",
                                 color = Color(0xFF1F1606),
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.ExtraBold
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
                 }
             }
         }
+    }
+
+    val targetWallpaper = pendingUnlockWallpaper
+    if (targetWallpaper != null) {
+        val targetCfg = ThemeRepository.getTheme(targetWallpaper)
+        val goldColor = Color(0xFFFFD700)
+        AlertDialog(
+            onDismissRequest = { pendingUnlockWallpaper = null },
+            containerColor = Color(0xFF151923),
+            title = {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (targetCfg.coverDrawableRes != null) {
+                        Image(
+                            painter = painterResource(id = targetCfg.coverDrawableRes),
+                            contentDescription = targetWallpaper.displayName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .border(1.dp, goldColor.copy(alpha = 0.7f), RoundedCornerShape(10.dp))
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = targetWallpaper.displayName,
+                            color = Color.White,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Try free for 24h or unlock all with PRO",
+                            color = goldColor,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (admobEnabled) {
+                        Button(
+                            onClick = {
+                                val activity = context as? android.app.Activity
+                                if (activity == null) {
+                                    Toast.makeText(context, RewardedAdController.MESSAGE_AD_STILL_LOADING, Toast.LENGTH_SHORT).show()
+                                    return@Button
+                                }
+                                RewardedAdController.showRewardedAd(
+                                    activity = activity,
+                                    adUnitId = rewardedAdUnitId,
+                                    onUserEarnedReward = {
+                                        onUnlockThemeByAd(targetWallpaper)
+                                        if (customWallpaperUri != null) {
+                                            onSetCustomWallpaperUri(null)
+                                        }
+                                        onSelectTheme(targetWallpaper)
+                                        pendingUnlockWallpaper = null
+                                        showProWallpapersDialog = false
+                                        Toast.makeText(
+                                            context,
+                                            "${targetWallpaper.displayName} unlocked for 24 hours!",
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    },
+                                    onAdUnavailable = {
+                                        Toast.makeText(
+                                            context,
+                                            RewardedAdController.MESSAGE_AD_STILL_LOADING,
+                                            Toast.LENGTH_SHORT
+                                        ).show()
+                                    }
+                                )
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("btn_watch_ad_wallpaper_unlock"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981))
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayCircle,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Watch Short Ad • Unlock 24h Free",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            pendingUnlockWallpaper = null
+                            showProWallpapersDialog = false
+                            onOpenProUpgrade()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("btn_pro_wallpaper_upgrade_choice"),
+                        shape = RoundedCornerShape(12.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.2.dp, goldColor)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.WorkspacePremium,
+                            contentDescription = null,
+                            tint = goldColor,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Go PRO Forever • From $monthlyPriceLabel/mo",
+                            color = goldColor,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { pendingUnlockWallpaper = null }) {
+                    Text("Not Now", color = Color.White.copy(alpha = 0.7f))
+                }
+            }
+        )
     }
 }
 
@@ -711,6 +881,7 @@ private fun ThemeWallpaperCard(
     cfg: ThemeConfig,
     isActive: Boolean,
     isUnlocked: Boolean,
+    isTrialPass: Boolean = false,
     onClick: () -> Unit
 ) {
     Box(
@@ -787,9 +958,13 @@ private fun ThemeWallpaperCard(
             }
         }
 
-        // Badge: PRO crown for PRO wallpapers, FREE badge for all free wallpapers
-        val badgeBg = if (theme.isProOnly) Color(0xFFFFD700).copy(alpha = 0.94f) else Color(0xFF10B981).copy(alpha = 0.90f)
-        val badgeTextColor = if (theme.isProOnly) Color(0xFF1F1606) else Color.White
+        // Badge: PRO crown for PRO wallpapers, 24H when temporarily unlocked, FREE for free wallpapers
+        val badgeBg = when {
+            isTrialPass -> Color(0xFF10B981).copy(alpha = 0.94f)
+            theme.isProOnly -> Color(0xFFFFD700).copy(alpha = 0.94f)
+            else -> Color(0xFF10B981).copy(alpha = 0.90f)
+        }
+        val badgeTextColor = if (theme.isProOnly && !isTrialPass) Color(0xFF1F1606) else Color.White
         Surface(
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -798,7 +973,11 @@ private fun ThemeWallpaperCard(
             color = badgeBg
         ) {
             Text(
-                text = if (theme.isProOnly) "PRO" else "FREE",
+                text = when {
+                    isTrialPass -> "24H"
+                    theme.isProOnly -> "PRO"
+                    else -> "FREE"
+                },
                 color = badgeTextColor,
                 fontSize = 8.sp,
                 fontWeight = FontWeight.Bold,

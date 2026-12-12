@@ -48,8 +48,9 @@ fun ProUpgradeDialog(
     onSubscribe: (plan: String, price: String, email: String, provider: String) -> Unit,
     onRestorePurchases: ((Boolean, String) -> Unit) -> Unit = {},
     theme: ThemeConfig,
-    defaultYearlyPrice: String = "$5.00",
-    defaultOneTimePrice: String = "$10.00"
+    defaultMonthlyPrice: String = "$0.65",
+    defaultYearlyPrice: String = "$1.99",
+    defaultOneTimePrice: String = "$4.99"
 ) {
     if (!isOpen) return
 
@@ -59,8 +60,8 @@ fun ProUpgradeDialog(
     val isBillingConnected by billingManager.isConnected.collectAsState()
     val queriedProducts by billingManager.products.collectAsState()
 
-    // 0: Yearly ($5.00/yr), 1: One-Time ($10.00)
-    var selectedPlanIndex by remember { mutableIntStateOf(0) }
+    // 0: Monthly ($0.65/mo), 1: Yearly ($1.99/yr), 2: One-Time Lifetime ($4.99)
+    var selectedPlanIndex by remember { mutableIntStateOf(1) }
     var isRestoring by remember { mutableStateOf(false) }
     var isProcessing by remember { mutableStateOf(false) }
     var showPlansForActivePro by remember { mutableStateOf(false) }
@@ -103,13 +104,39 @@ fun ProUpgradeDialog(
     val cardUnselectedBg = Color(0xFF141316)
     val textMuted = Color(0xFF8F8B83)
 
-    // Dynamic Google Play billing prices (querying sonance_yearly with base plan sonance-yearly-access)
-    val yearlyProduct = queriedProducts["sonance_yearly"]
-        ?: GooglePlayBillingManager.SUBS_CANDIDATE_IDS.firstNotNullOfOrNull { queriedProducts[it] }
-        ?: queriedProducts.values.firstOrNull { it.productType == com.android.billingclient.api.BillingClient.ProductType.SUBS }
+    // Dynamic Google Play billing prices for Monthly (sonance_monthly), Yearly (sonance_yearly), and Lifetime (sonance_lifetime)
+    val monthlyProduct = queriedProducts[GooglePlayBillingManager.PRODUCT_MONTHLY]
+        ?: queriedProducts.values.firstOrNull { prod ->
+            prod.productType == com.android.billingclient.api.BillingClient.ProductType.SUBS &&
+                (prod.productId.contains("month", ignoreCase = true) ||
+                    prod.subscriptionOfferDetails?.any {
+                        it.basePlanId == GooglePlayBillingManager.BASE_PLAN_MONTHLY
+                    } == true)
+        }
 
-    val yearlyOffer = yearlyProduct?.subscriptionOfferDetails?.find { it.basePlanId == "sonance-yearly-access" }
-        ?: yearlyProduct?.subscriptionOfferDetails?.firstOrNull()
+    val monthlyOffer = monthlyProduct?.subscriptionOfferDetails?.find {
+        it.basePlanId == GooglePlayBillingManager.BASE_PLAN_MONTHLY
+    } ?: monthlyProduct?.subscriptionOfferDetails?.find {
+        it.basePlanId.contains("month", ignoreCase = true)
+    } ?: monthlyProduct?.subscriptionOfferDetails?.firstOrNull()
+
+    val monthlyPrice = monthlyOffer?.pricingPhases?.pricingPhaseList?.firstOrNull()?.formattedPrice
+        ?: defaultMonthlyPrice
+
+    val yearlyProduct = queriedProducts[GooglePlayBillingManager.PRODUCT_YEARLY]
+        ?: queriedProducts.values.firstOrNull { prod ->
+            prod.productType == com.android.billingclient.api.BillingClient.ProductType.SUBS &&
+                (prod.productId.contains("year", ignoreCase = true) ||
+                    prod.subscriptionOfferDetails?.any {
+                        it.basePlanId == GooglePlayBillingManager.BASE_PLAN_YEARLY
+                    } == true)
+        }
+
+    val yearlyOffer = yearlyProduct?.subscriptionOfferDetails?.find {
+        it.basePlanId == GooglePlayBillingManager.BASE_PLAN_YEARLY
+    } ?: yearlyProduct?.subscriptionOfferDetails?.find {
+        it.basePlanId.contains("year", ignoreCase = true)
+    } ?: yearlyProduct?.subscriptionOfferDetails?.firstOrNull()
 
     val yearlyPrice = yearlyOffer?.pricingPhases?.pricingPhaseList?.firstOrNull()?.formattedPrice
         ?: defaultYearlyPrice
@@ -482,61 +509,140 @@ fun ProUpgradeDialog(
 
                         Spacer(modifier = Modifier.height(38.dp))
 
-                        // Plan selection cards: [Yearly - $1.00] | [One-Time - $5.00]
+                        // Plan selection cards: [Monthly - $0.65] | [Yearly - $1.99] | [One-Time - $4.99]
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            // Yearly Card ($1.00)
-                            val isYearlySelected = selectedPlanIndex == 0
-                            Surface(
+                            // Monthly Card ($0.65/mo)
+                            val isMonthlySelected = selectedPlanIndex == 0
+                            Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .border(
-                                        width = if (isYearlySelected) 2.dp else 1.dp,
-                                        color = if (isYearlySelected) goldBorder else Color(0xFF28272C),
-                                        shape = RoundedCornerShape(18.dp)
-                                    )
-                                    .clickable { selectedPlanIndex = 0 }
-                                    .testTag("plan_card_yearly"),
-                                color = if (isYearlySelected) cardBg else cardUnselectedBg
+                                    .padding(top = 10.dp)
                             ) {
-                                Column(
+                                Surface(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(vertical = 22.dp, horizontal = 12.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .border(
+                                            width = if (isMonthlySelected) 2.dp else 1.dp,
+                                            color = if (isMonthlySelected) goldBorder else Color(0xFF28272C),
+                                            shape = RoundedCornerShape(18.dp)
+                                        )
+                                        .clickable { selectedPlanIndex = 0 }
+                                        .testTag("plan_card_monthly"),
+                                    color = if (isMonthlySelected) cardBg else cardUnselectedBg
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 20.dp, horizontal = 8.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            text = "Monthly",
+                                            color = Color(0xFFDCD8D0),
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1
+                                        )
+                                        Spacer(modifier = Modifier.height(12.dp))
+                                        Text(
+                                            text = monthlyPrice,
+                                            color = Color.White,
+                                            fontSize = 17.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1
+                                        )
+                                        Spacer(modifier = Modifier.height(12.dp))
+                                        Text(
+                                            text = "per month",
+                                            color = textMuted,
+                                            fontSize = 11.sp,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Yearly Card ($1.99/yr) with Best Value badge
+                            val isYearlySelected = selectedPlanIndex == 1
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(top = 10.dp)
+                            ) {
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(18.dp))
+                                        .border(
+                                            width = if (isYearlySelected) 2.dp else 1.dp,
+                                            color = if (isYearlySelected) goldBorder else Color(0xFF28272C),
+                                            shape = RoundedCornerShape(18.dp)
+                                        )
+                                        .clickable { selectedPlanIndex = 1 }
+                                        .testTag("plan_card_yearly"),
+                                    color = if (isYearlySelected) cardBg else cardUnselectedBg
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 20.dp, horizontal = 8.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            text = "Yearly",
+                                            color = Color(0xFFDCD8D0),
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1
+                                        )
+                                        Spacer(modifier = Modifier.height(12.dp))
+                                        Text(
+                                            text = yearlyPrice,
+                                            color = Color.White,
+                                            fontSize = 17.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1
+                                        )
+                                        Spacer(modifier = Modifier.height(12.dp))
+                                        Text(
+                                            text = "per year",
+                                            color = textMuted,
+                                            fontSize = 11.sp,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .offset(y = (-10).dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color(0xFF10B981))
+                                        .padding(horizontal = 8.dp, vertical = 2.dp)
                                 ) {
                                     Text(
-                                        text = "Yearly",
-                                        color = Color(0xFFDCD8D0),
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                    Spacer(modifier = Modifier.height(14.dp))
-                                    Text(
-                                        text = yearlyPrice,
+                                        text = "SAVE 74%",
                                         color = Color.White,
-                                        fontSize = 18.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    Spacer(modifier = Modifier.height(14.dp))
-                                    Text(
-                                        text = "yearly payments",
-                                        color = textMuted,
-                                        fontSize = 12.sp
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Black,
+                                        maxLines = 1
                                     )
                                 }
                             }
 
-                            // One-Time Card ($5.00) with badge
-                            val isOneTimeSelected = selectedPlanIndex == 1
+                            // One-Time Lifetime Card ($4.99) with badge
+                            val isOneTimeSelected = selectedPlanIndex == 2
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .padding(top = 8.dp)
+                                    .padding(top = 10.dp)
                             ) {
                                 Surface(
                                     modifier = Modifier
@@ -547,53 +653,57 @@ fun ProUpgradeDialog(
                                             color = if (isOneTimeSelected) goldBorder else Color(0xFF28272C),
                                             shape = RoundedCornerShape(18.dp)
                                         )
-                                        .clickable { selectedPlanIndex = 1 }
+                                        .clickable { selectedPlanIndex = 2 }
                                         .testTag("plan_card_lifetime"),
                                     color = if (isOneTimeSelected) cardBg else cardUnselectedBg
                                 ) {
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(vertical = 22.dp, horizontal = 12.dp),
+                                            .padding(vertical = 20.dp, horizontal = 8.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
                                         Text(
                                             text = "One-Time",
                                             color = Color(0xFFDCD8D0),
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.Medium
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1
                                         )
-                                        Spacer(modifier = Modifier.height(14.dp))
+                                        Spacer(modifier = Modifier.height(12.dp))
                                         Text(
                                             text = oneTimePrice,
                                             color = Color.White,
-                                            fontSize = 18.sp,
+                                            fontSize = 17.sp,
                                             fontWeight = FontWeight.ExtraBold,
-                                            textAlign = TextAlign.Center
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1
                                         )
-                                        Spacer(modifier = Modifier.height(14.dp))
+                                        Spacer(modifier = Modifier.height(12.dp))
                                         Text(
-                                            text = "one time payment",
+                                            text = "one-time",
                                             color = textMuted,
-                                            fontSize = 12.sp
+                                            fontSize = 11.sp,
+                                            maxLines = 1
                                         )
                                     }
                                 }
 
-                                // ONE-TIME badge
+                                // LIFETIME badge
                                 Box(
                                     modifier = Modifier
                                         .align(Alignment.TopCenter)
-                                        .offset(y = (-11).dp)
+                                        .offset(y = (-10).dp)
                                         .clip(RoundedCornerShape(12.dp))
                                         .background(Color(0xFFF3C78B))
-                                        .padding(horizontal = 10.dp, vertical = 3.dp)
+                                        .padding(horizontal = 8.dp, vertical = 2.dp)
                                 ) {
                                     Text(
                                         text = "LIFETIME",
                                         color = Color(0xFF201607),
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Black
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Black,
+                                        maxLines = 1
                                     )
                                 }
                             }
@@ -613,7 +723,11 @@ fun ProUpgradeDialog(
                                 }
 
                                 isProcessing = true
-                                val selectedPlan = if (selectedPlanIndex == 0) "yearly" else "lifetime"
+                                val selectedPlan = when (selectedPlanIndex) {
+                                    0 -> "monthly"
+                                    1 -> "yearly"
+                                    else -> "lifetime"
+                                }
 
                                 val activity = context as? Activity
                                 if (activity != null) {

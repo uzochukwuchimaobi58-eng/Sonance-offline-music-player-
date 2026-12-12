@@ -113,6 +113,8 @@ class MainActivity : ComponentActivity() {
             val appTheme by repository.themeFlow.collectAsState()
             val playerTheme by repository.playerThemeFlow.collectAsState()
             val unlockedThemeIds by repository.unlockedThemeIdsFlow.collectAsState()
+            val unlockedPlayerThemeIds by repository.unlockedPlayerThemeIdsFlow.collectAsState()
+            val karaokePassExpiryMs by repository.karaokePassExpiryMsFlow.collectAsState()
             val customWallpaperUri by repository.customWallpaperUriFlow.collectAsState()
             val eqSettings by repository.equalizerFlow.collectAsState()
             val playerSettings by repository.settingsFlow.collectAsState()
@@ -155,6 +157,15 @@ class MainActivity : ComponentActivity() {
                     userSubscription.isPro
                 }
             }
+            val hasKaraokeAccess = remember(isProEffective, karaokePassExpiryMs) {
+                isProEffective || karaokePassExpiryMs > System.currentTimeMillis()
+            }
+
+            LaunchedEffect(isProEffective, remoteSettings.admobEnabled) {
+                if (isProEffective || !remoteSettings.admobEnabled) {
+                    PersistentBannerManager.release()
+                }
+            }
 
             fun enterMusicSectionWithOnceRewarded(
                 isMusicLibraryOrHome: Boolean = false,
@@ -175,8 +186,6 @@ class MainActivity : ComponentActivity() {
                 } else {
                     if (!isProEffective &&
                         remoteSettings.admobEnabled &&
-                        RewardedAdController.hasPlayedMusicOnce(applicationContext) &&
-                        !RewardedAdController.hasShownOncePerUser(applicationContext) &&
                         !RewardedAdController.isAdReady()
                     ) {
                         RewardedAdController.loadRewardedAd(
@@ -321,21 +330,18 @@ class MainActivity : ComponentActivity() {
                 handleBack()
             }
 
-            // Ensure Karaoke stays OFF for non-PRO users
-            LaunchedEffect(isProEffective, isKaraokeMode) {
-                if (!isProEffective && isKaraokeMode) {
+            // Ensure Karaoke stays OFF when neither PRO nor an active 24h Karaoke pass is present
+            LaunchedEffect(hasKaraokeAccess, isKaraokeMode) {
+                if (!hasKaraokeAccess && isKaraokeMode) {
                     playbackManager.setKaraokeMode(false)
                 }
             }
 
-            // Mark music played & ensure once-per-user muted rewarded ad is preloaded
+            // Mark music played & preload next muted rewarded ad cleanly (single-flight + 65s cooldown)
             LaunchedEffect(isPlaying, currentTrack?.id, isProEffective, remoteSettings.admobEnabled) {
                 if (isPlaying && currentTrack != null) {
                     RewardedAdController.markMusicPlayed(applicationContext)
-                    if (!isProEffective &&
-                        remoteSettings.admobEnabled &&
-                        !RewardedAdController.hasShownOncePerUser(applicationContext)
-                    ) {
+                    if (!isProEffective && remoteSettings.admobEnabled) {
                         RewardedAdController.loadRewardedAd(
                             this@MainActivity,
                             remoteSettings.admobRewardedUnitId
@@ -656,10 +662,7 @@ class MainActivity : ComponentActivity() {
 
                 // Defer ad preloading past the splash window so initial UI frame renders smoothly
                 kotlinx.coroutines.delay(1600L)
-                if (!isProEffective &&
-                    remoteSettings.admobEnabled &&
-                    !RewardedAdController.hasShownOncePerUser(applicationContext)
-                ) {
+                if (!isProEffective && remoteSettings.admobEnabled) {
                     RewardedAdController.loadRewardedAd(
                         this@MainActivity,
                         remoteSettings.admobRewardedUnitId
@@ -831,6 +834,7 @@ class MainActivity : ComponentActivity() {
                         onClose = { isLyricsModeOpen = false },
                         theme = theme,
                         isPro = isProEffective,
+                        hasKaraokeAccess = hasKaraokeAccess,
                         admobEnabled = remoteSettings.admobEnabled,
                         onOpenProUpgrade = { isProUpgradeOpen = true },
                         onUpdateLyrics = { lyrics ->
@@ -838,8 +842,8 @@ class MainActivity : ComponentActivity() {
                         },
                         isKaraokeMode = isKaraokeMode,
                         onToggleKaraoke = {
-                            if (!isProEffective) {
-                                isProUpgradeOpen = true
+                            if (!hasKaraokeAccess) {
+                                isKaraokeStudioOpen = true
                             } else {
                                 playbackManager.toggleKaraokeMode()
                                 val isNowActive = playbackManager.isKaraokeMode.value
@@ -1372,8 +1376,8 @@ class MainActivity : ComponentActivity() {
                     onSetSpeed = { playbackManager.setSpeed(it) },
                     onSetAudioEffect = { playbackManager.setAudioEffect(it) },
                     onToggleKaraoke = {
-                        if (!isProEffective) {
-                            isProUpgradeOpen = true
+                        if (!hasKaraokeAccess) {
+                            isKaraokeStudioOpen = true
                         } else {
                             playbackManager.toggleKaraokeMode()
                             val isNowActive = playbackManager.isKaraokeMode.value
@@ -1399,6 +1403,7 @@ class MainActivity : ComponentActivity() {
                         enterMusicSectionWithOnceRewarded { trimmingTrack = tr }
                     },
                     isPro = isProEffective,
+                    hasKaraokeAccess = hasKaraokeAccess,
                     admobEnabled = remoteSettings.admobEnabled,
                     playerTheme = playerTheme,
                     onOpenPlayerThemes = { isPlayerThemePickerOpen = true },
@@ -1476,40 +1481,6 @@ class MainActivity : ComponentActivity() {
                     onOpenProUpgrade = { isProUpgradeOpen = true }
                 )
 
-                // Karaoke Studio Dialog
-                KaraokeStudioDialog(
-                    isOpen = isKaraokeStudioOpen,
-                    onClose = {
-                        isKaraokeStudioOpen = false
-                        triggerStudioToolExitRating()
-                    },
-                    track = currentTrack,
-                    isKaraokeActive = isKaraokeMode,
-                    onToggleKaraoke = {
-                        playbackManager.toggleKaraokeMode()
-                        val isNowActive = playbackManager.isKaraokeMode.value
-                        android.widget.Toast.makeText(
-                            applicationContext,
-                            if (isNowActive) "🎤 Karaoke Mode ON: Center vocals attenuated" else "Karaoke Mode turned OFF",
-                            android.widget.Toast.LENGTH_SHORT
-                        ).show()
-                    },
-                    theme = theme,
-                    playbackManager = playbackManager,
-                    allTracks = musicOnlyTracks.ifEmpty { tracks },
-                    isPlaying = isPlaying,
-                    onPlayTrack = { tr ->
-                        val list = musicOnlyTracks.ifEmpty { tracks }
-                        playbackManager.setQueue(list, list.indexOf(tr).coerceAtLeast(0))
-                    },
-                    onOpenLyrics = {
-                        isLyricsModeOpen = true
-                    },
-                    isPro = isProEffective,
-                    admobEnabled = remoteSettings.admobEnabled,
-                    onOpenProUpgrade = { isProUpgradeOpen = true }
-                )
-
                 // Music Bass Dialog
                 MusicBassDialog(
                     isOpen = isMusicBassOpen,
@@ -1555,7 +1526,8 @@ class MainActivity : ComponentActivity() {
                     onUnlockThemeByAd = { repository.unlockThemeByAd(it) },
                     customWallpaperUri = customWallpaperUri,
                     onSetCustomWallpaperUri = { repository.setCustomWallpaperUri(it) },
-                    rewardedAdUnitId = remoteSettings.admobRewardedUnitId
+                    rewardedAdUnitId = remoteSettings.admobRewardedUnitId,
+                    monthlyPriceLabel = remoteSettings.proMonthlyPrice.ifBlank { "$0.65" }
                 )
 
                 // Now Playing Player Theme Picker Dialog (5 free, 12 PRO)
@@ -1567,7 +1539,11 @@ class MainActivity : ComponentActivity() {
                     theme = theme,
                     isPro = isProEffective,
                     admobEnabled = remoteSettings.admobEnabled,
-                    onOpenProUpgrade = { isProUpgradeOpen = true }
+                    onOpenProUpgrade = { isProUpgradeOpen = true },
+                    unlockedPlayerThemeIds = unlockedPlayerThemeIds,
+                    onUnlockPlayerThemeByAd = { repository.unlockPlayerThemeByAd(it) },
+                    rewardedAdUnitId = remoteSettings.admobRewardedUnitId,
+                    monthlyPriceLabel = remoteSettings.proMonthlyPrice.ifBlank { "$0.65" }
                 )
 
                 // Settings Dialog
@@ -1631,30 +1607,6 @@ class MainActivity : ComponentActivity() {
                     theme = theme
                 )
 
-                // Pro Upgrade & Subscription Dialog
-                ProUpgradeDialog(
-                    isOpen = isProUpgradeOpen,
-                    onClose = { isProUpgradeOpen = false },
-                    subscription = userSubscription,
-                    onSubscribe = { plan, price, email, provider ->
-                        repository.subscribePro(plan, price, email, provider)
-                    },
-                    onRestorePurchases = { onRes ->
-                        repository.restorePurchases(onRes)
-                    },
-                    theme = theme,
-                    defaultYearlyPrice = remoteSettings.proYearlyPrice.ifBlank { "$1.00" },
-                    defaultOneTimePrice = remoteSettings.proLifetimePrice.ifBlank { "$5.00" }
-                )
-
-                // Rating Dialog (triggered on Studio Tool exit or Settings)
-                RatingDialog(
-                    isOpen = isRatingDialogOpen,
-                    onClose = { isRatingDialogOpen = false },
-                    theme = theme,
-                    source = "studio_tool"
-                )
-
                 if (isVideoMoreSheetOpen) {
                     VideoMoreOptionsSheet(
                         onDismiss = { isVideoMoreSheetOpen = false },
@@ -1684,6 +1636,69 @@ class MainActivity : ComponentActivity() {
                         theme = theme
                     )
                 }
+
+                // Karaoke Studio Dialog (outside main view switch so Lyrics/Drive mode can open it cleanly)
+                KaraokeStudioDialog(
+                    isOpen = isKaraokeStudioOpen,
+                    onClose = {
+                        isKaraokeStudioOpen = false
+                        triggerStudioToolExitRating()
+                    },
+                    track = currentTrack,
+                    isKaraokeActive = isKaraokeMode,
+                    onToggleKaraoke = {
+                        playbackManager.toggleKaraokeMode()
+                        val isNowActive = playbackManager.isKaraokeMode.value
+                        android.widget.Toast.makeText(
+                            applicationContext,
+                            if (isNowActive) "🎤 Karaoke Mode ON: Center vocals attenuated" else "Karaoke Mode turned OFF",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    theme = theme,
+                    playbackManager = playbackManager,
+                    allTracks = musicOnlyTracks.ifEmpty { tracks },
+                    isPlaying = isPlaying,
+                    onPlayTrack = { tr ->
+                        val list = musicOnlyTracks.ifEmpty { tracks }
+                        playbackManager.setQueue(list, list.indexOf(tr).coerceAtLeast(0))
+                    },
+                    onOpenLyrics = {
+                        isLyricsModeOpen = true
+                    },
+                    isPro = isProEffective,
+                    hasKaraokeAccess = hasKaraokeAccess,
+                    admobEnabled = remoteSettings.admobEnabled,
+                    onOpenProUpgrade = { isProUpgradeOpen = true },
+                    onUnlockKaraokeByAd = { repository.unlockKaraokeByAd() },
+                    rewardedAdUnitId = remoteSettings.admobRewardedUnitId,
+                    monthlyPriceLabel = remoteSettings.proMonthlyPrice.ifBlank { "$0.65" }
+                )
+
+                // Pro Upgrade & Subscription Dialog (outside main view switch so Drive/Lyrics/Karaoke can open it)
+                ProUpgradeDialog(
+                    isOpen = isProUpgradeOpen,
+                    onClose = { isProUpgradeOpen = false },
+                    subscription = userSubscription,
+                    onSubscribe = { plan, price, email, provider ->
+                        repository.subscribePro(plan, price, email, provider)
+                    },
+                    onRestorePurchases = { onRes ->
+                        repository.restorePurchases(onRes)
+                    },
+                    theme = theme,
+                    defaultMonthlyPrice = remoteSettings.proMonthlyPrice.ifBlank { "$0.65" },
+                    defaultYearlyPrice = remoteSettings.proYearlyPrice.ifBlank { "$1.99" },
+                    defaultOneTimePrice = remoteSettings.proLifetimePrice.ifBlank { "$4.99" }
+                )
+
+                // Rating Dialog (triggered on Studio Tool exit or Settings)
+                RatingDialog(
+                    isOpen = isRatingDialogOpen,
+                    onClose = { isRatingDialogOpen = false },
+                    theme = theme,
+                    source = "studio_tool"
+                )
                 }
             }
         }
@@ -1693,6 +1708,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        PersistentBannerManager.onResume()
         val now = System.currentTimeMillis()
         if (now - lastResumeScanTime > 15_000L) {
             lastResumeScanTime = now
@@ -1701,6 +1717,11 @@ class MainActivity : ComponentActivity() {
                 com.sonance.musicplayer.video.VideoRepository.getInstance(applicationContext).scanDeviceVideos()
             }
         }
+    }
+
+    override fun onPause() {
+        PersistentBannerManager.onPause()
+        super.onPause()
     }
 
     override fun onUserLeaveHint() {
@@ -1734,6 +1755,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        PersistentBannerManager.destroyForActivity(this)
         super.onDestroy()
         // Do NOT stop playback if music is currently active so background playback continues even when user swipes away app!
         if (!playbackManager.isPlaying.value) {

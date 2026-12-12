@@ -34,6 +34,11 @@ class GooglePlayBillingManager private constructor(private val context: Context)
         const val PRODUCT_YEARLY = "sonance_yearly"
         const val BASE_PLAN_YEARLY = "sonance-yearly-access"
         const val PRODUCT_MONTHLY = "sonance_monthly"
+        const val BASE_PLAN_MONTHLY = "sonance-monthly-access"
+
+        const val DEFAULT_MONTHLY_PRICE = "$0.65"
+        const val DEFAULT_YEARLY_PRICE = "$1.99"
+        const val DEFAULT_LIFETIME_PRICE = "$4.99"
 
         // Candidate IDs to match whatever the developer named their products in Google Play Console
         val INAPP_CANDIDATE_IDS = listOf(
@@ -46,17 +51,61 @@ class GooglePlayBillingManager private constructor(private val context: Context)
             "lifetime"
         )
         val SUBS_CANDIDATE_IDS = listOf(
+            PRODUCT_MONTHLY,
+            "sonance_pro_monthly",
+            "sonance_monthly_pro",
+            "gee_music_monthly",
+            "pro_monthly",
+            "monthly",
             PRODUCT_YEARLY,
             "sonance_pro_yearly",
             "sonance_yearly_pro",
             "sonance_pro",
             "gee_music_yearly",
             "pro_yearly",
-            "yearly",
-            PRODUCT_MONTHLY,
-            "sonance_pro_monthly",
-            "gee_music_monthly"
+            "yearly"
         )
+
+        fun normalizePlanName(plan: String): String {
+            val lower = plan.trim().lowercase()
+            return when {
+                lower.contains("month") -> "monthly"
+                lower.contains("year") -> "yearly"
+                else -> "lifetime"
+            }
+        }
+
+        fun resolveProductIdForPlan(plan: String): String {
+            return when (normalizePlanName(plan)) {
+                "monthly" -> PRODUCT_MONTHLY
+                "yearly" -> PRODUCT_YEARLY
+                else -> PRODUCT_LIFETIME
+            }
+        }
+
+        fun resolveBasePlanIdForPlan(plan: String): String? {
+            return when (normalizePlanName(plan)) {
+                "monthly" -> BASE_PLAN_MONTHLY
+                "yearly" -> BASE_PLAN_YEARLY
+                else -> null
+            }
+        }
+
+        fun computeExpiryTimestamp(plan: String, nowMs: Long): Long {
+            return when (normalizePlanName(plan)) {
+                "monthly" -> nowMs + 30L * 24 * 60 * 60 * 1000L
+                "yearly" -> nowMs + 365L * 24 * 60 * 60 * 1000L
+                else -> 0L
+            }
+        }
+
+        fun defaultFallbackPriceForPlan(plan: String): String {
+            return when (normalizePlanName(plan)) {
+                "monthly" -> "$DEFAULT_MONTHLY_PRICE/mo"
+                "yearly" -> "$DEFAULT_YEARLY_PRICE/yr"
+                else -> DEFAULT_LIFETIME_PRICE
+            }
+        }
 
         @Volatile
         private var instance: GooglePlayBillingManager? = null
@@ -302,27 +351,42 @@ class GooglePlayBillingManager private constructor(private val context: Context)
         }
 
         val client = billingClient
-        val normalizedPlan = plan.lowercase()
-        val isSubscription = normalizedPlan == "monthly" ||
-            normalizedPlan == "yearly" ||
-            normalizedPlan == PRODUCT_YEARLY ||
-            normalizedPlan == "sonance_pro_yearly"
-        val targetProductId = when (normalizedPlan) {
-            "monthly", PRODUCT_MONTHLY -> PRODUCT_MONTHLY
-            "yearly", PRODUCT_YEARLY -> PRODUCT_YEARLY
-            else -> PRODUCT_LIFETIME
+        val normalizedPlan = normalizePlanName(plan)
+        val isSubscription = normalizedPlan == "monthly" || normalizedPlan == "yearly"
+        val targetProductId = resolveProductIdForPlan(normalizedPlan)
+        val targetBasePlanId = resolveBasePlanIdForPlan(normalizedPlan)
+
+        fun pickMatchingProduct(candidates: Collection<ProductDetails>): ProductDetails? {
+            return candidates.find { it.productId == targetProductId }
+                ?: if (isSubscription) {
+                    val subs = candidates.filter { it.productType == BillingClient.ProductType.SUBS }
+                    subs.find { prod ->
+                        prod.subscriptionOfferDetails?.any { offer ->
+                            offer.basePlanId == targetBasePlanId
+                        } == true
+                    } ?: subs.find { prod ->
+                        if (normalizedPlan == "monthly") {
+                            prod.productId.contains("month", ignoreCase = true)
+                        } else {
+                            prod.productId.contains("year", ignoreCase = true)
+                        }
+                    } ?: subs.firstOrNull { prod ->
+                        prod.productId.contains("pro", ignoreCase = true) &&
+                            !prod.productId.contains("year", ignoreCase = true) &&
+                            !prod.productId.contains("month", ignoreCase = true)
+                    }
+                } else {
+                    val inApps = candidates.filter { it.productType == BillingClient.ProductType.INAPP }
+                    inApps.find { it.productId.contains("life", ignoreCase = true) }
+                        ?: inApps.firstOrNull()
+                }
         }
 
-        // Try exact productId first, or any matching candidate from fetched products
         val productDetails = _products.value[targetProductId]
-            ?: if (isSubscription) {
-                _products.value.values.find { it.productType == BillingClient.ProductType.SUBS }
-            } else {
-                _products.value.values.find { it.productType == BillingClient.ProductType.INAPP }
-            }
+            ?: pickMatchingProduct(_products.value.values)
 
         if (client != null && client.isReady && productDetails != null) {
-            launchBillingFlowWithProduct(activity, client, productDetails)
+            launchBillingFlowWithProduct(activity, client, productDetails, normalizedPlan)
         } else if (client != null && client.isReady) {
             // Client is ready but product was not in cache - perform immediate on-demand query to Google Play
             coroutineScope.launch {
@@ -337,12 +401,13 @@ class GooglePlayBillingManager private constructor(private val context: Context)
                     }
                     val queryParams = QueryProductDetailsParams.newBuilder().setProductList(queryList).build()
                     client.queryProductDetailsAsync(queryParams) { res, resultList ->
-                        val prod = resultList.productDetailsList?.firstOrNull()
+                        val fetched = resultList.productDetailsList ?: emptyList()
+                        val prod = pickMatchingProduct(fetched) ?: fetched.firstOrNull()
                         if (res.responseCode == BillingClient.BillingResponseCode.OK && prod != null) {
                             val current = _products.value.toMutableMap()
-                            resultList.productDetailsList?.forEach { current[it.productId] = it }
+                            fetched.forEach { current[it.productId] = it }
                             _products.value = current
-                            launchBillingFlowWithProduct(activity, client, prod)
+                            launchBillingFlowWithProduct(activity, client, prod, normalizedPlan)
                         } else {
                             Log.w(TAG, "Google Play product not found in console on-demand (${res.debugMessage})")
                             activity.runOnUiThread {
@@ -375,7 +440,8 @@ class GooglePlayBillingManager private constructor(private val context: Context)
     private fun launchBillingFlowWithProduct(
         activity: Activity,
         client: BillingClient,
-        productDetails: ProductDetails
+        productDetails: ProductDetails,
+        targetPlan: String = "yearly"
     ) {
         activity.runOnUiThread {
             if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
@@ -388,10 +454,15 @@ class GooglePlayBillingManager private constructor(private val context: Context)
                 val productDetailsParamsBuilder = BillingFlowParams.ProductDetailsParams.newBuilder()
                     .setProductDetails(productDetails)
 
-                // For subscriptions, select the offer token matching basePlanId "sonance-yearly-access"
+                // For subscriptions, select the offer token matching the requested basePlanId
                 if (productDetails.productType == BillingClient.ProductType.SUBS) {
+                    val expectedBasePlan = resolveBasePlanIdForPlan(targetPlan)
+                    val isMonthlyTarget = normalizePlanName(targetPlan) == "monthly"
                     val matchingOffer = productDetails.subscriptionOfferDetails?.find {
-                        it.basePlanId == BASE_PLAN_YEARLY
+                        it.basePlanId == expectedBasePlan
+                    } ?: productDetails.subscriptionOfferDetails?.find {
+                        if (isMonthlyTarget) it.basePlanId.contains("month", ignoreCase = true)
+                        else it.basePlanId.contains("year", ignoreCase = true)
                     } ?: productDetails.subscriptionOfferDetails?.firstOrNull()
                     val offerToken = matchingOffer?.offerToken
                     if (!offerToken.isNullOrBlank()) {
@@ -465,7 +536,17 @@ class GooglePlayBillingManager private constructor(private val context: Context)
             val isYearly = purchase.products.any { it.contains("year", ignoreCase = true) }
             val isMonthly = purchase.products.any { it.contains("month", ignoreCase = true) }
             val plan = if (isYearly) "yearly" else if (isMonthly) "monthly" else "lifetime"
-            val price = if (isYearly) "$5.00/yr" else if (isMonthly) "$0.99/mo" else "$10.00"
+            val matchedProduct = purchase.products.firstNotNullOfOrNull { _products.value[it] }
+            val liveFormattedPrice = when (plan) {
+                "monthly" -> matchedProduct?.subscriptionOfferDetails
+                    ?.find { it.basePlanId == BASE_PLAN_MONTHLY || it.basePlanId.contains("month", ignoreCase = true) }
+                    ?.pricingPhases?.pricingPhaseList?.firstOrNull()?.formattedPrice
+                "yearly" -> matchedProduct?.subscriptionOfferDetails
+                    ?.find { it.basePlanId == BASE_PLAN_YEARLY || it.basePlanId.contains("year", ignoreCase = true) }
+                    ?.pricingPhases?.pricingPhaseList?.firstOrNull()?.formattedPrice
+                else -> matchedProduct?.oneTimePurchaseOfferDetails?.formattedPrice
+            }
+            val price = liveFormattedPrice ?: defaultFallbackPriceForPlan(plan)
             val orderId = purchase.orderId ?: "GPA.${System.currentTimeMillis()}"
             val token = purchase.purchaseToken
 
