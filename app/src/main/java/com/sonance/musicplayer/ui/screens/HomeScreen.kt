@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -453,7 +454,7 @@ fun HomeScreen(
 }
 
 /**
- * 3D Faceted Crystal Gemstone Button with count number displayed on top of each component
+ * Clean Frosted Music Section Card with subtle colored glass tint and translucent count pill
  */
 @Composable
 private fun BeveledGemCard(
@@ -472,79 +473,32 @@ private fun BeveledGemCard(
             .heightIn(min = 86.dp)
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
-            .shadow(6.dp, RoundedCornerShape(16.dp))
             .testTag(tag),
         shape = RoundedCornerShape(16.dp),
-        color = Color.Transparent
+        color = primaryColor.copy(alpha = 0.24f),
+        border = BorderStroke(1.dp, highlightColor.copy(alpha = 0.55f))
     ) {
         Box(
-            modifier = Modifier.fillMaxSize()
-        ) {
-            // Faceted Jewel Canvas
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                val w = size.width
-                val h = size.height
-                val bevel = 8.dp.toPx()
-
-                // 1. Base Dark Shadow Facet
-                drawRoundRect(
-                    color = deepColor,
-                    size = size,
-                    cornerRadius = CornerRadius(16.dp.toPx())
-                )
-
-                // 2. Beveled Faceted Top-Left Highlight
-                val highlightPath = Path().apply {
-                    moveTo(0f, 0f)
-                    lineTo(w, 0f)
-                    lineTo(w - bevel, bevel)
-                    lineTo(bevel, bevel)
-                    lineTo(bevel, h - bevel)
-                    lineTo(0f, h)
-                    close()
-                }
-                drawPath(
-                    path = highlightPath,
-                    brush = Brush.linearGradient(
-                        colors = listOf(highlightColor.copy(alpha = 0.85f), highlightColor.copy(alpha = 0.3f)),
-                        start = Offset(0f, 0f),
-                        end = Offset(w, h)
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            highlightColor.copy(alpha = 0.22f),
+                            deepColor.copy(alpha = 0.20f)
+                        )
                     )
                 )
-
-                // 3. Center Raised Gem Facet
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(primaryColor, deepColor),
-                        startY = bevel,
-                        endY = h - bevel
-                    ),
-                    topLeft = Offset(bevel, bevel),
-                    size = Size(w - bevel * 2, h - bevel * 2),
-                    cornerRadius = CornerRadius(10.dp.toPx())
-                )
-
-                // 4. Crystal Sheen Diagonal Reflection
-                drawCircle(
-                    brush = Brush.radialGradient(
-                        colors = listOf(Color.White.copy(alpha = 0.35f), Color.Transparent),
-                        center = Offset(w * 0.35f, h * 0.25f),
-                        radius = w * 0.45f
-                    ),
-                    radius = w * 0.45f,
-                    center = Offset(w * 0.35f, h * 0.25f)
-                )
-            }
-
-            // Top Badge: Prominent Number of music, videos, favorite, folder, recent add, mostly play
+        ) {
+            // Top-right soft translucent count badge
             count?.let { cnt ->
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(top = 5.dp, end = 6.dp)
+                        .padding(top = 6.dp, end = 6.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(Color.Black.copy(alpha = 0.65f))
-                        .border(0.8.dp, Color.White.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
+                        .background(highlightColor.copy(alpha = 0.24f))
+                        .border(0.8.dp, highlightColor.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
                         .padding(horizontal = 6.dp, vertical = 1.5.dp)
                 ) {
                     Text(
@@ -557,11 +511,12 @@ private fun BeveledGemCard(
                 }
             }
 
-            // Center Content: Iconic Symbol + Capitalized Label (cleared below count badge so numbers never overlap icon)
+            // Center-aligned icon and uppercase section label
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 4.dp, end = 4.dp, top = 22.dp, bottom = 10.dp),
+                    .align(Alignment.Center)
+                    .padding(start = 6.dp, end = 6.dp, top = 22.dp, bottom = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
@@ -571,7 +526,7 @@ private fun BeveledGemCard(
                     tint = Color.White,
                     modifier = Modifier.size(22.dp)
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(5.dp))
                 Text(
                     text = title,
                     color = Color.White,

@@ -1,5 +1,6 @@
 package com.sonance.musicplayer.ui.screens
 
+import android.app.Activity
 import android.appwidget.AppWidgetManager
 import android.os.Build
 import android.widget.Toast
@@ -43,7 +44,8 @@ import com.sonance.musicplayer.R
 import com.sonance.musicplayer.model.RepeatMode
 import com.sonance.musicplayer.model.ThemeConfig
 import com.sonance.musicplayer.model.Track
-import com.sonance.musicplayer.ui.components.AdMobBanner
+import com.sonance.musicplayer.ui.components.PRODUCTION_REWARDED_UNIT_ID
+import com.sonance.musicplayer.ui.components.RewardedAdController
 import com.sonance.musicplayer.widget.SonanceMusicWidgetProvider
 import com.sonance.musicplayer.widget.WidgetStyleId
 import kotlinx.coroutines.delay
@@ -71,16 +73,28 @@ fun WidgetsDialog(
     customWallpaperUri: String? = null,
     isPro: Boolean = false,
     admobEnabled: Boolean = true,
-    onOpenProUpgrade: () -> Unit = {}
+    onOpenProUpgrade: () -> Unit = {},
+    unlockedWidgetIds: Set<String> = emptySet(),
+    onUnlockWidgetByAd: (WidgetStyleId) -> Unit = {},
+    rewardedAdUnitId: String = PRODUCTION_REWARDED_UNIT_ID,
+    monthlyPriceLabel: String = "$0.65"
 ) {
     if (!isOpen) return
 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
+    val goldColor = Color(0xFFFFD700)
 
     var selectedFilter by remember { mutableStateOf("All") }
     var pinnedCounts by remember { mutableStateOf(SonanceMusicWidgetProvider.getPinnedCounts(context)) }
+    var pendingUnlockWidget by remember { mutableStateOf<WidgetStyleId?>(null) }
+
+    LaunchedEffect(isOpen, isPro, admobEnabled) {
+        if (isOpen && !isPro && admobEnabled) {
+            RewardedAdController.loadRewardedAd(context.applicationContext, rewardedAdUnitId)
+        }
+    }
 
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
@@ -92,13 +106,44 @@ fun WidgetsDialog(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
+    val totalWidgetsCount = WidgetStyleId.entries.size
+    val proWidgetsCount = WidgetStyleId.entries.count { it.isProOnly }
+    val freeWidgetsCount = totalWidgetsCount - proWidgetsCount
     val totalPinned = pinnedCounts.values.sum()
     val displayedWidgets = remember(selectedFilter) {
         when (selectedFilter) {
+            "PRO" -> WidgetStyleId.entries.filter { it.isProOnly }
             "4×2" -> WidgetStyleId.entries.filter { it.gridSize == "4×2" }
             "4×1" -> WidgetStyleId.entries.filter { it.gridSize == "4×1" }
             "2×2" -> WidgetStyleId.entries.filter { it.gridSize == "2×2" }
             else -> WidgetStyleId.entries
+        }
+    }
+
+    fun pinWidgetToHome(style: WidgetStyleId) {
+        val manager = AppWidgetManager.getInstance(context)
+        val supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            manager.isRequestPinAppWidgetSupported
+        val requested = if (supported) {
+            SonanceMusicWidgetProvider.requestPinWidget(context, style)
+        } else false
+
+        if (requested) {
+            Toast.makeText(
+                context,
+                "Confirm adding ${style.title} to your home screen",
+                Toast.LENGTH_SHORT
+            ).show()
+            scope.launch {
+                delay(1200)
+                pinnedCounts = SonanceMusicWidgetProvider.getPinnedCounts(context)
+            }
+        } else {
+            Toast.makeText(
+                context,
+                "Long-press Home screen → Widgets → Music Player → ${style.title}",
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 
@@ -185,12 +230,12 @@ fun WidgetsDialog(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = if (totalPinned > 0) {
-                                    "$totalPinned active on home screen • 10 styles"
-                                } else {
-                                    "10 working styles • Tap Add to Home"
+                                text = when {
+                                    totalPinned > 0 -> "$totalPinned active • $freeWidgetsCount Free + $proWidgetsCount PRO"
+                                    isPro -> "All $totalWidgetsCount studio widgets unlocked (PRO)"
+                                    else -> "$freeWidgetsCount Free + $proWidgetsCount PRO • Watch ad 24h or Go PRO"
                                 },
-                                color = Color(0xFF94A3B8),
+                                color = if (isPro) goldColor else Color(0xFF94A3B8),
                                 fontSize = 11.5.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -200,34 +245,72 @@ fun WidgetsDialog(
 
                     Spacer(modifier = Modifier.width(8.dp))
 
-                    Surface(
-                        shape = CircleShape,
-                        color = theme.accentColor.copy(alpha = 0.18f),
-                        border = BorderStroke(1.dp, theme.accentColor.copy(alpha = 0.5f)),
-                        modifier = Modifier
-                            .padding(end = 4.dp)
-                            .widthIn(min = 74.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
+                    if (!isPro) {
+                        Surface(
+                            onClick = {
+                                onClose()
+                                onOpenProUpgrade()
+                            },
+                            shape = CircleShape,
+                            color = goldColor.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, goldColor.copy(alpha = 0.7f)),
+                            modifier = Modifier
+                                .padding(end = 4.dp)
+                                .heightIn(min = 36.dp)
+                                .testTag("btn_widgets_go_pro")
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Widgets,
-                                contentDescription = null,
-                                tint = theme.accentColor,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text(
-                                text = "10 FREE",
-                                color = theme.accentColor,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.WorkspacePremium,
+                                    contentDescription = "PRO",
+                                    tint = goldColor,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "PRO",
+                                    color = goldColor,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    } else {
+                        Surface(
+                            shape = CircleShape,
+                            color = goldColor.copy(alpha = 0.18f),
+                            border = BorderStroke(1.dp, goldColor.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .padding(end = 4.dp)
+                                .widthIn(min = 74.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.WorkspacePremium,
+                                    contentDescription = null,
+                                    tint = goldColor,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text(
+                                    text = "$totalWidgetsCount PRO",
+                                    color = goldColor,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
                 }
@@ -240,8 +323,15 @@ fun WidgetsDialog(
                         .padding(horizontal = 16.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf("All" to "All (10)", "4×2" to "4×2 Full", "4×1" to "4×1 Bar", "2×2" to "2×2 Compact").forEach { (key, label) ->
+                    listOf(
+                        "All" to "All ($totalWidgetsCount)",
+                        "PRO" to "PRO ($proWidgetsCount)",
+                        "4×2" to "4×2 Full",
+                        "4×1" to "4×1 Bar",
+                        "2×2" to "2×2 Compact"
+                    ).forEach { (key, label) ->
                         val active = selectedFilter == key
+                        val chipAccent = if (key == "PRO") goldColor else theme.accentColor
                         FilterChip(
                             selected = active,
                             onClick = { selectedFilter = key },
@@ -253,23 +343,23 @@ fun WidgetsDialog(
                                 )
                             },
                             colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = theme.accentColor.copy(alpha = 0.24f),
+                                selectedContainerColor = chipAccent.copy(alpha = 0.24f),
                                 selectedLabelColor = Color.White,
                                 containerColor = Color(0xFF151923),
-                                labelColor = Color(0xFF94A3B8)
+                                labelColor = if (key == "PRO") goldColor else Color(0xFF94A3B8)
                             ),
                             border = FilterChipDefaults.filterChipBorder(
                                 enabled = true,
                                 selected = active,
-                                borderColor = Color.White.copy(alpha = 0.12f),
-                                selectedBorderColor = theme.accentColor
+                                borderColor = if (key == "PRO") goldColor.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.12f),
+                                selectedBorderColor = chipAccent
                             ),
                             modifier = Modifier.testTag("chip_widget_filter_$key")
                         )
                     }
                 }
 
-                // Scrollable List of 10 Widgets (centered max width on tablets)
+                // Scrollable List of 15 Widgets (10 Free + 5 PRO)
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -281,9 +371,13 @@ fun WidgetsDialog(
                 ) {
                     items(displayedWidgets, key = { it.id }) { style ->
                         val activeCount = pinnedCounts[style] ?: 0
+                        val isTrialUnlocked = style.isProOnly && !isPro && unlockedWidgetIds.contains(style.id)
+                        val isLocked = style.isProOnly && !isPro && !isTrialUnlocked
                         WidgetGalleryCard(
                             style = style,
                             pinnedCount = activeCount,
+                            isLocked = isLocked,
+                            isTrialUnlocked = isTrialUnlocked,
                             track = currentTrack,
                             isPlaying = isPlaying,
                             progressFrac = progressFrac,
@@ -306,40 +400,154 @@ fun WidgetsDialog(
                                 onOpenLyrics()
                             },
                             onAddToHome = {
-                                val manager = AppWidgetManager.getInstance(context)
-                                val supported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                                    manager.isRequestPinAppWidgetSupported
-                                val requested = if (supported) {
-                                    SonanceMusicWidgetProvider.requestPinWidget(context, style)
-                                } else false
-
-                                if (requested) {
-                                    Toast.makeText(
-                                        context,
-                                        "Confirm adding ${style.title} to your home screen",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                    scope.launch {
-                                        delay(1200)
-                                        pinnedCounts = SonanceMusicWidgetProvider.getPinnedCounts(context)
-                                    }
+                                if (isLocked) {
+                                    pendingUnlockWidget = style
                                 } else {
-                                    Toast.makeText(
-                                        context,
-                                        "Long-press Home screen → Widgets → Music Player → ${style.title}",
-                                        Toast.LENGTH_LONG
-                                    ).show()
+                                    pinWidgetToHome(style)
                                 }
                             }
                         )
                     }
                 }
 
-                AdMobBanner(
-                    isPro = isPro,
-                    admobEnabled = admobEnabled,
-                    onOpenProUpgrade = onOpenProUpgrade,
-                    theme = theme
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+
+            val targetStyle = pendingUnlockWidget
+            if (targetStyle != null) {
+                val targetAccent = Color(targetStyle.accentHex)
+                AlertDialog(
+                    onDismissRequest = { pendingUnlockWidget = null },
+                    containerColor = Color(0xFF151923),
+                    title = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(targetAccent.copy(alpha = 0.16f))
+                                    .border(1.dp, goldColor.copy(alpha = 0.7f), RoundedCornerShape(12.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.WorkspacePremium,
+                                    contentDescription = targetStyle.title,
+                                    tint = goldColor,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = targetStyle.title,
+                                    color = Color.White,
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "${targetStyle.gridSize} PRO Widget • Try 24h free or unlock forever",
+                                    color = goldColor,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (admobEnabled) {
+                                Button(
+                                    onClick = {
+                                        val activity = context as? Activity
+                                        if (activity == null) {
+                                            Toast.makeText(
+                                                context,
+                                                RewardedAdController.MESSAGE_AD_STILL_LOADING,
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                            return@Button
+                                        }
+                                        RewardedAdController.showRewardedAd(
+                                            activity = activity,
+                                            adUnitId = rewardedAdUnitId,
+                                            onUserEarnedReward = {
+                                                onUnlockWidgetByAd(targetStyle)
+                                                pendingUnlockWidget = null
+                                                Toast.makeText(
+                                                    context,
+                                                    "${targetStyle.title} unlocked for 24 hours!",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                                pinWidgetToHome(targetStyle)
+                                            },
+                                            onAdUnavailable = {
+                                                Toast.makeText(
+                                                    context,
+                                                    RewardedAdController.MESSAGE_AD_STILL_LOADING,
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("btn_watch_ad_widget_unlock"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF10B981))
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.PlayCircle,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Watch Short Ad • Unlock 24h Free",
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp
+                                    )
+                                }
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    pendingUnlockWidget = null
+                                    onClose()
+                                    onOpenProUpgrade()
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("btn_pro_widget_upgrade_choice"),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.2.dp, goldColor)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.WorkspacePremium,
+                                    contentDescription = null,
+                                    tint = goldColor,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Go PRO Forever • From $monthlyPriceLabel/mo",
+                                    color = goldColor,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
+                    },
+                    confirmButton = {},
+                    dismissButton = {
+                        TextButton(onClick = { pendingUnlockWidget = null }) {
+                            Text("Not Now", color = Color.White.copy(alpha = 0.7f))
+                        }
+                    }
                 )
             }
         }
@@ -350,6 +558,8 @@ fun WidgetsDialog(
 private fun WidgetGalleryCard(
     style: WidgetStyleId,
     pinnedCount: Int,
+    isLocked: Boolean,
+    isTrialUnlocked: Boolean,
     track: Track?,
     isPlaying: Boolean,
     progressFrac: Float,
@@ -366,13 +576,18 @@ private fun WidgetGalleryCard(
     onAddToHome: () -> Unit
 ) {
     val accent = Color(style.accentHex)
+    val goldColor = Color(0xFFFFD700)
 
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = Color(0xFF131722).copy(alpha = 0.92f),
         border = BorderStroke(
             1.dp,
-            if (pinnedCount > 0) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.10f)
+            when {
+                pinnedCount > 0 -> accent.copy(alpha = 0.55f)
+                style.isProOnly -> goldColor.copy(alpha = 0.35f)
+                else -> Color.White.copy(alpha = 0.10f)
+            }
         ),
         modifier = Modifier
             .fillMaxWidth()
@@ -412,6 +627,59 @@ private fun WidgetGalleryCard(
                                 softWrap = false,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        if (style.isProOnly) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = if (isTrialUnlocked) {
+                                    Color(0xFF22C55E).copy(alpha = 0.22f)
+                                } else {
+                                    goldColor.copy(alpha = 0.22f)
+                                },
+                                border = BorderStroke(
+                                    0.8.dp,
+                                    if (isTrialUnlocked) Color(0xFF4ADE80).copy(alpha = 0.55f) else goldColor.copy(alpha = 0.65f)
+                                )
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    if (!isTrialUnlocked) {
+                                        Icon(
+                                            imageVector = Icons.Default.WorkspacePremium,
+                                            contentDescription = "PRO",
+                                            tint = goldColor,
+                                            modifier = Modifier.size(10.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                    }
+                                    Text(
+                                        text = if (isTrialUnlocked) "24H PASS" else "PRO",
+                                        color = if (isTrialUnlocked) Color(0xFF4ADE80) else goldColor,
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color(0xFF38BDF8).copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = "FREE",
+                                    color = Color(0xFF7DD3FC),
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
                         }
                         if (pinnedCount > 0) {
                             Spacer(modifier = Modifier.width(6.dp))
@@ -472,10 +740,16 @@ private fun WidgetGalleryCard(
             Button(
                 onClick = onAddToHome,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (style == WidgetStyleId.MINIMAL_LIGHT) Color(0xFF38BDF8) else accent,
-                    contentColor = if (style.isDarkPlayIcon || style == WidgetStyleId.MINIMAL_LIGHT || style == WidgetStyleId.VINYL_TURNTABLE || style == WidgetStyleId.SQUARE_MINI) {
-                        Color.Black
-                    } else Color.White
+                    containerColor = when {
+                        isLocked -> goldColor
+                        style == WidgetStyleId.MINIMAL_LIGHT -> Color(0xFF38BDF8)
+                        else -> accent
+                    },
+                    contentColor = when {
+                        isLocked -> Color(0xFF1F1606)
+                        style.isDarkPlayIcon || style == WidgetStyleId.MINIMAL_LIGHT || style == WidgetStyleId.VINYL_TURNTABLE || style == WidgetStyleId.SQUARE_MINI || style == WidgetStyleId.ROYAL_RUBY_VINYL -> Color.Black
+                        else -> Color.White
+                    }
                 ),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier
@@ -484,13 +758,17 @@ private fun WidgetGalleryCard(
                     .testTag("btn_add_widget_${style.id}")
             ) {
                 Icon(
-                    imageVector = Icons.Default.AddToHomeScreen,
+                    imageVector = if (isLocked) Icons.Default.LockOpen else Icons.Default.AddToHomeScreen,
                     contentDescription = null,
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (pinnedCount > 0) "Add Another to Home Screen" else "Add to Home Screen",
+                    text = when {
+                        isLocked -> "Unlock PRO Widget (Ad or PRO)"
+                        pinnedCount > 0 -> "Add Another to Home Screen"
+                        else -> "Add to Home Screen"
+                    },
                     fontSize = 13.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
@@ -524,46 +802,60 @@ private fun WidgetLivePreview(
     when (style) {
         WidgetStyleId.CLASSIC_PILL,
         WidgetStyleId.MINIMAL_LIGHT,
-        WidgetStyleId.WAVEFORM_STRIP -> {
+        WidgetStyleId.WAVEFORM_STRIP,
+        WidgetStyleId.AURORA_GLASS_BAR -> {
             val bgBrush = when (style) {
                 WidgetStyleId.MINIMAL_LIGHT -> Brush.linearGradient(listOf(Color(0xFFF8FAFC), Color(0xFFF1F5F9)))
                 WidgetStyleId.WAVEFORM_STRIP -> Brush.horizontalGradient(listOf(Color(0xFF071A14), Color(0xFF0A0F14)))
+                WidgetStyleId.AURORA_GLASS_BAR -> Brush.horizontalGradient(listOf(Color(0xFF081D24), Color(0xFF0D2238), Color(0xFF1B1436)))
                 else -> Brush.linearGradient(listOf(Color(0xFF151924), Color(0xFF0C0E15)))
             }
             val borderColor = when (style) {
                 WidgetStyleId.MINIMAL_LIGHT -> Color(0x330F172A)
                 WidgetStyleId.WAVEFORM_STRIP -> Color(0x8010B981)
+                WidgetStyleId.AURORA_GLASS_BAR -> Color(0x882DD4BF)
                 else -> Color.White.copy(alpha = 0.18f)
             }
             val titleColor = if (style.isLightTheme) Color(0xFF0F172A) else Color.White
             val subColor = when (style) {
                 WidgetStyleId.MINIMAL_LIGHT -> Color(0xFF475569)
                 WidgetStyleId.WAVEFORM_STRIP -> Color(0xFFA7F3D0)
+                WidgetStyleId.AURORA_GLASS_BAR -> Color(0xFF99F6E4)
                 else -> Color(0xFF94A3B8)
             }
             val playBg = when (style) {
                 WidgetStyleId.MINIMAL_LIGHT -> Color(0xFF0F172A)
                 WidgetStyleId.WAVEFORM_STRIP -> Color(0xFF22C55E)
+                WidgetStyleId.AURORA_GLASS_BAR -> Color(0xFF2DD4BF)
                 else -> Color(0xFF00A3FF)
             }
             val playFg = if (style == WidgetStyleId.MINIMAL_LIGHT) Color.White else Color(0xFF09090B)
+            val cornerShape = RoundedCornerShape(if (style == WidgetStyleId.AURORA_GLASS_BAR) 26.dp else 20.dp)
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
+                    .clip(cornerShape)
                     .background(bgBrush)
-                    .border(1.dp, borderColor, RoundedCornerShape(20.dp))
+                    .border(1.dp, borderColor, cornerShape)
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 PreviewAlbumArt(track = track, sizeDp = 46, isCircle = false)
                 Spacer(modifier = Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    if (style == WidgetStyleId.CLASSIC_PILL || style == WidgetStyleId.WAVEFORM_STRIP) {
+                    if (style == WidgetStyleId.CLASSIC_PILL || style == WidgetStyleId.WAVEFORM_STRIP || style == WidgetStyleId.AURORA_GLASS_BAR) {
                         Text(
-                            text = if (style == WidgetStyleId.WAVEFORM_STRIP) "STUDIO EQ" else "MUSIC PLAYER",
-                            color = if (style == WidgetStyleId.WAVEFORM_STRIP) Color(0xFF34D399) else Color(0xFF38BDF8),
+                            text = when (style) {
+                                WidgetStyleId.WAVEFORM_STRIP -> "STUDIO EQ"
+                                WidgetStyleId.AURORA_GLASS_BAR -> "AURORA PRO"
+                                else -> "MUSIC PLAYER"
+                            },
+                            color = when (style) {
+                                WidgetStyleId.WAVEFORM_STRIP -> Color(0xFF34D399)
+                                WidgetStyleId.AURORA_GLASS_BAR -> Color(0xFF5EEAD4)
+                                else -> Color(0xFF38BDF8)
+                            },
                             fontSize = 8.5.sp,
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = 1.sp
@@ -584,6 +876,11 @@ private fun WidgetLivePreview(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+                if (style.hasLyricsBtn) {
+                    IconButton(onClick = onOpenLyrics, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Default.Subtitles, contentDescription = "Lyrics", tint = accent, modifier = Modifier.size(18.dp))
+                    }
                 }
                 if (style.hasEqualizerBtn) {
                     IconButton(onClick = onOpenEqualizer, modifier = Modifier.size(34.dp)) {
@@ -614,13 +911,25 @@ private fun WidgetLivePreview(
             }
         }
 
-        WidgetStyleId.VINYL_TURNTABLE -> {
+        WidgetStyleId.VINYL_TURNTABLE,
+        WidgetStyleId.ROYAL_RUBY_VINYL -> {
+            val isRuby = style == WidgetStyleId.ROYAL_RUBY_VINYL
+            val bgBrush = if (isRuby) {
+                Brush.linearGradient(listOf(Color(0xFF2E0D19), Color(0xFF1B0912), Color(0xFF0D050A)))
+            } else {
+                Brush.linearGradient(listOf(Color(0xFF191722), Color(0xFF0A0A0F)))
+            }
+            val outerBorder = if (isRuby) Color(0x88FB7185) else Color.White.copy(alpha = 0.22f)
+            val discBg = if (isRuby) Color(0xFF240A13) else Color(0xFF121214)
+            val discBorder = if (isRuby) Color(0x88FB7185) else Color.White.copy(alpha = 0.24f)
+            val subColor = if (isRuby) Color(0xFFFDA4AF) else Color(0xFF94A3B8)
+
             Column(
                 modifier = Modifier
                     .width(178.dp)
                     .clip(RoundedCornerShape(24.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xFF191722), Color(0xFF0A0A0F))))
-                    .border(1.2.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(24.dp))
+                    .background(bgBrush)
+                    .border(1.2.dp, outerBorder, RoundedCornerShape(24.dp))
                     .padding(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
@@ -628,8 +937,8 @@ private fun WidgetLivePreview(
                     modifier = Modifier
                         .size(76.dp)
                         .clip(CircleShape)
-                        .background(Color(0xFF121214))
-                        .border(2.dp, Color.White.copy(alpha = 0.24f), CircleShape)
+                        .background(discBg)
+                        .border(2.dp, discBorder, CircleShape)
                         .padding(10.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -646,7 +955,7 @@ private fun WidgetLivePreview(
                 )
                 Text(
                     text = songArtist,
-                    color = Color(0xFF94A3B8),
+                    color = subColor,
                     fontSize = 10.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -754,13 +1063,17 @@ private fun WidgetLivePreview(
             }
         }
 
-        // 4x2 Full Cards: GLASS_DECK, NEON_CYAN, GOLD_LUXE, SUNSET_CARD, AMOLED_BLACK
+        // 4x2 Full Cards: GLASS_DECK, NEON_CYAN, GOLD_LUXE, SUNSET_CARD, AMOLED_BLACK,
+        // TITANIUM_PRO_DECK, CRYSTAL_LYRIC_CARD, STUDIO_PRO_MASTER
         else -> {
             val bgBrush = when (style) {
                 WidgetStyleId.GLASS_DECK -> Brush.linearGradient(listOf(Color(0xFF241A47), Color(0xFF171B36), Color(0xFF0B1224)))
                 WidgetStyleId.NEON_CYAN -> Brush.linearGradient(listOf(Color(0xFF061724), Color(0xFF040B14)))
                 WidgetStyleId.GOLD_LUXE -> Brush.linearGradient(listOf(Color(0xFF1E180B), Color(0xFF120F0A), Color(0xFF090806)))
                 WidgetStyleId.SUNSET_CARD -> Brush.linearGradient(listOf(Color(0xFF581C3E), Color(0xFF3E183A), Color(0xFF1D1128)))
+                WidgetStyleId.TITANIUM_PRO_DECK -> Brush.linearGradient(listOf(Color(0xFF141E30), Color(0xFF0E1523), Color(0xFF080B12)))
+                WidgetStyleId.CRYSTAL_LYRIC_CARD -> Brush.linearGradient(listOf(Color(0xFF24143C), Color(0xFF17112B), Color(0xFF0B0A18)))
+                WidgetStyleId.STUDIO_PRO_MASTER -> Brush.linearGradient(listOf(Color(0xFF1E1812), Color(0xFF14110E), Color(0xFF090807)))
                 else -> Brush.linearGradient(listOf(Color.Black, Color(0xFF050507)))
             }
             val badgeText = when (style) {
@@ -768,14 +1081,21 @@ private fun WidgetLivePreview(
                 WidgetStyleId.NEON_CYAN -> "NEON STUDIO • HI-FI"
                 WidgetStyleId.GOLD_LUXE -> "24K GOLD LUXE"
                 WidgetStyleId.SUNSET_CARD -> "SUNSET VIBES"
+                WidgetStyleId.TITANIUM_PRO_DECK -> "TITANIUM PRO • HI-RES"
+                WidgetStyleId.CRYSTAL_LYRIC_CARD -> "CRYSTAL LYRIC PRO"
+                WidgetStyleId.STUDIO_PRO_MASTER -> "MASTER CONSOLE PRO"
                 else -> "AMOLED OLED"
             }
             val playBg = when (style) {
                 WidgetStyleId.GOLD_LUXE -> Color(0xFFF59E0B)
                 WidgetStyleId.NEON_CYAN -> Color(0xFF06B6D4)
                 WidgetStyleId.AMOLED_BLACK -> Color(0xFF22C55E)
+                WidgetStyleId.TITANIUM_PRO_DECK -> Color(0xFF38BDF8)
+                WidgetStyleId.CRYSTAL_LYRIC_CARD -> Color(0xFFC084FC)
+                WidgetStyleId.STUDIO_PRO_MASTER -> Color(0xFFFBBF24)
                 else -> Color.White
             }
+            val lyricsBtnTint = if (style == WidgetStyleId.SUNSET_CARD) Color(0xFFFDA4AF) else accent
 
             Column(
                 modifier = Modifier
@@ -816,23 +1136,23 @@ private fun WidgetLivePreview(
                         )
                     }
                     if (style.hasFavorite) {
-                        IconButton(onClick = onToggleFavorite, modifier = Modifier.size(36.dp)) {
+                        IconButton(onClick = onToggleFavorite, modifier = Modifier.size(34.dp)) {
                             Icon(
                                 imageVector = if (isFav) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                                 contentDescription = "Favorite",
                                 tint = if (isFav) Color(0xFFF43F5E) else Color(0xFFCBD5E1),
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                     }
-                    if (style.hasEqualizerBtn) {
-                        IconButton(onClick = onOpenEqualizer, modifier = Modifier.size(36.dp)) {
-                            Icon(Icons.Default.Tune, contentDescription = "Equalizer", tint = accent, modifier = Modifier.size(20.dp))
+                    if (style.hasLyricsBtn) {
+                        IconButton(onClick = onOpenLyrics, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Default.Subtitles, contentDescription = "Lyrics", tint = lyricsBtnTint, modifier = Modifier.size(19.dp))
                         }
                     }
-                    if (style.hasLyricsBtn) {
-                        IconButton(onClick = onOpenLyrics, modifier = Modifier.size(36.dp)) {
-                            Icon(Icons.Default.Subtitles, contentDescription = "Lyrics", tint = Color(0xFFFDA4AF), modifier = Modifier.size(20.dp))
+                    if (style.hasEqualizerBtn) {
+                        IconButton(onClick = onOpenEqualizer, modifier = Modifier.size(34.dp)) {
+                            Icon(Icons.Default.Tune, contentDescription = "Equalizer", tint = accent, modifier = Modifier.size(19.dp))
                         }
                     }
                 }

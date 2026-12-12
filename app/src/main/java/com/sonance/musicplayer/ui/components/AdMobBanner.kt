@@ -180,8 +180,14 @@ object PersistentBannerManager {
         isOnline: Boolean
     ) {
         val activity = context.findActivity()
-        val hostContext: Context = activity ?: context.applicationContext
-        val activityHash = activity?.let { System.identityHashCode(it) } ?: 0
+        val hostActivity = host.context.findActivity()
+        // Never reparent the MainActivity-bound singleton AdView into a separate Dialog/ModalBottomSheet window
+        if (hostActivity == null && activity != null && cachedActivityHash != 0) {
+            return
+        }
+        val effectiveActivity = hostActivity ?: activity
+        val hostContext: Context = effectiveActivity ?: context.applicationContext
+        val activityHash = effectiveActivity?.let { System.identityHashCode(it) } ?: 0
 
         if (cachedAdView != null && (cachedUnitId != unitId || (activityHash != 0 && cachedActivityHash != activityHash))) {
             destroyCachedAdView()
@@ -230,16 +236,20 @@ object PersistentBannerManager {
 
         val currentParent = adView.parent as? ViewGroup
         if (currentParent !== host) {
-            currentParent?.removeView(adView)
-            host.removeAllViews()
-            host.addView(
-                adView,
-                FrameLayout.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    Gravity.CENTER
+            try {
+                currentParent?.removeView(adView)
+                host.removeAllViews()
+                host.addView(
+                    adView,
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        Gravity.CENTER
+                    )
                 )
-            )
+            } catch (t: Throwable) {
+                Log.w(TAG, "Safe catch attaching persistent AdView to host: ${t.message}")
+            }
         }
 
         ensureLoadedIfNeeded(
@@ -251,8 +261,10 @@ object PersistentBannerManager {
 
     fun detachHost(host: FrameLayout) {
         try {
-            // Only detach from the closing container; keep cachedAdView alive and loaded
-            host.removeAllViews()
+            val adView = cachedAdView
+            if (adView != null && adView.parent === host) {
+                host.removeView(adView)
+            }
         } catch (_: Throwable) {}
     }
 

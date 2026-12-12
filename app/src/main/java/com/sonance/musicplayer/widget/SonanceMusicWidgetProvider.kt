@@ -48,7 +48,8 @@ enum class WidgetStyleId(
     val hasShuffleRepeat: Boolean = false,
     val hasEqualizerBtn: Boolean = false,
     val hasLyricsBtn: Boolean = false,
-    val accentHex: Long
+    val accentHex: Long,
+    val isProOnly: Boolean = false
 ) {
     CLASSIC_PILL(
         id = "classic_pill",
@@ -187,6 +188,86 @@ enum class WidgetStyleId(
         hasFavorite = true,
         hasShuffleRepeat = true,
         accentHex = 0xFF22C55E
+    ),
+    TITANIUM_PRO_DECK(
+        id = "titanium_pro_deck",
+        title = "Titanium Pro Deck",
+        gridSize = "4×2",
+        description = "Brushed obsidian-sapphire flagship deck with EQ shortcut & progress",
+        layoutRes = R.layout.widget_titanium_pro_deck,
+        providerClass = WidgetTitaniumProProvider::class.java,
+        isLightTheme = false,
+        isDarkPlayIcon = true,
+        isCircularArt = false,
+        hasProgressBar = true,
+        hasFavorite = true,
+        hasShuffleRepeat = true,
+        hasEqualizerBtn = true,
+        accentHex = 0xFF38BDF8,
+        isProOnly = true
+    ),
+    AURORA_GLASS_BAR(
+        id = "aurora_glass_bar",
+        title = "Aurora Glass Capsule",
+        gridSize = "4×1",
+        description = "Iridescent northern-lights glass bar with Lyrics & EQ shortcuts",
+        layoutRes = R.layout.widget_aurora_glass_bar,
+        providerClass = WidgetAuroraGlassProvider::class.java,
+        isLightTheme = false,
+        isDarkPlayIcon = true,
+        isCircularArt = false,
+        hasEqualizerBtn = true,
+        hasLyricsBtn = true,
+        accentHex = 0xFF2DD4BF,
+        isProOnly = true
+    ),
+    CRYSTAL_LYRIC_CARD(
+        id = "crystal_lyric_card",
+        title = "Crystal Lyric Studio",
+        gridSize = "4×2",
+        description = "Frosted amethyst card with direct Lyrics launcher & full transport",
+        layoutRes = R.layout.widget_crystal_lyric_card,
+        providerClass = WidgetCrystalLyricProvider::class.java,
+        isLightTheme = false,
+        isDarkPlayIcon = true,
+        isCircularArt = false,
+        hasProgressBar = true,
+        hasFavorite = true,
+        hasShuffleRepeat = true,
+        hasLyricsBtn = true,
+        accentHex = 0xFFC084FC,
+        isProOnly = true
+    ),
+    ROYAL_RUBY_VINYL(
+        id = "royal_ruby_vinyl",
+        title = "Royal Ruby Vinyl",
+        gridSize = "2×2",
+        description = "Velvet crimson studio turntable with circular art & ruby rim",
+        layoutRes = R.layout.widget_royal_ruby_vinyl,
+        providerClass = WidgetRoyalRubyProvider::class.java,
+        isLightTheme = false,
+        isDarkPlayIcon = true,
+        isCircularArt = true,
+        accentHex = 0xFFFB7185,
+        isProOnly = true
+    ),
+    STUDIO_PRO_MASTER(
+        id = "studio_pro_master",
+        title = "Studio Master Console",
+        gridSize = "4×2",
+        description = "Champagne-bronze console with EQ, Lyrics, Favorite & full controls",
+        layoutRes = R.layout.widget_studio_pro_master,
+        providerClass = WidgetStudioMasterProvider::class.java,
+        isLightTheme = false,
+        isDarkPlayIcon = true,
+        isCircularArt = false,
+        hasProgressBar = true,
+        hasFavorite = true,
+        hasShuffleRepeat = true,
+        hasEqualizerBtn = true,
+        hasLyricsBtn = true,
+        accentHex = 0xFFFBBF24,
+        isProOnly = true
     )
 }
 
@@ -637,7 +718,12 @@ class SonanceMusicWidgetProvider : AppWidgetProvider() {
                 )
             }
             if (style.hasLyricsBtn) {
-                views.setInt(R.id.widget_btn_lyrics, "setColorFilter", Color.parseColor("#FFFDA4AF"))
+                val lyricsTint = if (style == WidgetStyleId.SUNSET_CARD) {
+                    Color.parseColor("#FFFDA4AF")
+                } else {
+                    accentColorInt
+                }
+                views.setInt(R.id.widget_btn_lyrics, "setColorFilter", lyricsTint)
                 views.setOnClickPendingIntent(
                     R.id.widget_btn_lyrics,
                     buildActivityPendingIntent(context, 200 + style.ordinal * 10 + 2, SECTION_LYRICS)

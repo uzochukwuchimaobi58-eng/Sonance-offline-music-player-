@@ -7,6 +7,7 @@ import com.sonance.musicplayer.model.PlayerTheme
 import com.sonance.musicplayer.model.UserSubscription
 import com.sonance.musicplayer.ui.components.RewardedAdController
 import com.sonance.musicplayer.ui.components.RewardedAdLoadGate
+import com.sonance.musicplayer.widget.WidgetStyleId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -136,5 +137,34 @@ class MonetizationAndAdPolicyTest {
         )
         assertTrue(TimedUnlockPassPolicy.activePlayerThemeIds(entries, after24h).isEmpty())
         assertEquals(0L, TimedUnlockPassPolicy.activeKaraokeExpiry(entries, after24h))
+    }
+
+    @Test
+    fun widgetCatalogAndTimedPass_hasTenFreeAndFiveProWidgets() {
+        val allWidgets = WidgetStyleId.entries
+        assertEquals(15, allWidgets.size)
+        assertEquals(10, allWidgets.count { !it.isProOnly })
+        assertEquals(5, allWidgets.count { it.isProOnly })
+        assertEquals(15, allWidgets.map { it.id }.distinct().size)
+        assertEquals(15, allWidgets.map { it.providerClass }.distinct().size)
+
+        val t0 = 2_000_000_000L
+        val proWidget = allWidgets.first { it.isProOnly }
+        val entries = TimedUnlockPassPolicy.grantPass(
+            emptyMap(),
+            TimedUnlockPassPolicy.widgetKey(proWidget.id),
+            t0
+        )
+
+        assertTrue(
+            TimedUnlockPassPolicy.activeWidgetIds(entries, t0 + 1_000L)
+                .contains(proWidget.id)
+        )
+        assertTrue(
+            TimedUnlockPassPolicy.activeWidgetIds(
+                entries,
+                t0 + TimedUnlockPassPolicy.PASS_DURATION_MS + 1_000L
+            ).isEmpty()
+        )
     }
 }

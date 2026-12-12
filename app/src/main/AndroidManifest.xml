@@ -267,6 +267,71 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_amoled_black_info" />
         </receiver>
+
+        <!-- PRO Widget 11: Titanium Pro Deck (4x2) -->
+        <receiver
+            android:name=".widget.WidgetTitaniumProProvider"
+            android:exported="true"
+            android:label="@string/widget_label_titanium_pro">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_titanium_pro_info" />
+        </receiver>
+
+        <!-- PRO Widget 12: Aurora Glass Capsule (4x1) -->
+        <receiver
+            android:name=".widget.WidgetAuroraGlassProvider"
+            android:exported="true"
+            android:label="@string/widget_label_aurora_glass">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_aurora_glass_info" />
+        </receiver>
+
+        <!-- PRO Widget 13: Crystal Lyric Studio (4x2) -->
+        <receiver
+            android:name=".widget.WidgetCrystalLyricProvider"
+            android:exported="true"
+            android:label="@string/widget_label_crystal_lyric">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_crystal_lyric_info" />
+        </receiver>
+
+        <!-- PRO Widget 14: Royal Ruby Vinyl (2x2) -->
+        <receiver
+            android:name=".widget.WidgetRoyalRubyProvider"
+            android:exported="true"
+            android:label="@string/widget_label_royal_ruby">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_royal_ruby_info" />
+        </receiver>
+
+        <!-- PRO Widget 15: Studio Master Console (4x2) -->
+        <receiver
+            android:name=".widget.WidgetStudioMasterProvider"
+            android:exported="true"
+            android:label="@string/widget_label_studio_master">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_studio_master_info" />
+        </receiver>
     </application>
 
 </manifest>

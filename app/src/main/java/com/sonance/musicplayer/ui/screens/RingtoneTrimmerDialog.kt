@@ -827,12 +827,7 @@ fun RingtoneTrimmerDialog(
                 }
                 }
 
-                AdMobBanner(
-                    isPro = isPro,
-                    admobEnabled = admobEnabled,
-                    onOpenProUpgrade = onOpenProUpgrade,
-                    theme = theme
-                )
+                Spacer(modifier = Modifier.height(10.dp))
             }
         }
     }

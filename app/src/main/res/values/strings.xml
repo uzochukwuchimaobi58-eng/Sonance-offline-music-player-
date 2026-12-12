@@ -21,6 +21,16 @@
     <string name="widget_desc_sunset">Warm coral gradient card with favorite heart and Lyrics shortcut</string>
     <string name="widget_label_amoled">Music • AMOLED Black (4×2)</string>
     <string name="widget_desc_amoled">True black battery-saving OLED player with full controls</string>
+    <string name="widget_label_titanium_pro">Music • Titanium Pro (4×2) ★ PRO</string>
+    <string name="widget_desc_titanium_pro">Precision brushed obsidian-sapphire PRO deck with EQ shortcut and progress</string>
+    <string name="widget_label_aurora_glass">Music • Aurora Capsule (4×1) ★ PRO</string>
+    <string name="widget_desc_aurora_glass">Iridescent aurora glass bar with quick Lyrics and Equalizer access</string>
+    <string name="widget_label_crystal_lyric">Music • Crystal Lyric (4×2) ★ PRO</string>
+    <string name="widget_desc_crystal_lyric">Frosted amethyst studio deck with direct Lyrics and full transport</string>
+    <string name="widget_label_royal_ruby">Music • Royal Ruby Vinyl (2×2) ★ PRO</string>
+    <string name="widget_desc_royal_ruby">Velvet crimson vinyl turntable frame with circular album artwork</string>
+    <string name="widget_label_studio_master">Music • Master Console (4×2) ★ PRO</string>
+    <string name="widget_desc_studio_master">Champagne-bronze studio console with EQ, Lyrics, Favorite and full controls</string>
     <string name="google_app_id">1:4528506733:android:sonancemusicplayer</string>
     <string name="gcm_defaultSenderId">4528506733</string>
     <string name="default_web_client_id">4528506733-318e2.apps.googleusercontent.com</string>

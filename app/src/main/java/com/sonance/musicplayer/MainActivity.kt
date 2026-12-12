@@ -114,6 +114,7 @@ class MainActivity : ComponentActivity() {
             val playerTheme by repository.playerThemeFlow.collectAsState()
             val unlockedThemeIds by repository.unlockedThemeIdsFlow.collectAsState()
             val unlockedPlayerThemeIds by repository.unlockedPlayerThemeIdsFlow.collectAsState()
+            val unlockedWidgetIds by repository.unlockedWidgetIdsFlow.collectAsState()
             val karaokePassExpiryMs by repository.karaokePassExpiryMsFlow.collectAsState()
             val customWallpaperUri by repository.customWallpaperUriFlow.collectAsState()
             val eqSettings by repository.equalizerFlow.collectAsState()
@@ -198,24 +199,27 @@ class MainActivity : ComponentActivity() {
             }
 
             fun navigateTo(newView: ActiveView, newPlaylistId: String? = null) {
-                if (activeView != newView || activePlaylistId != newPlaylistId) {
+                if (activeView != newView || activePlaylistId != newPlaylistId || searchQuery.isNotEmpty()) {
                     val isLibraryOrHomeOrVideo = newView == ActiveView.HOME ||
                         newView == ActiveView.LIBRARY ||
                         newView == ActiveView.VIDEOS
                     enterMusicSectionWithOnceRewarded(isMusicLibraryOrHome = isLibraryOrHomeOrVideo) {
-                        viewBackStack.add(activeView)
-                        playlistIdBackStack.add(activePlaylistId)
-                        activeView = newView
-                        activePlaylistId = newPlaylistId
-                        currentSortBy = when (newView) {
-                            ActiveView.MOST_PLAY -> "plays"
-                            ActiveView.RECENT_PLAY -> "recent"
-                            ActiveView.RECENT_ADD -> "date_added"
-                            else -> "title"
-                        }
-                        if (newView == ActiveView.RECENT_ADD || newView == ActiveView.LIBRARY) {
-                            scope.launch(Dispatchers.IO) {
-                                repository.scanMediaStore(force = true)
+                        searchQuery = ""
+                        if (activeView != newView || activePlaylistId != newPlaylistId) {
+                            viewBackStack.add(activeView)
+                            playlistIdBackStack.add(activePlaylistId)
+                            activeView = newView
+                            activePlaylistId = newPlaylistId
+                            currentSortBy = when (newView) {
+                                ActiveView.MOST_PLAY -> "plays"
+                                ActiveView.RECENT_PLAY -> "recent"
+                                ActiveView.RECENT_ADD -> "date_added"
+                                else -> "title"
+                            }
+                            if (newView == ActiveView.RECENT_ADD || newView == ActiveView.LIBRARY) {
+                                scope.launch(Dispatchers.IO) {
+                                    repository.scanMediaStore(force = true)
+                                }
                             }
                         }
                     }
@@ -706,8 +710,8 @@ class MainActivity : ComponentActivity() {
 
                 // Validated device music tracks
                 val musicOnlyTracks: List<Track> = remember(tracks) {
-                    val filtered = tracks.filter { MusicFilter.isMusicTrack(it) }
-                    if (filtered.isEmpty() && tracks.isNotEmpty()) tracks else filtered
+                    val filtered = tracks.filter { MusicFilter.isMusicTrack(it) }.distinctBy { it.id }
+                    if (filtered.isEmpty() && tracks.isNotEmpty()) tracks.distinctBy { it.id } else filtered
                 }
 
                 val recentTrackIds by playbackManager.store.recentFlow.collectAsState()
@@ -926,18 +930,6 @@ class MainActivity : ComponentActivity() {
                                 }
                             },
                             bottomBar = {
-                                val hasModalAdOverlay = isFullPlayerOpen ||
-                                    isQueueOpen ||
-                                    isEqualizerOpen ||
-                                    trimmingTrack != null ||
-                                    isKaraokeStudioOpen ||
-                                    isMusicBassOpen ||
-                                    isSleepTimerOpen ||
-                                    isThemePickerOpen ||
-                                    isPlayerThemePickerOpen ||
-                                    isSettingsOpen ||
-                                    isWidgetsOpen ||
-                                    isProUpgradeOpen
                                 if (activeView == ActiveView.VIDEOS) {
                                     if (!isVideoFullscreen) {
                                         Column(
@@ -980,15 +972,13 @@ class MainActivity : ComponentActivity() {
                                                 onOpenMore = { isVideoMoreSheetOpen = true }
                                             )
 
-                                            // AdMob Banner at bottom (Image 2 style)
-                                            if (!hasModalAdOverlay) {
-                                                AdMobBanner(
-                                                    isPro = isProEffective,
-                                                    admobEnabled = remoteSettings.admobEnabled,
-                                                    onOpenProUpgrade = { isProUpgradeOpen = true },
-                                                    theme = theme
-                                                )
-                                            }
+                                            // Single persistent AdMob Banner anchored to MainActivity
+                                            AdMobBanner(
+                                                isPro = isProEffective,
+                                                admobEnabled = remoteSettings.admobEnabled,
+                                                onOpenProUpgrade = { isProUpgradeOpen = true },
+                                                theme = theme
+                                            )
                                         }
                                     }
                                 } else {
@@ -1018,15 +1008,13 @@ class MainActivity : ComponentActivity() {
                                             )
                                         }
 
-                                        // AdMob Banner (positioned under the playing music bar at area 2)
-                                        if (!hasModalAdOverlay) {
-                                            AdMobBanner(
-                                                isPro = isProEffective,
-                                                admobEnabled = remoteSettings.admobEnabled,
-                                                onOpenProUpgrade = { isProUpgradeOpen = true },
-                                                theme = theme
-                                            )
-                                        }
+                                        // Single persistent AdMob Banner anchored to MainActivity
+                                        AdMobBanner(
+                                            isPro = isProEffective,
+                                            admobEnabled = remoteSettings.admobEnabled,
+                                            onOpenProUpgrade = { isProUpgradeOpen = true },
+                                            theme = theme
+                                        )
                                     }
                                 }
                             },
@@ -1095,9 +1083,7 @@ class MainActivity : ComponentActivity() {
                                             playbackManager.playTrack(tr, list)
                                         } else {
                                             RewardedAdController.markMusicPlayed(applicationContext)
-                                            repository.recordRecentPlay(tr.id, tr.title, tr.artist)
                                             playbackManager.store.addRecent(tr.id)
-                                            playbackManager.statsTracker.onTrackStarted(tr.id)
                                             val idx = list.indexOfFirst { it.id == tr.id }.coerceAtLeast(0)
                                             playbackManager.setQueue(list, idx)
                                             isFullPlayerOpen = true
@@ -1159,9 +1145,7 @@ class MainActivity : ComponentActivity() {
                                             playbackManager.playTrack(track, list)
                                         } else {
                                             RewardedAdController.markMusicPlayed(applicationContext)
-                                            repository.recordRecentPlay(track.id, track.title, track.artist)
                                             playbackManager.store.addRecent(track.id)
-                                            playbackManager.statsTracker.onTrackStarted(track.id)
                                             if (currentTrack?.id == track.id) {
                                                 // Tapping currently playing music brings up the full player interface directly
                                                 isFullPlayerOpen = true
@@ -1574,7 +1558,7 @@ class MainActivity : ComponentActivity() {
                     admobEnabled = remoteSettings.admobEnabled
                 )
 
-                // Home Screen Widgets Gallery (10 Working Widgets)
+                // Home Screen Widgets Gallery (10 Free + 5 PRO Widgets)
                 WidgetsDialog(
                     isOpen = isWidgetsOpen,
                     onClose = { isWidgetsOpen = false },
@@ -1596,7 +1580,11 @@ class MainActivity : ComponentActivity() {
                     customWallpaperUri = customWallpaperUri,
                     isPro = isProEffective,
                     admobEnabled = remoteSettings.admobEnabled,
-                    onOpenProUpgrade = { isProUpgradeOpen = true }
+                    onOpenProUpgrade = { isProUpgradeOpen = true },
+                    unlockedWidgetIds = unlockedWidgetIds,
+                    onUnlockWidgetByAd = { style -> repository.unlockWidgetByAd(style.id) },
+                    rewardedAdUnitId = remoteSettings.admobRewardedUnitId,
+                    monthlyPriceLabel = remoteSettings.proMonthlyPrice.ifBlank { "$0.65" }
                 )
 
                 // Create Playlist Dialog

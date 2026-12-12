@@ -323,13 +323,7 @@ fun FullPlayerSheet(
                         )
                     }
 
-                    AdMobBanner(
-                        isPro = isPro,
-                        admobEnabled = admobEnabled,
-                        onOpenProUpgrade = { onOpenProUpgrade?.invoke() },
-                        theme = theme,
-                        modifier = Modifier.navigationBarsPadding()
-                    )
+                    Spacer(modifier = Modifier.navigationBarsPadding().height(8.dp))
                 }
 
                 OnboardingSpotlightOverlay(

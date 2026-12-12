@@ -695,12 +695,7 @@ fun MusicBassDialog(
                 }
             }
 
-            AdMobBanner(
-                isPro = isPro,
-                admobEnabled = admobEnabled,
-                onOpenProUpgrade = onOpenProUpgrade,
-                theme = theme
-            )
+            Spacer(modifier = Modifier.height(8.dp))
             }
         }
     }

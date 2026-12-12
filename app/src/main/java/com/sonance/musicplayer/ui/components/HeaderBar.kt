@@ -47,9 +47,21 @@ fun HeaderBar(
     onToggleRepeat: (() -> Unit)? = null,
     theme: ThemeConfig
 ) {
-    var isSearchActive by remember { mutableStateOf(false) }
+    var isSearchActive by remember { mutableStateOf(searchQuery.isNotEmpty()) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     val goldColor = Color(0xFFFFD700)
+
+    LaunchedEffect(searchQuery) {
+        if (searchQuery.isNotEmpty() && !isSearchActive) {
+            isSearchActive = true
+        }
+    }
+
+    LaunchedEffect(title, isHome) {
+        if (searchQuery.isEmpty()) {
+            isSearchActive = false
+        }
+    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -67,10 +79,76 @@ fun HeaderBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
+            if (isSearchActive) {
+                IconButton(
+                    onClick = {
+                        onSearchChange("")
+                        isSearchActive = false
+                    },
+                    modifier = Modifier.testTag("btn_search_back")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Close search",
+                        tint = theme.textPrimary
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 4.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(theme.bgCanvas.copy(alpha = 0.85f))
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    BasicTextField(
+                        value = searchQuery,
+                        onValueChange = onSearchChange,
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            color = theme.textPrimary,
+                            fontSize = 14.sp
+                        ),
+                        cursorBrush = SolidColor(theme.accentColor),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("search_tracks_input"),
+                        decorationBox = { innerTextField ->
+                            if (searchQuery.isEmpty()) {
+                                Text(
+                                    "Search songs, artists...",
+                                    color = theme.textSecondary.copy(alpha = 0.6f),
+                                    fontSize = 13.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            innerTextField()
+                        }
+                    )
+
+                    if (searchQuery.isNotEmpty()) {
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Clear search",
+                            tint = theme.textSecondary,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clickable {
+                                    onSearchChange("")
+                                }
+                                .testTag("btn_clear_search")
+                        )
+                    }
+                }
+            } else {
             // Left side: Menu / Back + Title (+ PRO Badge only on Home)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f, fill = !isSearchActive)
+                modifier = Modifier.weight(1f)
             ) {
                 if (isHome) {
                     IconButton(
@@ -133,77 +211,16 @@ fun HeaderBar(
                     }
                 }
 
-                if (!isSearchActive) {
-                    Text(
-                        text = title,
-                        color = theme.textPrimary,
-                        fontSize = if (isCompactWidth) 16.5.sp else 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                }
+                Text(
+                    text = title,
+                    color = theme.textPrimary,
+                    fontSize = if (isCompactWidth) 16.5.sp else 18.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
             }
-
-            // Right side: Search bar (when active)
-            AnimatedVisibility(
-                visible = isSearchActive,
-                enter = fadeIn(),
-                exit = fadeOut()
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(theme.bgCanvas.copy(alpha = 0.85f))
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                        .widthIn(min = 140.dp, max = 260.dp)
-                ) {
-                    BasicTextField(
-                        value = searchQuery,
-                        onValueChange = onSearchChange,
-                        singleLine = true,
-                        textStyle = TextStyle(
-                            color = theme.textPrimary,
-                            fontSize = 14.sp
-                        ),
-                        cursorBrush = SolidColor(theme.accentColor),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("search_tracks_input"),
-                        decorationBox = { innerTextField ->
-                            if (searchQuery.isEmpty()) {
-                                Text(
-                                    "Search songs, artists...",
-                                    color = theme.textSecondary.copy(alpha = 0.6f),
-                                    fontSize = 13.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            innerTextField()
-                        }
-                    )
-
-                    Spacer(modifier = Modifier.width(6.dp))
-
-                    Icon(
-                        imageVector = Icons.Default.Close,
-                        contentDescription = "Clear search",
-                        tint = theme.textSecondary,
-                        modifier = Modifier
-                            .size(18.dp)
-                            .clickable {
-                                if (searchQuery.isNotEmpty()) {
-                                    onSearchChange("")
-                                } else {
-                                    isSearchActive = false
-                                }
-                            }
-                            .testTag("btn_clear_search")
-                    )
-                }
             }
 
             // Action icons on right (Search, 3-dots)

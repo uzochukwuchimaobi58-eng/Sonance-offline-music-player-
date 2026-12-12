@@ -93,7 +93,7 @@ fun QueueBottomSheet(
                         .fillMaxWidth()
                         .heightIn(max = 420.dp)
                 ) {
-                    itemsIndexed(queue) { index, track ->
+                    itemsIndexed(queue, key = { index, t -> "${t.id}_$index" }) { index, track ->
                         val isCurrent = track.id == currentTrackId
 
                         Row(
@@ -162,12 +162,7 @@ fun QueueBottomSheet(
                 }
             }
 
-            AdMobBanner(
-                isPro = isPro,
-                admobEnabled = admobEnabled,
-                onOpenProUpgrade = onOpenProUpgrade,
-                theme = theme
-            )
+            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 }

@@ -57,3 +57,33 @@ class WidgetAmoledBlackProvider : AppWidgetProvider() {
         SonanceMusicWidgetProvider.updateProviderWidgets(context, appWidgetManager, appWidgetIds, WidgetStyleId.AMOLED_BLACK)
     }
 }
+
+class WidgetTitaniumProProvider : AppWidgetProvider() {
+    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        SonanceMusicWidgetProvider.updateProviderWidgets(context, appWidgetManager, appWidgetIds, WidgetStyleId.TITANIUM_PRO_DECK)
+    }
+}
+
+class WidgetAuroraGlassProvider : AppWidgetProvider() {
+    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        SonanceMusicWidgetProvider.updateProviderWidgets(context, appWidgetManager, appWidgetIds, WidgetStyleId.AURORA_GLASS_BAR)
+    }
+}
+
+class WidgetCrystalLyricProvider : AppWidgetProvider() {
+    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        SonanceMusicWidgetProvider.updateProviderWidgets(context, appWidgetManager, appWidgetIds, WidgetStyleId.CRYSTAL_LYRIC_CARD)
+    }
+}
+
+class WidgetRoyalRubyProvider : AppWidgetProvider() {
+    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        SonanceMusicWidgetProvider.updateProviderWidgets(context, appWidgetManager, appWidgetIds, WidgetStyleId.ROYAL_RUBY_VINYL)
+    }
+}
+
+class WidgetStudioMasterProvider : AppWidgetProvider() {
+    override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+        SonanceMusicWidgetProvider.updateProviderWidgets(context, appWidgetManager, appWidgetIds, WidgetStyleId.STUDIO_PRO_MASTER)
+    }
+}

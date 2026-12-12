@@ -131,18 +131,24 @@ fun TrackListScreen(
         selectedFolder = null
     }
 
-    // Folder view logic
-    val folderGroups = remember(tracks) {
-        val map = mutableMapOf<String, MutableList<Track>>()
-        tracks.filter { MusicFilter.isMusicTrack(it) }.forEach { t ->
-            val f = if (t.folder.isNotBlank()) File(t.folder).name.ifEmpty { t.folder } else "Phone Storage"
-            map.getOrPut(f) { mutableListOf() }.add(t)
+    // Folder view logic (computed only when in Folder view to avoid main-thread File allocations during search)
+    val folderGroups = remember(tracks, view) {
+        if (view != ActiveView.FOLDER) emptyMap()
+        else {
+            val map = mutableMapOf<String, MutableList<Track>>()
+            tracks.asSequence()
+                .filter { MusicFilter.isMusicTrack(it) }
+                .distinctBy { it.id }
+                .forEach { t ->
+                    val f = if (t.folder.isNotBlank()) File(t.folder).name.ifEmpty { t.folder } else "Phone Storage"
+                    map.getOrPut(f) { mutableListOf() }.add(t)
+                }
+            map
         }
-        map
     }
 
     val displayTracks = remember(tracks, view, selectedFolder, sortBy) {
-        val filtered = tracks.filter { MusicFilter.isMusicTrack(it) }
+        val filtered = tracks.filter { MusicFilter.isMusicTrack(it) }.distinctBy { it.id }
         val base = if (view == ActiveView.FOLDER && selectedFolder != null) {
             filtered.filter {
                 val f = if (it.folder.isNotBlank()) File(it.folder).name.ifEmpty { it.folder } else "Phone Storage"
@@ -352,7 +358,7 @@ fun TrackListScreen(
                             .fillMaxSize()
                             .padding(horizontal = 14.dp)
                     ) {
-                        items(folderGroups.keys.toList()) { folderName ->
+                        items(folderGroups.keys.toList(), key = { folderName -> folderName }) { folderName ->
                             val count = folderGroups[folderName]?.size ?: 0
                             Row(
                                 modifier = Modifier
@@ -510,7 +516,7 @@ fun TrackListScreen(
                                     .fillMaxSize()
                                     .padding(start = 8.dp, end = if (showAlphabetScroller) 26.dp else 8.dp)
                             ) {
-                                itemsIndexed(finalTracks, key = { _, it -> it.id }) { index, track ->
+                                itemsIndexed(finalTracks, key = { index, it -> "${it.id}_$index" }) { index, track ->
                                     val isCurrent = track.id == currentTrackId
                                     val isSelected = selectedTrackIds.contains(track.id)
 

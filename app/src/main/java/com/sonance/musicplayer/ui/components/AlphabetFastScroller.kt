@@ -104,7 +104,11 @@ fun AlphabetFastScroller(
 
             targetIndex?.let { idx ->
                 scope.launch {
-                    listState.scrollToItem(idx)
+                    if (idx in tracks.indices) {
+                        try {
+                            listState.scrollToItem(idx)
+                        } catch (_: Throwable) {}
+                    }
                 }
             }
         }

@@ -751,13 +751,6 @@ fun SettingsDialog(
 
                     Spacer(modifier = Modifier.height(24.dp))
                 }
-
-                AdMobBanner(
-                    isPro = userSubscription.isPro,
-                    admobEnabled = admobEnabled,
-                    onOpenProUpgrade = onOpenProUpgrade,
-                    theme = theme
-                )
             }
         }
     }

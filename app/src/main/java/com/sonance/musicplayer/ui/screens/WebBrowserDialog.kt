@@ -173,12 +173,7 @@ fun WebBrowserDialog(
                     .weight(1f)
             )
 
-            AdMobBanner(
-                isPro = isPro,
-                admobEnabled = admobEnabled,
-                onOpenProUpgrade = onOpenProUpgrade,
-                theme = theme
-            )
+            Spacer(modifier = Modifier.height(6.dp))
         }
     }
 }

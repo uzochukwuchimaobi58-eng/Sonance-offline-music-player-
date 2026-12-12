@@ -31,6 +31,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -47,6 +48,7 @@ internal object TimedUnlockPassPolicy {
 
     fun wallpaperKey(theme: AppTheme): String = "wallpaper:${theme.idStr}"
     fun playerThemeKey(playerTheme: PlayerTheme): String = "player_theme:${playerTheme.idStr}"
+    fun widgetKey(widgetId: String): String = "widget:$widgetId"
 
     fun pruneExpired(entries: Map<String, Long>, nowMs: Long): Map<String, Long> {
         return entries.filterValues { expiryMs -> expiryMs > nowMs }
@@ -70,6 +72,14 @@ internal object TimedUnlockPassPolicy {
             .keys
             .filter { it.startsWith("player_theme:") }
             .map { it.removePrefix("player_theme:") }
+            .toSet()
+    }
+
+    fun activeWidgetIds(entries: Map<String, Long>, nowMs: Long): Set<String> {
+        return pruneExpired(entries, nowMs)
+            .keys
+            .filter { it.startsWith("widget:") }
+            .map { it.removePrefix("widget:") }
             .toSet()
     }
 
@@ -373,6 +383,9 @@ class MusicRepository(private val context: Context) {
     private val _unlockedPlayerThemeIds = MutableStateFlow<Set<String>>(emptySet())
     val unlockedPlayerThemeIds: StateFlow<Set<String>> = _unlockedPlayerThemeIds.asStateFlow()
 
+    private val _unlockedWidgetIds = MutableStateFlow<Set<String>>(emptySet())
+    val unlockedWidgetIds: StateFlow<Set<String>> = _unlockedWidgetIds.asStateFlow()
+
     private val _karaokePassExpiryMs = MutableStateFlow(0L)
     val karaokePassExpiryMs: StateFlow<Long> = _karaokePassExpiryMs.asStateFlow()
 
@@ -437,6 +450,7 @@ class MusicRepository(private val context: Context) {
     val playerThemeFlow: StateFlow<PlayerTheme> get() = playerTheme
     val unlockedThemeIdsFlow: StateFlow<Set<String>> get() = unlockedThemeIds
     val unlockedPlayerThemeIdsFlow: StateFlow<Set<String>> get() = unlockedPlayerThemeIds
+    val unlockedWidgetIdsFlow: StateFlow<Set<String>> get() = unlockedWidgetIds
     val karaokePassExpiryMsFlow: StateFlow<Long> get() = karaokePassExpiryMs
     val customWallpaperUriFlow: StateFlow<String?> get() = customWallpaperUri
     val equalizerFlow: StateFlow<EqualizerSettings> get() = equalizerSettings
@@ -463,6 +477,7 @@ class MusicRepository(private val context: Context) {
         val legacyUnlocked = prefs.getStringSet("unlocked_themes", emptySet()) ?: emptySet()
         _unlockedThemeIds.value = TimedUnlockPassPolicy.activeWallpaperIds(pruned, legacyUnlocked, nowMs)
         _unlockedPlayerThemeIds.value = TimedUnlockPassPolicy.activePlayerThemeIds(pruned, nowMs)
+        _unlockedWidgetIds.value = TimedUnlockPassPolicy.activeWidgetIds(pruned, nowMs)
         _karaokePassExpiryMs.value = TimedUnlockPassPolicy.activeKaraokeExpiry(pruned, nowMs)
     }
 
@@ -491,6 +506,18 @@ class MusicRepository(private val context: Context) {
         val updatedMap = TimedUnlockPassPolicy.grantPass(
             timedPassExpiries,
             TimedUnlockPassPolicy.playerThemeKey(playerTheme),
+            now
+        )
+        timedPassExpiries = updatedMap
+        persistTimedPassMap(updatedMap)
+        refreshTimedUnlockFlows(now)
+    }
+
+    fun unlockWidgetByAd(widgetId: String) {
+        val now = System.currentTimeMillis()
+        val updatedMap = TimedUnlockPassPolicy.grantPass(
+            timedPassExpiries,
+            TimedUnlockPassPolicy.widgetKey(widgetId),
             now
         )
         timedPassExpiries = updatedMap
@@ -1288,10 +1315,12 @@ class MusicRepository(private val context: Context) {
     fun toggleFavorite(trackId: String) {
         val target = _tracks.value.find { it.id == trackId }
         val newFav = !(target?.isFavorite ?: false)
-        val updated = _tracks.value.map {
-            if (it.id == trackId) it.copy(isFavorite = newFav) else it
+        var latestList: List<Track> = emptyList()
+        _tracks.update { current ->
+            current.map {
+                if (it.id == trackId) it.copy(isFavorite = newFav) else it
+            }.distinctBy { it.id }.also { latestList = it }
         }
-        _tracks.value = updated
         coroutineScope.launch {
             favoritesPrefs.edit().putBoolean(trackId, newFav).apply()
             if (target != null) {
@@ -1301,7 +1330,7 @@ class MusicRepository(private val context: Context) {
                 }
             }
         }
-        persistTracks(updated)
+        persistTracks(latestList)
     }
 
     fun recordRecentPlay(trackId: String, title: String = "", artist: String = "") {
@@ -1311,20 +1340,22 @@ class MusicRepository(private val context: Context) {
         val effectiveArtist = artist.ifBlank { targetTrack?.artist ?: "" }
         val normKey = getNormTrackKey(effectiveTitle, effectiveArtist)
 
-        val updated = _tracks.value.map {
-            val matches = it.id == trackId || (normKey.isNotBlank() && getNormTrackKey(it.title, it.artist) == normKey)
-            if (matches) {
-                it.copy(lastPlayed = now)
-            } else it
+        var latestList: List<Track> = emptyList()
+        _tracks.update { current ->
+            current.map {
+                val matches = it.id == trackId || (normKey.isNotBlank() && getNormTrackKey(it.title, it.artist) == normKey)
+                if (matches) {
+                    it.copy(lastPlayed = now)
+                } else it
+            }.distinctBy { it.id }.also { latestList = it }
         }
-        _tracks.value = updated
         coroutineScope.launch {
             lastPlayedPrefs.edit().putLong(trackId, now).apply()
             if (normKey.isNotBlank()) {
                 lastPlayedPrefs.edit().putLong(normKey, now).apply()
             }
         }
-        persistTracks(updated)
+        persistTracks(latestList)
     }
 
     fun recordTrackPlayed(trackId: String, title: String = "", artist: String = "") {
@@ -1341,16 +1372,18 @@ class MusicRepository(private val context: Context) {
         )
         val newCount = currentCount + 1
 
-        val updated = _tracks.value.map {
-            val matches = it.id == trackId || (normKey.isNotBlank() && getNormTrackKey(it.title, it.artist) == normKey)
-            if (matches) {
-                it.copy(
-                    playCount = newCount,
-                    lastPlayed = now
-                )
-            } else it
+        var latestList: List<Track> = emptyList()
+        _tracks.update { current ->
+            current.map {
+                val matches = it.id == trackId || (normKey.isNotBlank() && getNormTrackKey(it.title, it.artist) == normKey)
+                if (matches) {
+                    it.copy(
+                        playCount = newCount,
+                        lastPlayed = now
+                    )
+                } else it
+            }.distinctBy { it.id }.also { latestList = it }
         }
-        _tracks.value = updated
         coroutineScope.launch {
             playCountPrefs.edit().apply {
                 putInt(trackId, newCount)
@@ -1363,7 +1396,7 @@ class MusicRepository(private val context: Context) {
                 apply()
             }
         }
-        persistTracks(updated)
+        persistTracks(latestList)
         Log.i("MusicRepository", "Play recorded for '$effectiveTitle' (id=$trackId), new count=$newCount")
     }
 
@@ -1419,18 +1452,24 @@ class MusicRepository(private val context: Context) {
     fun getLastQueueIndex(): Int = prefs.getInt("last_queue_index", 0)
 
     fun updateLyrics(trackId: String, lyrics: String) {
-        val updated = _tracks.value.map {
-            if (it.id == trackId) it.copy(lyrics = lyrics) else it
+        var latestList: List<Track> = emptyList()
+        _tracks.update { current ->
+            current.map {
+                if (it.id == trackId) it.copy(lyrics = lyrics) else it
+            }.distinctBy { it.id }.also { latestList = it }
         }
-        _tracks.value = updated
-        persistTracks(updated)
+        persistTracks(latestList)
     }
 
     fun addTrack(track: Track) {
         if (!MusicFilter.isMusicTrack(track)) return
-        val updated = listOf(track) + _tracks.value.filter { it.id != track.id }
-        _tracks.value = updated
-        persistTracks(updated)
+        var latestList: List<Track> = emptyList()
+        _tracks.update { current ->
+            (listOf(track) + current.filter { it.id != track.id })
+                .distinctBy { it.id }
+                .also { latestList = it }
+        }
+        persistTracks(latestList)
     }
 
     fun deleteTrack(trackId: String) {

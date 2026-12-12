@@ -238,13 +238,7 @@ fun PlayerThemePickerDialog(
                     }
                 }
 
-                // Banner Ad docked across Player Theme Picker
-                AdMobBanner(
-                    isPro = isPro,
-                    admobEnabled = admobEnabled,
-                    onOpenProUpgrade = onOpenProUpgrade,
-                    theme = theme
-                )
+                Spacer(modifier = Modifier.height(8.dp))
             }
         }
 

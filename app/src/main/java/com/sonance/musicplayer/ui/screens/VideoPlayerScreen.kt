@@ -184,36 +184,56 @@ fun VideoPlayerScreen(
         activeVideoIndex = targetIdx
         hasSelectedVideo = true
         onPauseMusic()
-        exoPlayer.seekTo(targetIdx, 0L)
-        exoPlayer.play()
+        try {
+            if (exoPlayer.mediaItemCount != currentList.size) {
+                val mediaItems = currentList.map { v ->
+                    MediaItem.Builder()
+                        .setUri(v.uri)
+                        .setMediaId("${v.id}_${v.uri}")
+                        .build()
+                }
+                exoPlayer.setMediaItems(mediaItems, targetIdx, 0L)
+                exoPlayer.prepare()
+            } else {
+                exoPlayer.seekTo(targetIdx, 0L)
+            }
+            exoPlayer.play()
+        } catch (t: Throwable) {
+            Log.w("VideoPlayerScreen", "Safe catch playing video index $targetIdx: ${t.message}")
+            showToastBadge("Unable to play this video format")
+        }
     }
 
-    // Load full video playlist into ExoPlayer to ensure instant, seamless next/previous transitions
-    LaunchedEffect(videos) {
-        if (videos.isNotEmpty()) {
+    // Prepare playlist in ExoPlayer only when a video is actively playing or auto-playing after pick
+    LaunchedEffect(videos, pendingAutoPlayUri, hasSelectedVideo) {
+        if (videos.isNotEmpty() && (hasSelectedVideo || pendingAutoPlayUri != null)) {
             val pendingIdx = pendingAutoPlayUri?.let { targetUri ->
                 videos.indexOfFirst { it.uri == targetUri }
             } ?: -1
             val validIndex = if (pendingIdx >= 0) pendingIdx else activeVideoIndex.coerceIn(0, videos.size - 1)
-            val currentPos = if (pendingIdx >= 0) 0L else exoPlayer.currentPosition
+            val currentPos = if (pendingIdx >= 0) 0L else exoPlayer.currentPosition.coerceAtLeast(0L)
             val wasPlaying = exoPlayer.isPlaying
 
-            val mediaItems = videos.map { v ->
-                MediaItem.Builder()
-                    .setUri(v.uri)
-                    .setMediaId(v.id.toString())
-                    .build()
-            }
-            exoPlayer.setMediaItems(mediaItems, validIndex, currentPos)
-            exoPlayer.prepare()
-            if (pendingIdx >= 0) {
-                pendingAutoPlayUri = null
-                activeVideoIndex = validIndex
-                hasSelectedVideo = true
-                onPauseMusic()
-                exoPlayer.play()
-            } else if (hasSelectedVideo && wasPlaying) {
-                exoPlayer.play()
+            try {
+                val mediaItems = videos.map { v ->
+                    MediaItem.Builder()
+                        .setUri(v.uri)
+                        .setMediaId("${v.id}_${v.uri}")
+                        .build()
+                }
+                exoPlayer.setMediaItems(mediaItems, validIndex, currentPos)
+                exoPlayer.prepare()
+                if (pendingIdx >= 0) {
+                    pendingAutoPlayUri = null
+                    activeVideoIndex = validIndex
+                    hasSelectedVideo = true
+                    onPauseMusic()
+                    exoPlayer.play()
+                } else if (hasSelectedVideo && wasPlaying) {
+                    exoPlayer.play()
+                }
+            } catch (t: Throwable) {
+                Log.w("VideoPlayerScreen", "Safe catch preparing video playlist: ${t.message}")
             }
         }
     }
@@ -247,7 +267,7 @@ fun VideoPlayerScreen(
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 val currentIdx = exoPlayer.currentMediaItemIndex
-                if (currentIdx in videos.indices) {
+                if (currentIdx in latestVideos.indices) {
                     activeVideoIndex = currentIdx
                 }
             }
@@ -257,6 +277,11 @@ fun VideoPlayerScreen(
                     val d = exoPlayer.duration
                     if (d > 0) durationMs = d
                 }
+            }
+
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                Log.w("VideoPlayerScreen", "ExoPlayer playback notice: ${error.message}")
+                showToastBadge("Could not play selected video")
             }
         }
         exoPlayer.addListener(listener)
@@ -382,8 +407,10 @@ fun VideoPlayerScreen(
     }
 
     LaunchedEffect(Unit) {
-        // Load offline videos from device storage
-        videoRepo.scanDeviceVideos()
+        // Auto-load offline videos from device storage when entering Video section
+        if (!isScanning) {
+            videoRepo.scanDeviceVideos()
+        }
     }
 
     // Hardware back press handler
@@ -908,7 +935,7 @@ fun VideoPlayerScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                itemsIndexed(videos) { idx, v ->
+                                itemsIndexed(videos, key = { idx, v -> "${v.id}_${v.uri}_$idx" }) { idx, v ->
                                     val isSelected = idx == activeVideoIndex
                                     Column(
                                         modifier = Modifier
@@ -967,7 +994,7 @@ fun VideoPlayerScreen(
 
             val filteredVideos = remember(videos, externalSearchQuery, selectedFolder, sortMode) {
                 val q = externalSearchQuery.trim()
-                val folderFiltered = videos.filter { v ->
+                val folderFiltered = videos.distinctBy { it.uri.toString() }.filter { v ->
                     val matchesSearch = q.isEmpty() || v.title.contains(q, ignoreCase = true)
                     val folder = v.path.substringBeforeLast('/', "").substringAfterLast('/', "")
                     val matchesFolder = selectedFolder == null || folder.equals(selectedFolder, ignoreCase = true)
@@ -1499,8 +1526,8 @@ fun VideoPlayerScreen(
                             Text(
                                 text = when {
                                     externalSearchQuery.isNotEmpty() -> "No matching videos"
-                                    isScanning -> "Scanning Device Videos..."
-                                    else -> "Select Videos to Watch"
+                                    isScanning -> "Loading Device Videos..."
+                                    else -> "No Device Videos Shown"
                                 },
                                 color = Color.White,
                                 fontSize = 17.sp,
@@ -1511,34 +1538,54 @@ fun VideoPlayerScreen(
                             Text(
                                 text = when {
                                     externalSearchQuery.isNotEmpty() -> "No videos match '$externalSearchQuery'"
-                                    isScanning -> "Searching device storage for offline videos."
-                                    else -> "Use the Android Video Picker to select videos or choose a video folder without broad storage permissions."
+                                    isScanning -> "Scanning device storage for offline videos."
+                                    else -> "Tap Rescan Device to refresh, or choose a video folder / select videos directly."
                                 },
                                 color = Color.White.copy(alpha = 0.72f),
                                 fontSize = 13.sp,
                                 textAlign = TextAlign.Center
                             )
                             Spacer(modifier = Modifier.height(18.dp))
-                            if (externalSearchQuery.isEmpty()) {
+                            if (externalSearchQuery.isEmpty() && !isScanning) {
                                 Column(
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Button(
-                                        onClick = {
-                                            videoPickerLauncher.launch(
-                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
-                                            )
-                                        },
-                                        colors = ButtonDefaults.buttonColors(containerColor = theme.accentColor),
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier
-                                            .heightIn(min = 48.dp)
-                                            .testTag("btn_empty_import_videos")
-                                    ) {
-                                        Icon(Icons.Default.VideoLibrary, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Select Videos", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        Button(
+                                            onClick = {
+                                                scope.launch {
+                                                    videoRepo.scanDeviceVideos()
+                                                }
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = theme.accentColor),
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("btn_empty_rescan_videos")
+                                        ) {
+                                            Icon(Icons.Default.Refresh, contentDescription = null, tint = Color.Black, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Rescan Device", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                        }
+
+                                        OutlinedButton(
+                                            onClick = {
+                                                videoPickerLauncher.launch(
+                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                                )
+                                            },
+                                            shape = RoundedCornerShape(12.dp),
+                                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.5f)),
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                                            modifier = Modifier
+                                                .heightIn(min = 48.dp)
+                                                .testTag("btn_empty_import_videos")
+                                        ) {
+                                            Icon(Icons.Default.VideoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Select Videos", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+                                        }
                                     }
 
                                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1582,7 +1629,7 @@ fun VideoPlayerScreen(
                         contentPadding = PaddingValues(top = 2.dp, bottom = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        itemsIndexed(filteredVideos, key = { _, v -> v.id }) { _, itemVideo ->
+                        itemsIndexed(filteredVideos, key = { index, v -> "${v.id}_${v.uri}_$index" }) { _, itemVideo ->
                             val isCurrentlyPlaying = (hasSelectedVideo && itemVideo.id == activeVideo?.id)
                             VideoRowItem(
                                 video = itemVideo,

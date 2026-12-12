@@ -1082,12 +1082,6 @@ fun EqualizerDialog(
             Spacer(modifier = Modifier.height(8.dp))
         }
 
-        AdMobBanner(
-            isPro = isPro,
-            admobEnabled = admobEnabled,
-            onOpenProUpgrade = onOpenProUpgrade,
-            theme = theme
-        )
         }
         }
     }
