@@ -96,6 +96,7 @@ class PlaybackNotificationManager(private val context: Context) {
         Log.e(TAG, "Notification coroutine error caught safely: ${throwable.message}", throwable)
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
+    private val notifyLock = Any()
     private var notifyJob: Job? = null
 
     @Volatile
@@ -238,16 +239,18 @@ class PlaybackNotificationManager(private val context: Context) {
             true
         }
 
-        notifyJob?.cancel()
-        notifyJob = scope.launch {
-            ensureChannel(appContext)
-            val artBitmap = loadAlbumArtBitmap(track)
+        synchronized(notifyLock) {
+            notifyJob?.cancel()
+            notifyJob = scope.launch {
+                ensureChannel(appContext)
+                val artBitmap = loadAlbumArtBitmap(track)
 
-            withContext(Dispatchers.Main) {
-                try {
-                    buildAndPostNotification(track, isPlaying, currentPosMs, durationMs, artBitmap, hasNotificationPermission)
-                } catch (t: Throwable) {
-                    Log.e(TAG, "Error posting notification", t)
+                withContext(Dispatchers.Main) {
+                    try {
+                        buildAndPostNotification(track, isPlaying, currentPosMs, durationMs, artBitmap, hasNotificationPermission)
+                    } catch (t: Throwable) {
+                        Log.e(TAG, "Error posting notification", t)
+                    }
                 }
             }
         }
@@ -497,7 +500,10 @@ class PlaybackNotificationManager(private val context: Context) {
     }
 
     fun cancelNotification() {
-        notifyJob?.cancel()
+        synchronized(notifyLock) {
+            notifyJob?.cancel()
+            notifyJob = null
+        }
         cachedNotification = null
         try {
             notificationManager?.cancel(NOTIFICATION_ID)

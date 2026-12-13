@@ -1,6 +1,8 @@
 package com.sonance.musicplayer.ui.screens
 
 import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.view.HapticFeedbackConstants
 import android.widget.Toast
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -51,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sonance.musicplayer.MusicApplication
 import com.sonance.musicplayer.model.ThemeConfig
 import com.sonance.musicplayer.model.Track
 import com.sonance.musicplayer.player.PlaybackManager
@@ -75,6 +78,12 @@ private enum class KaraokePreset(
     LIGHT("Light", 40, 80),
     MEDIUM("Medium", 70, 75),
     FULL("Full", 95, 85)
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -108,10 +117,11 @@ fun KaraokeStudioDialog(
     val proGold = Color(0xFFFFD700)
     var showUnlockChoiceDialog by remember { mutableStateOf(false) }
 
-    LaunchedEffect(isOpen, isLocked, admobEnabled) {
+    val isAdsReady by MusicApplication.isAdsInitialized.collectAsState()
+    LaunchedEffect(isOpen, isLocked, admobEnabled, isAdsReady) {
         if (isOpen) {
             playbackManager?.notifyStudioModalOpened()
-            if (isLocked && admobEnabled) {
+            if (isLocked && admobEnabled && isAdsReady && !RewardedAdController.hasReachedSessionAdLimit()) {
                 RewardedAdController.loadRewardedAd(context.applicationContext, rewardedAdUnitId)
             }
         }
@@ -756,9 +766,9 @@ fun KaraokeStudioDialog(
                     if (admobEnabled) {
                         Button(
                             onClick = {
-                                val activity = context as? Activity
-                                if (activity == null) {
-                                    Toast.makeText(context, RewardedAdController.MESSAGE_AD_STILL_LOADING, Toast.LENGTH_SHORT).show()
+                                val activity = context.findActivity()
+                                if (activity == null || activity.isFinishing || activity.isDestroyed) {
+                                    Toast.makeText(context, RewardedAdController.unavailableMessage(), Toast.LENGTH_SHORT).show()
                                     return@Button
                                 }
                                 RewardedAdController.showRewardedAd(

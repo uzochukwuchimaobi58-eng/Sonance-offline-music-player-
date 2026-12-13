@@ -7,6 +7,8 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.Gravity
@@ -14,6 +16,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.widget.FrameLayout
+import java.util.concurrent.atomic.AtomicLong
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -93,7 +96,7 @@ private fun hardenAdWebViewAudio(root: View) {
  * opening/closing modals never destroys the WebView or discards matched banner ads.
  */
 object PersistentBannerManager {
-    private var nextSlotCounter = 1L
+    private val nextSlotCounter = AtomicLong(1L)
     private val slotStack = mutableListOf<Long>()
     val topSlotId = mutableStateOf<Long?>(null)
 
@@ -115,7 +118,20 @@ object PersistentBannerManager {
     private var registeredConnectivityManager: ConnectivityManager? = null
     private var registeredNetworkCallback: ConnectivityManager.NetworkCallback? = null
 
-    fun allocateSlotId(): Long = nextSlotCounter++
+    private fun runOnMain(block: () -> Unit) {
+        try {
+            val mainLooper = Looper.getMainLooper()
+            if (mainLooper == null || Looper.myLooper() == mainLooper) {
+                block()
+            } else {
+                Handler(mainLooper).post(block)
+            }
+        } catch (_: Throwable) {
+            block()
+        }
+    }
+
+    fun allocateSlotId(): Long = nextSlotCounter.getAndIncrement()
 
     fun registerSlot(slotId: Long) {
         if (!slotStack.contains(slotId)) {
@@ -137,15 +153,17 @@ object PersistentBannerManager {
         val cm = appCtx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                isOnlineState.value = true
+                runOnMain { isOnlineState.value = true }
             }
 
             override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                isOnlineState.value = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                val connected = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                runOnMain { isOnlineState.value = connected }
             }
 
             override fun onLost(network: Network) {
-                isOnlineState.value = checkCurrentNetworkConnected(appCtx)
+                val connected = checkCurrentNetworkConnected(appCtx)
+                runOnMain { isOnlineState.value = connected }
             }
         }
         try {
@@ -179,6 +197,7 @@ object PersistentBannerManager {
         isAdsReady: Boolean,
         isOnline: Boolean
     ) {
+        if (!isAdsReady) return
         val activity = context.findActivity()
         val hostActivity = host.context.findActivity()
         // Never reparent the MainActivity-bound singleton AdView into a separate Dialog/ModalBottomSheet window
@@ -186,6 +205,9 @@ object PersistentBannerManager {
             return
         }
         val effectiveActivity = hostActivity ?: activity
+        if (effectiveActivity != null && (effectiveActivity.isFinishing || effectiveActivity.isDestroyed)) {
+            return
+        }
         val hostContext: Context = effectiveActivity ?: context.applicationContext
         val activityHash = effectiveActivity?.let { System.identityHashCode(it) } ?: 0
 
@@ -193,46 +215,67 @@ object PersistentBannerManager {
             destroyCachedAdView()
         }
 
-        val adView = cachedAdView ?: run {
-            val adSize = resolveStableBannerSize(hostContext)
-            resolvedAdWidthDp = adSize.width.coerceAtLeast(320)
-            resolvedAdHeightDp = adSize.height.coerceAtLeast(50)
-            bannerWidthDpState.value = resolvedAdWidthDp.dp
-            bannerHeightDpState.value = resolvedAdHeightDp.dp
-
-            AdView(hostContext).apply {
-                setAdSize(adSize)
-                this.adUnitId = unitId
-                this.adListener = object : AdListener() {
-                    override fun onAdLoaded() {
-                        super.onAdLoaded()
-                        isLoadingInFlight = false
-                        isAdLoadedState.value = true
-                        adFailedState.value = false
-                        PlaybackManager.peekInstance()?.markInternalAdActivity()
-                        hardenAdWebViewAudio(this@apply)
-                        Log.d(TAG, "Persistent AdMob banner loaded successfully ($unitId).")
-                    }
-
-                    override fun onAdFailedToLoad(error: LoadAdError) {
-                        super.onAdFailedToLoad(error)
-                        isLoadingInFlight = false
-                        isAdLoadedState.value = false
-                        adFailedState.value = true
-                        Log.w(TAG, "Persistent AdMob banner notice: ${error.message} (code ${error.code})")
-                    }
-
-                    override fun onAdOpened() {
-                        super.onAdOpened()
-                        Log.d(TAG, "AdMob banner opened by user.")
-                    }
-                }
-            }.also { created ->
-                cachedAdView = created
-                cachedUnitId = unitId
-                cachedActivityHash = activityHash
-            }
+        val existingAdView = cachedAdView
+        if (existingAdView != null &&
+            existingAdView.parent === host &&
+            cachedUnitId == unitId &&
+            (isAdLoadedState.value || isLoadingInFlight)
+        ) {
+            return
         }
+
+        val adView = existingAdView ?: run {
+            try {
+                val adSize = resolveStableBannerSize(hostContext)
+                resolvedAdWidthDp = adSize.width.coerceAtLeast(320)
+                resolvedAdHeightDp = adSize.height.coerceAtLeast(50)
+                bannerWidthDpState.value = resolvedAdWidthDp.dp
+                bannerHeightDpState.value = resolvedAdHeightDp.dp
+
+                AdView(hostContext).apply {
+                    setAdSize(adSize)
+                    this.adUnitId = unitId
+                    this.adListener = object : AdListener() {
+                        override fun onAdLoaded() {
+                            super.onAdLoaded()
+                            runOnMain {
+                                isLoadingInFlight = false
+                                isAdLoadedState.value = true
+                                adFailedState.value = false
+                                PlaybackManager.peekInstance()?.markInternalAdActivity()
+                                hardenAdWebViewAudio(this@apply)
+                            }
+                            Log.d(TAG, "Persistent AdMob banner loaded successfully ($unitId).")
+                        }
+
+                        override fun onAdFailedToLoad(error: LoadAdError) {
+                            super.onAdFailedToLoad(error)
+                            runOnMain {
+                                isLoadingInFlight = false
+                                isAdLoadedState.value = false
+                                adFailedState.value = true
+                            }
+                            Log.w(TAG, "Persistent AdMob banner notice: ${error.message} (code ${error.code})")
+                        }
+
+                        override fun onAdOpened() {
+                            super.onAdOpened()
+                            Log.d(TAG, "AdMob banner opened by user.")
+                        }
+                    }
+                }.also { created ->
+                    cachedAdView = created
+                    cachedUnitId = unitId
+                    cachedActivityHash = activityHash
+                }
+            } catch (t: Throwable) {
+                isLoadingInFlight = false
+                isAdLoadedState.value = false
+                adFailedState.value = true
+                Log.w(TAG, "Safe catch creating persistent AdView: ${t.message}")
+                null
+            }
+        } ?: return
 
         val currentParent = adView.parent as? ViewGroup
         if (currentParent !== host) {
@@ -347,7 +390,6 @@ object PersistentBannerManager {
             try {
                 (adView.parent as? ViewGroup)?.removeView(adView)
                 adView.pause()
-                adView.removeAllViews()
                 adView.destroy()
             } catch (t: Throwable) {
                 Log.e(TAG, "Error destroying persistent AdView", t)
@@ -397,7 +439,7 @@ fun AdMobBanner(
 
     // Trigger at most one initial load (or one cooldown-gated load on reconnect)
     LaunchedEffect(isTopSlot, isAdsReady, isOnline, effectiveUnitId) {
-        if (isTopSlot) {
+        if (isTopSlot && isAdsReady) {
             PersistentBannerManager.ensureLoadedIfNeeded(
                 unitId = effectiveUnitId,
                 isAdsReady = isAdsReady,
@@ -427,11 +469,11 @@ fun AdMobBanner(
             ) {}
         }
 
-        if (isTopSlot) {
+        if (isTopSlot && isAdsReady && !hideBanner) {
             AndroidView(
                 modifier = Modifier
                     .width(bannerWidthDp)
-                    .height(if (hideBanner) 0.dp else bannerHeightDp),
+                    .height(bannerHeightDp),
                 factory = { ctx ->
                     FrameLayout(ctx).apply {
                         PersistentBannerManager.attachToHost(

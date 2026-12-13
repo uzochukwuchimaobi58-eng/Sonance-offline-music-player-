@@ -1,6 +1,8 @@
 package com.sonance.musicplayer.ui.screens
 
 import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -20,6 +22,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,11 +42,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.sonance.musicplayer.MusicApplication
 import com.sonance.musicplayer.model.PlayerTheme
 import com.sonance.musicplayer.model.ThemeConfig
 import com.sonance.musicplayer.ui.components.AdMobBanner
 import com.sonance.musicplayer.ui.components.PRODUCTION_REWARDED_UNIT_ID
 import com.sonance.musicplayer.ui.components.RewardedAdController
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 @Composable
 fun PlayerThemePickerDialog(
@@ -67,8 +77,9 @@ fun PlayerThemePickerDialog(
     val allThemes = PlayerTheme.entries
     var pendingUnlockTheme by remember { mutableStateOf<PlayerTheme?>(null) }
 
-    LaunchedEffect(isOpen, isPro, admobEnabled) {
-        if (isOpen && !isPro && admobEnabled) {
+    val isAdsReady by MusicApplication.isAdsInitialized.collectAsState()
+    LaunchedEffect(isOpen, isPro, admobEnabled, isAdsReady) {
+        if (isOpen && !isPro && admobEnabled && isAdsReady && !RewardedAdController.hasReachedSessionAdLimit()) {
             RewardedAdController.loadRewardedAd(context.applicationContext, rewardedAdUnitId)
         }
     }
@@ -281,9 +292,9 @@ fun PlayerThemePickerDialog(
                         if (admobEnabled) {
                             Button(
                                 onClick = {
-                                    val activity = context as? Activity
-                                    if (activity == null) {
-                                        Toast.makeText(context, RewardedAdController.MESSAGE_AD_STILL_LOADING, Toast.LENGTH_SHORT).show()
+                                    val activity = context.findActivity()
+                                    if (activity == null || activity.isFinishing || activity.isDestroyed) {
+                                        Toast.makeText(context, RewardedAdController.unavailableMessage(), Toast.LENGTH_SHORT).show()
                                         return@Button
                                     }
                                     RewardedAdController.showRewardedAd(

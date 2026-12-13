@@ -541,13 +541,13 @@ class MusicRepository(private val context: Context) {
         return !theme.isProOnly || isPro || _unlockedThemeIds.value.contains(theme.idStr)
     }
     fun updateTrackDuration(trackId: String, durationSec: Long) {
-        val current = _tracks.value
-        val updated = current.map {
-            if (it.id == trackId && (it.duration <= 0L || it.duration != durationSec)) {
-                it.copy(duration = durationSec)
-            } else it
+        _tracks.update { current ->
+            current.map {
+                if (it.id == trackId && (it.duration <= 0L || it.duration != durationSec)) {
+                    it.copy(duration = durationSec)
+                } else it
+            }.distinctBy { it.id }
         }
-        _tracks.value = updated
     }
     fun saveEqualizer(eq: EqualizerSettings) = updateEqualizerSettings(eq)
     fun saveSettings(settings: PlayerSettings) = updateSettings(settings)

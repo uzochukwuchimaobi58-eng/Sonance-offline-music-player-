@@ -65,20 +65,24 @@ class MusicApplication : Application(), ImageLoaderFactory {
                 Log.w("SecurityProvider", "TLS provider check notice: ${t.message}")
             }
 
-            try {
-                com.google.android.gms.ads.MobileAds.initialize(this@MusicApplication) { initStatus ->
-                    android.os.Handler(android.os.Looper.getMainLooper()).post {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                try {
+                    com.google.android.gms.ads.MobileAds.initialize(this@MusicApplication) { initStatus ->
                         try {
                             com.google.android.gms.ads.MobileAds.setAppMuted(true)
                             com.google.android.gms.ads.MobileAds.setAppVolume(0f)
                         } catch (_: Throwable) {}
+                        _isAdsInitialized.value = true
+                        Log.d("AdMob", "Google Mobile Ads initialized successfully: $initStatus")
                     }
+                    try {
+                        com.google.android.gms.ads.MobileAds.setAppMuted(true)
+                        com.google.android.gms.ads.MobileAds.setAppVolume(0f)
+                    } catch (_: Throwable) {}
+                } catch (t: Throwable) {
                     _isAdsInitialized.value = true
-                    Log.d("AdMob", "Google Mobile Ads initialized successfully: $initStatus")
+                    Log.w("AdMob", "Safe catch during MobileAds initialization: ${t.message}")
                 }
-            } catch (t: Throwable) {
-                _isAdsInitialized.value = true
-                Log.w("AdMob", "Safe catch during MobileAds initialization: ${t.message}")
             }
 
             // Fallback safeguard so banner slots never stall if offline or SDK init callback is delayed

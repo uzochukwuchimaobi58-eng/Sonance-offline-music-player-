@@ -45,16 +45,20 @@ class MonetizationAndAdPolicyTest {
     @Test
     fun rewardedAdController_exposesExactUnavailableCopyAndCooldownAndMaxAdsConstant() {
         assertEquals(65_000L, RewardedAdController.FAILURE_COOLDOWN_MS)
-        assertEquals(2, RewardedAdController.MAX_REWARDED_ADS)
+        assertEquals(1, RewardedAdController.MAX_REWARDED_ADS)
         assertEquals(
             "Ad is still loading, try again shortly",
             RewardedAdController.MESSAGE_AD_STILL_LOADING
         )
+        assertEquals(
+            "Rewarded ad limit (1 ad) reached for this session",
+            RewardedAdController.MESSAGE_AD_LIMIT_REACHED
+        )
     }
 
     @Test
-    fun rewardedAdLoadGate_capsSessionAtTwoRewardedAds() {
-        val gate = RewardedAdLoadGate(failureCooldownMs = 65_000L, maxAdsPerSession = 2)
+    fun rewardedAdLoadGate_capsSessionAtOneRewardedAd() {
+        val gate = RewardedAdLoadGate(failureCooldownMs = 65_000L, maxAdsPerSession = 1)
 
         // Ad #1 load and show
         assertTrue(gate.tryStartLoad(hasReadyAd = false, nowMs = 1_000L))
@@ -62,16 +66,9 @@ class MonetizationAndAdPolicyTest {
         assertFalse(gate.hasReachedLimit())
         gate.onAdShown()
         assertEquals(1, gate.adsShownCount())
-        assertFalse(gate.hasReachedLimit())
-
-        // Ad #2 load and show
-        assertTrue(gate.tryStartLoad(hasReadyAd = false, nowMs = 2_000L))
-        gate.onLoadSuccess()
-        gate.onAdShown()
-        assertEquals(2, gate.adsShownCount())
         assertTrue(gate.hasReachedLimit())
 
-        // Ad #3 must be blocked from preloading
+        // Ad #2 must be blocked from preloading
         assertFalse(gate.canStartLoad(hasReadyAd = false, nowMs = 100_000L))
         assertFalse(gate.tryStartLoad(hasReadyAd = false, nowMs = 100_000L))
     }

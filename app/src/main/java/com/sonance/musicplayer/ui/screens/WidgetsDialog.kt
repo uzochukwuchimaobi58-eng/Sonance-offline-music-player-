@@ -2,6 +2,8 @@ package com.sonance.musicplayer.ui.screens
 
 import android.app.Activity
 import android.appwidget.AppWidgetManager
+import android.content.Context
+import android.content.ContextWrapper
 import android.os.Build
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
@@ -40,6 +42,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
+import com.sonance.musicplayer.MusicApplication
 import com.sonance.musicplayer.R
 import com.sonance.musicplayer.model.RepeatMode
 import com.sonance.musicplayer.model.ThemeConfig
@@ -50,6 +53,12 @@ import com.sonance.musicplayer.widget.SonanceMusicWidgetProvider
 import com.sonance.musicplayer.widget.WidgetStyleId
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 @Composable
 fun WidgetsDialog(
@@ -90,8 +99,9 @@ fun WidgetsDialog(
     var pinnedCounts by remember { mutableStateOf(SonanceMusicWidgetProvider.getPinnedCounts(context)) }
     var pendingUnlockWidget by remember { mutableStateOf<WidgetStyleId?>(null) }
 
-    LaunchedEffect(isOpen, isPro, admobEnabled) {
-        if (isOpen && !isPro && admobEnabled) {
+    val isAdsReady by MusicApplication.isAdsInitialized.collectAsState()
+    LaunchedEffect(isOpen, isPro, admobEnabled, isAdsReady) {
+        if (isOpen && !isPro && admobEnabled && isAdsReady && !RewardedAdController.hasReachedSessionAdLimit()) {
             RewardedAdController.loadRewardedAd(context.applicationContext, rewardedAdUnitId)
         }
     }
@@ -459,11 +469,11 @@ fun WidgetsDialog(
                             if (admobEnabled) {
                                 Button(
                                     onClick = {
-                                        val activity = context as? Activity
-                                        if (activity == null) {
+                                        val activity = context.findActivity()
+                                        if (activity == null || activity.isFinishing || activity.isDestroyed) {
                                             Toast.makeText(
                                                 context,
-                                                RewardedAdController.MESSAGE_AD_STILL_LOADING,
+                                                RewardedAdController.unavailableMessage(),
                                                 Toast.LENGTH_SHORT
                                             ).show()
                                             return@Button

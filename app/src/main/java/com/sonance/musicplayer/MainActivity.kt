@@ -59,6 +59,7 @@ import com.sonance.musicplayer.ui.theme.SonanceTheme
 import com.sonance.musicplayer.util.MusicFilter
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -332,7 +333,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Mark music played (single startup preload + 2-ad session cap enforced by RewardedAdController)
+            // Mark music played (single startup preload + 1-ad session cap enforced by RewardedAdController)
             LaunchedEffect(isPlaying, currentTrack?.id) {
                 if (isPlaying && currentTrack != null) {
                     RewardedAdController.markMusicPlayed(applicationContext)
@@ -649,9 +650,10 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                // Defer ad preloading past the splash window so initial UI frame renders smoothly
-                kotlinx.coroutines.delay(1600L)
-                if (!isProEffective && remoteSettings.admobEnabled) {
+                // Wait until MobileAds finishes initializing and defer past splash before preloading at most 1 rewarded ad
+                MusicApplication.isAdsInitialized.first { it }
+                kotlinx.coroutines.delay(800L)
+                if (!isProEffective && remoteSettings.admobEnabled && !RewardedAdController.hasReachedSessionAdLimit()) {
                     RewardedAdController.loadRewardedAd(
                         this@MainActivity,
                         remoteSettings.admobRewardedUnitId
