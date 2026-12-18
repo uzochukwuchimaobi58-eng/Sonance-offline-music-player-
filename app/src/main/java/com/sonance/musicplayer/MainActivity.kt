@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -367,10 +368,12 @@ class MainActivity : ComponentActivity() {
                             admobEnabled = remoteSettings.admobEnabled
                         )
                     ) {
-                        kotlinx.coroutines.delay(700L)
+                        kotlinx.coroutines.delay(2_500L)
                         if (playbackManager.isPlaying.value &&
                             playbackManager.currentTrack.value != null &&
-                            !RewardedAdController.hasReachedSessionAdLimit()
+                            !RewardedAdController.hasReachedSessionAdLimit() &&
+                            PersistentBannerManager.isOnlineState.value &&
+                            PersistentBannerManager.isForegroundState.value
                         ) {
                             RewardedAdController.loadRewardedAd(
                                 this@MainActivity,
@@ -2115,7 +2118,7 @@ private fun VideoMoreOptionsSheet(
                 modifier = Modifier.padding(bottom = 8.dp)
             )
             VideoMoreRow(Icons.Default.Tune, "Equalizer", theme.accentColor, onOpenEqualizer)
-            VideoMoreRow(Icons.Default.ColorLens, "App Wallpapers", Color(0xFF38BDF8), onOpenThemes)
+            VideoMoreRow(Icons.Default.ColorLens, "App Wallpapers", Color(0xFF38BDF8), onOpenThemes, iconRes = R.drawable.ic_theme_shirt)
             VideoMoreRow(Icons.Default.Refresh, "Rescan Videos & Music", Color(0xFF10B981), onScanMedia)
             VideoMoreRow(Icons.Default.WorkspacePremium, "Upgrade to PRO", Color(0xFFF59E0B), onOpenPro)
             VideoMoreRow(Icons.Default.Settings, "Settings", Color(0xFFCBD5E1), onOpenSettings)
@@ -2129,7 +2132,8 @@ private fun VideoMoreRow(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     tint: Color,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    iconRes: Int? = null
 ) {
     Row(
         modifier = Modifier
@@ -2140,7 +2144,11 @@ private fun VideoMoreRow(
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+        if (iconRes != null) {
+            Icon(painter = painterResource(id = iconRes), contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+        } else {
+            Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+        }
         Spacer(modifier = Modifier.width(14.dp))
         Text(text = label, color = Color.White, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
     }

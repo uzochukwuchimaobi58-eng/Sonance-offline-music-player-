@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -26,18 +27,20 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.sonance.musicplayer.R
 
 val LocalWallpaperLogoBoundsCallback = staticCompositionLocalOf<((Rect) -> Unit)?> { null }
 val LocalThemeLogoBoundsCallback = staticCompositionLocalOf<((Rect) -> Unit)?> { null }
 
 /**
- * Exclusive Player Theme logo icon (distinct layered player card + music note glyph).
- * Displayed ONLY at the circled theme-picker positions on Home and Now Playing.
+ * Unified Music Themes icon (crisp outlined T-shirt glyph matching user selection).
+ * Displayed at all theme-picker positions on Home, Now Playing, and menus.
  */
 @Composable
 fun ThemeLogoIcon(
@@ -74,38 +77,12 @@ fun ThemeLogoIcon(
                 .border(1.dp, borderColor, CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            Canvas(modifier = Modifier.size(size * 0.58f)) {
-                val w = this.size.width
-                val h = this.size.height
-                val stroke = Stroke(width = w * 0.11f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-
-                // Back rotated-look stacked card edge (top-right offset)
-                drawRoundRect(
-                    color = accentTint,
-                    topLeft = Offset(w * 0.24f, h * 0.05f),
-                    size = Size(w * 0.70f, h * 0.76f),
-                    cornerRadius = CornerRadius(w * 0.16f, w * 0.16f),
-                    style = Stroke(width = w * 0.10f)
-                )
-
-                // Front player frame card
-                drawRoundRect(
-                    color = tint,
-                    topLeft = Offset(w * 0.06f, h * 0.20f),
-                    size = Size(w * 0.70f, h * 0.76f),
-                    cornerRadius = CornerRadius(w * 0.16f, w * 0.16f),
-                    style = stroke
-                )
-
-                // Play triangle inside front card
-                val playPath = Path().apply {
-                    moveTo(w * 0.33f, h * 0.43f)
-                    lineTo(w * 0.56f, h * 0.58f)
-                    lineTo(w * 0.33f, h * 0.73f)
-                    close()
-                }
-                drawPath(path = playPath, color = accentTint)
-            }
+            Icon(
+                painter = painterResource(id = R.drawable.ic_theme_shirt),
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(size * 0.58f)
+            )
         }
     }
 }

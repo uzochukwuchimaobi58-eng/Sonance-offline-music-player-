@@ -447,9 +447,10 @@ fun SidebarDrawer(
                                     fontSizeSp = itemFontSp.value
                                 )
 
-                                // App Wallpapers
+                                // Themes / App Wallpapers
                                 SidebarItem(
                                     icon = Icons.Default.ColorLens,
+                                    iconRes = R.drawable.ic_theme_shirt,
                                     title = "App Wallpapers",
                                     badge = theme.theme.displayName,
                                     onClick = { onClose(); onOpenThemes() },
@@ -541,6 +542,7 @@ private fun SidebarItem(
     title: String,
     badge: String? = null,
     iconColor: Color? = null,
+    iconRes: Int? = null,
     onClick: () -> Unit,
     tag: String,
     theme: ThemeConfig,
@@ -562,12 +564,21 @@ private fun SidebarItem(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.weight(1f)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = iconColor ?: theme.textSecondary,
-                modifier = Modifier.size(iconSize)
-            )
+            if (iconRes != null) {
+                Icon(
+                    painter = painterResource(id = iconRes),
+                    contentDescription = null,
+                    tint = iconColor ?: theme.textSecondary,
+                    modifier = Modifier.size(iconSize)
+                )
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconColor ?: theme.textSecondary,
+                    modifier = Modifier.size(iconSize)
+                )
+            }
             Spacer(modifier = Modifier.width(14.dp))
             Text(
                 text = title,

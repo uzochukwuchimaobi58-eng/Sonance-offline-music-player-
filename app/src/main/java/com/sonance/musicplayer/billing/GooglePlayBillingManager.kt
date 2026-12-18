@@ -137,6 +137,7 @@ class GooglePlayBillingManager private constructor(private val context: Context)
     private val _activePlan = MutableStateFlow<String?>("free")
     val activePlan: StateFlow<String?> = _activePlan.asStateFlow()
 
+    private val productsLock = Any()
     private val _products = MutableStateFlow<Map<String, ProductDetails>>(emptyMap())
     val products: StateFlow<Map<String, ProductDetails>> = _products.asStateFlow()
 
@@ -171,7 +172,7 @@ class GooglePlayBillingManager private constructor(private val context: Context)
                 try {
                     com.sonance.musicplayer.util.NetworkHelper.observeNetwork(context).collect { isOnline ->
                         if (isOnline) {
-                            delay(750L)
+                            delay(2_000L)
                             if (com.sonance.musicplayer.util.NetworkHelper.isNetworkAvailable(context)) {
                                 Log.i(TAG, "Network connection detected. Connecting to Google Play Billing...")
                                 startConnection()
@@ -193,75 +194,82 @@ class GooglePlayBillingManager private constructor(private val context: Context)
     }
 
     fun startConnection(onConnected: (() -> Unit)? = null) {
+        val client = billingClient ?: return
+        val shouldQueryNow: Boolean
+        val shouldStartNow: Boolean
         synchronized(connectionLock) {
-            val client = billingClient ?: return
             if (client.isReady) {
                 _isConnected.value = true
-                onConnected?.let { cb -> runCatching { cb.invoke() } }
-                queryProducts()
-                return
-            }
-
-            if (onConnected != null) {
-                pendingConnectionCallbacks.add(onConnected)
-            }
-
-            if (isConnecting || client.connectionState == BillingClient.ConnectionState.CONNECTING) {
-                Log.d(TAG, "BillingClient connection already in progress")
-                return
-            }
-
-            // Check network connection before connecting to Google Play
-            if (!com.sonance.musicplayer.util.NetworkHelper.isNetworkAvailable(context)) {
-                Log.i(TAG, "Cannot start Google Play connection: No internet connection.")
-                _isConnected.value = false
-                _statusMessage.value = "Offline: Waiting for internet connection"
-                pendingConnectionCallbacks.clear()
-                return
-            }
-
-            isConnecting = true
-            try {
-                client.startConnection(object : BillingClientStateListener {
-                    override fun onBillingSetupFinished(billingResult: BillingResult) {
-                        val callbacksToRun: List<() -> Unit>
-                        synchronized(connectionLock) {
-                            isConnecting = false
-                            callbacksToRun = ArrayList(pendingConnectionCallbacks)
-                            pendingConnectionCallbacks.clear()
-                        }
-                        if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
-                            Log.d(TAG, "BillingClient connected successfully")
-                            _isConnected.value = true
-                            _statusMessage.value = "Connected to Google Play Billing"
-                            queryProducts()
-                            queryExistingPurchases()
-                            callbacksToRun.forEach { cb -> runCatching { cb.invoke() } }
-                        } else {
-                            Log.w(TAG, "BillingClient setup failed with code: ${billingResult.responseCode}, ${billingResult.debugMessage}")
-                            _isConnected.value = false
-                            _statusMessage.value = "Google Play setup: ${billingResult.debugMessage.ifBlank { "Code ${billingResult.responseCode}" }}"
-                        }
-                    }
-
-                    override fun onBillingServiceDisconnected() {
-                        synchronized(connectionLock) {
-                            isConnecting = false
-                        }
-                        Log.w(TAG, "Billing service disconnected")
-                        _isConnected.value = false
-                        _statusMessage.value = "Google Play Billing disconnected"
-                    }
-                })
-            } catch (t: Throwable) {
-                synchronized(connectionLock) {
-                    isConnecting = false
-                    pendingConnectionCallbacks.clear()
+                shouldQueryNow = true
+                shouldStartNow = false
+            } else {
+                shouldQueryNow = false
+                if (onConnected != null) {
+                    pendingConnectionCallbacks.add(onConnected)
                 }
-                Log.e(TAG, "Error initiating BillingClient connection", t)
-                _isConnected.value = false
-                _statusMessage.value = "Billing connection error: ${t.message}"
+                if (isConnecting || client.connectionState == BillingClient.ConnectionState.CONNECTING) {
+                    Log.d(TAG, "BillingClient connection already in progress")
+                    return
+                }
+                if (!com.sonance.musicplayer.util.NetworkHelper.isNetworkAvailable(context)) {
+                    Log.i(TAG, "Cannot start Google Play connection: No internet connection.")
+                    _isConnected.value = false
+                    _statusMessage.value = "Offline: Waiting for internet connection"
+                    pendingConnectionCallbacks.clear()
+                    return
+                }
+                isConnecting = true
+                shouldStartNow = true
             }
+        }
+
+        if (shouldQueryNow) {
+            onConnected?.let { cb -> runCatching { cb.invoke() } }
+            queryProducts()
+            return
+        }
+        if (!shouldStartNow) return
+
+        try {
+            client.startConnection(object : BillingClientStateListener {
+                override fun onBillingSetupFinished(billingResult: BillingResult) {
+                    val callbacksToRun: List<() -> Unit>
+                    synchronized(connectionLock) {
+                        isConnecting = false
+                        callbacksToRun = ArrayList(pendingConnectionCallbacks)
+                        pendingConnectionCallbacks.clear()
+                    }
+                    if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
+                        Log.d(TAG, "BillingClient connected successfully")
+                        _isConnected.value = true
+                        _statusMessage.value = "Connected to Google Play Billing"
+                        queryProducts()
+                        queryExistingPurchases()
+                        callbacksToRun.forEach { cb -> runCatching { cb.invoke() } }
+                    } else {
+                        Log.w(TAG, "BillingClient setup failed with code: ${billingResult.responseCode}, ${billingResult.debugMessage}")
+                        _isConnected.value = false
+                        _statusMessage.value = "Google Play setup: ${billingResult.debugMessage.ifBlank { "Code ${billingResult.responseCode}" }}"
+                    }
+                }
+
+                override fun onBillingServiceDisconnected() {
+                    synchronized(connectionLock) {
+                        isConnecting = false
+                    }
+                    Log.w(TAG, "Billing service disconnected")
+                    _isConnected.value = false
+                    _statusMessage.value = "Google Play Billing disconnected"
+                }
+            })
+        } catch (t: Throwable) {
+            synchronized(connectionLock) {
+                isConnecting = false
+                pendingConnectionCallbacks.clear()
+            }
+            Log.e(TAG, "Error initiating BillingClient connection", t)
+            _isConnected.value = false
+            _statusMessage.value = "Billing connection error: ${t.message}"
         }
     }
 
@@ -295,9 +303,11 @@ class GooglePlayBillingManager private constructor(private val context: Context)
                         runCatching {
                             if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
                                 val list = queryProductDetailsResult.productDetailsList ?: emptyList()
-                                val current = _products.value.toMutableMap()
-                                list.forEach { current[it.productId] = it }
-                                _products.value = current
+                                synchronized(productsLock) {
+                                    val current = _products.value.toMutableMap()
+                                    list.forEach { current[it.productId] = it }
+                                    _products.value = current
+                                }
                                 Log.d(TAG, "INAPP products queried successfully: ${list.map { it.productId }}")
                             } else {
                                 Log.w(TAG, "queryProductDetailsAsync (INAPP) code: ${billingResult.responseCode}, msg: ${billingResult.debugMessage}")
@@ -324,9 +334,11 @@ class GooglePlayBillingManager private constructor(private val context: Context)
                         runCatching {
                             if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
                                 val list = queryProductDetailsResult.productDetailsList ?: emptyList()
-                                val current = _products.value.toMutableMap()
-                                list.forEach { current[it.productId] = it }
-                                _products.value = current
+                                synchronized(productsLock) {
+                                    val current = _products.value.toMutableMap()
+                                    list.forEach { current[it.productId] = it }
+                                    _products.value = current
+                                }
                                 Log.d(TAG, "SUBS products queried successfully: ${list.map { it.productId }}")
                             } else {
                                 Log.w(TAG, "queryProductDetailsAsync (SUBS) code: ${billingResult.responseCode}, msg: ${billingResult.debugMessage}")

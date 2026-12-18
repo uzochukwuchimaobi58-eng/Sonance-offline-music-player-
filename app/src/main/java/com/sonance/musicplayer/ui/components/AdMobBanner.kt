@@ -61,12 +61,25 @@ private const val TAG = "AdMobBanner"
 const val PRODUCTION_BANNER_UNIT_ID = "ca-app-pub-6322953088287505/5517813262"
 const val TEST_BANNER_UNIT_ID = "ca-app-pub-3940256099942544/6300978111"
 private const val RELOAD_COOLDOWN_MS = 60_000L
-private const val NETWORK_SETTLE_DELAY_MS = 550L
+private const val NETWORK_SETTLE_DELAY_MS = 1_500L
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+private fun hasValidatedInternetCapabilities(caps: NetworkCapabilities?): Boolean {
+    if (caps == null) return false
+    val hasInternet = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    val hasTransport = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+    if (!hasInternet || !hasTransport) return false
+    // Prefer validated internet on cellular/Wi-Fi so transient radio handoffs don't trigger WebView ad loads
+    return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ||
+        caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
 }
 
 private fun checkCurrentNetworkConnected(context: Context): Boolean {
@@ -75,38 +88,32 @@ private fun checkCurrentNetworkConnected(context: Context): Boolean {
             ?: return false
         val active = cm.activeNetwork ?: return false
         val caps = cm.getNetworkCapabilities(active) ?: return false
-        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-            (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
-                caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))
+        hasValidatedInternetCapabilities(caps)
     } catch (_: Throwable) {
         false
     }
 }
 
+/**
+ * Safely mutes HTML5 media autoplay inside AdMob WebViews using a non-mutating iterative walk.
+ * Never replaces AdMob's internal OnHierarchyChangeListener or invokes MobileAds IPC per child node.
+ */
 private fun hardenAdWebViewAudio(root: View) {
     try {
-        if (root is WebView) {
-            root.settings.mediaPlaybackRequiresUserGesture = true
-            try {
-                MobileAds.setAppMuted(true)
-                MobileAds.setAppVolume(0f)
-            } catch (_: Throwable) {}
-            PlaybackManager.peekInstance()?.markInternalAdActivity()
-        } else if (root is ViewGroup) {
-            root.setOnHierarchyChangeListener(object : ViewGroup.OnHierarchyChangeListener {
-                override fun onChildViewAdded(parent: View?, child: View?) {
-                    if (child != null) {
-                        PlaybackManager.peekInstance()?.markInternalAdActivity()
-                        hardenAdWebViewAudio(child)
-                    }
+        val queue = ArrayDeque<View>()
+        queue.add(root)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 64) {
+            val view = queue.removeFirst()
+            visited++
+            if (view is WebView) {
+                try {
+                    view.settings.mediaPlaybackRequiresUserGesture = true
+                } catch (_: Throwable) {}
+            } else if (view is ViewGroup) {
+                for (i in 0 until view.childCount) {
+                    view.getChildAt(i)?.let { queue.add(it) }
                 }
-
-                override fun onChildViewRemoved(parent: View?, child: View?) = Unit
-            })
-            for (i in 0 until root.childCount) {
-                hardenAdWebViewAudio(root.getChildAt(i))
             }
         }
     } catch (_: Throwable) {}
@@ -218,9 +225,14 @@ object PersistentBannerManager {
 
     fun ensureNetworkMonitor(context: Context) {
         val appCtx = context.applicationContext
-        val currentlyConnected = checkCurrentNetworkConnected(appCtx)
-        isOnlineState.value = currentlyConnected
         if (registeredNetworkCallback != null) return
+
+        val currentlyConnected = checkCurrentNetworkConnected(appCtx)
+        if (!currentlyConnected) {
+            isOnlineState.value = false
+        } else {
+            scheduleDebouncedOnlineState(true)
+        }
 
         val cm = appCtx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
         val callback = object : ConnectivityManager.NetworkCallback() {
@@ -229,12 +241,7 @@ object PersistentBannerManager {
             }
 
             override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                val hasInternet = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-                    (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
-                        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
-                        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN))
-                scheduleDebouncedOnlineState(hasInternet)
+                scheduleDebouncedOnlineState(hasValidatedInternetCapabilities(capabilities))
             }
 
             override fun onLost(network: Network) {
@@ -249,15 +256,16 @@ object PersistentBannerManager {
             registeredConnectivityManager = cm
             registeredNetworkCallback = callback
         } catch (_: Throwable) {
-            isOnlineState.value = checkCurrentNetworkConnected(appCtx)
+            scheduleDebouncedOnlineState(checkCurrentNetworkConnected(appCtx))
         }
     }
 
     private fun resolveStableBannerSize(context: Context): AdSize {
-        val dm = context.resources.displayMetrics
-        val density = dm.density.coerceAtLeast(1f)
-        val screenWidthDp = (dm.widthPixels / density).toInt().coerceIn(320, 728)
         return try {
+            val dm = context.resources?.displayMetrics ?: return AdSize.BANNER
+            val density = dm.density
+            if (density <= 0f || dm.widthPixels <= 0) return AdSize.BANNER
+            val screenWidthDp = (dm.widthPixels / density).toInt().coerceIn(320, 728)
             val adaptive = AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(context, screenWidthDp)
             if (adaptive.width > 0 && adaptive.height > 0) adaptive else AdSize.BANNER
         } catch (_: Throwable) {
@@ -279,17 +287,16 @@ object PersistentBannerManager {
         if (hostActivity == null && activity != null && cachedActivityHash != 0) {
             return
         }
-        val effectiveActivity = hostActivity ?: activity
-        if (effectiveActivity != null && (effectiveActivity.isFinishing || effectiveActivity.isDestroyed)) {
+        val effectiveActivity = hostActivity ?: activity ?: return
+        if (effectiveActivity.isFinishing || effectiveActivity.isDestroyed) {
             return
         }
-        // Never construct a new WebView-backed AdView while the app is backgrounded/paused
+        // Never construct a new WebView-backed AdView while the app is backgrounded/paused or offline
         if (cachedAdView == null && (!isForegroundState.value || !isOnline)) {
             return
         }
 
-        val hostContext: Context = effectiveActivity ?: context.applicationContext
-        val activityHash = effectiveActivity?.let { System.identityHashCode(it) } ?: 0
+        val activityHash = System.identityHashCode(effectiveActivity)
 
         if (cachedAdView != null && (cachedUnitId != unitId || (activityHash != 0 && cachedActivityHash != activityHash))) {
             destroyCachedAdView()
@@ -312,13 +319,13 @@ object PersistentBannerManager {
                     MobileAds.setAppVolume(0f)
                 } catch (_: Throwable) {}
 
-                val adSize = resolveStableBannerSize(hostContext)
+                val adSize = resolveStableBannerSize(effectiveActivity)
                 resolvedAdWidthDp = adSize.width.coerceAtLeast(320)
                 resolvedAdHeightDp = adSize.height.coerceAtLeast(50)
                 bannerWidthDpState.value = resolvedAdWidthDp.dp
                 bannerHeightDpState.value = resolvedAdHeightDp.dp
 
-                AdView(hostContext).apply {
+                AdView(effectiveActivity).apply {
                     setAdSize(adSize)
                     this.adUnitId = unitId
                     this.adListener = object : AdListener() {
@@ -510,10 +517,20 @@ object PersistentBannerManager {
         if (adView != null) {
             try {
                 (adView.parent as? ViewGroup)?.removeView(adView)
-                adView.pause()
-                adView.destroy()
-            } catch (t: Throwable) {
-                Log.e(TAG, "Error destroying persistent AdView", t)
+            } catch (_: Throwable) {}
+            val destroyAction = Runnable {
+                try {
+                    adView.pause()
+                    adView.destroy()
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Safe catch destroying persistent AdView: ${t.message}")
+                }
+            }
+            val handler = mainHandler()
+            if (handler != null) {
+                handler.post(destroyAction)
+            } else {
+                destroyAction.run()
             }
         }
     }
@@ -620,23 +637,31 @@ fun AdMobBanner(
                     .height(bannerHeightDp),
                 factory = { ctx ->
                     FrameLayout(ctx).apply {
-                        PersistentBannerManager.attachToHost(
-                            host = this,
-                            unitId = effectiveUnitId,
-                            context = context,
-                            isAdsReady = isAdsReady,
-                            isOnline = isOnline
-                        )
+                        post {
+                            if (isAttachedToWindow) {
+                                PersistentBannerManager.attachToHost(
+                                    host = this,
+                                    unitId = effectiveUnitId,
+                                    context = context,
+                                    isAdsReady = isAdsReady,
+                                    isOnline = isOnline
+                                )
+                            }
+                        }
                     }
                 },
                 update = { host ->
-                    PersistentBannerManager.attachToHost(
-                        host = host,
-                        unitId = effectiveUnitId,
-                        context = context,
-                        isAdsReady = isAdsReady,
-                        isOnline = isOnline
-                    )
+                    host.post {
+                        if (host.isAttachedToWindow) {
+                            PersistentBannerManager.attachToHost(
+                                host = host,
+                                unitId = effectiveUnitId,
+                                context = context,
+                                isAdsReady = isAdsReady,
+                                isOnline = isOnline
+                            )
+                        }
+                    }
                 },
                 onRelease = { host ->
                     PersistentBannerManager.detachHost(host)

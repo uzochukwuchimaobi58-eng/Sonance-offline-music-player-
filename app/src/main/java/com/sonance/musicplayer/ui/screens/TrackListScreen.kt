@@ -524,7 +524,7 @@ fun TrackListScreen(
                             ) {
                                 itemsIndexed(
                                     finalTracks,
-                                    key = { _, it -> it.id },
+                                    key = { index, it -> "${it.id}_$index" },
                                     contentType = { _, _ -> "track_row" }
                                 ) { index, track ->
                                     val isCurrent = track.id == currentTrackId

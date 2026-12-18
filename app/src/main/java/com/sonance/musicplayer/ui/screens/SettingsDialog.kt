@@ -16,6 +16,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -99,6 +100,7 @@ fun SettingsDialog(
     var showFaqDialog by remember { mutableStateOf(false) }
     var showFeedbackDialog by remember { mutableStateOf(false) }
     var showRatingDialog by remember { mutableStateOf(false) }
+    var showCrashLogDialog by remember { mutableStateOf(false) }
 
     // Battery optimization status check
     val powerManager = remember { context.getSystemService(Context.POWER_SERVICE) as? PowerManager }
@@ -737,6 +739,22 @@ fun SettingsDialog(
                         theme = theme
                     )
 
+                    val hasRecordedCrash = remember(isOpen, showCrashLogDialog) {
+                        try {
+                            !context.getSharedPreferences("sonance_crash_logs", Context.MODE_PRIVATE)
+                                .getString("last_crash", null).isNullOrBlank()
+                        } catch (_: Throwable) {
+                            false
+                        }
+                    }
+                    SettingActionItem(
+                        title = "Crash Diagnostics",
+                        subtitle = if (hasRecordedCrash) "Last crash log saved • Tap to view or copy" else "No crashes recorded on this device",
+                        trailingLabel = if (hasRecordedCrash) "View" else "OK",
+                        onClick = { showCrashLogDialog = true },
+                        theme = theme
+                    )
+
                     Spacer(modifier = Modifier.height(20.dp))
 
                     Column(
@@ -1051,7 +1069,7 @@ fun SettingsDialog(
                             .heightIn(max = 320.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(duplicates, key = { it.id }, contentType = { "duplicate_track" }) { tr ->
+                        itemsIndexed(duplicates, key = { index, it -> "${it.id}_$index" }, contentType = { _, _ -> "duplicate_track" }) { _, tr ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1371,6 +1389,97 @@ fun SettingsDialog(
                     colors = ButtonDefaults.buttonColors(containerColor = theme.accentColor)
                 ) {
                     Text("Close", color = Color.Black, fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+
+    if (showCrashLogDialog) {
+        val crashPrefs = remember { context.getSharedPreferences("sonance_crash_logs", Context.MODE_PRIVATE) }
+        var crashText by remember(showCrashLogDialog) {
+            mutableStateOf(crashPrefs.getString("last_crash", null).orEmpty())
+        }
+        val crashTimeMs = remember(showCrashLogDialog, crashText) {
+            crashPrefs.getLong("crash_time", 0L)
+        }
+        val crashTimeLabel = remember(crashTimeMs) {
+            if (crashTimeMs > 0L) {
+                java.text.SimpleDateFormat("MMM d, yyyy h:mm a", java.util.Locale.getDefault())
+                    .format(java.util.Date(crashTimeMs))
+            } else {
+                "Unknown time"
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { showCrashLogDialog = false },
+            containerColor = theme.sidebarBg,
+            title = {
+                Text("Crash Diagnostics", color = theme.textPrimary, fontWeight = FontWeight.Bold)
+            },
+            text = {
+                if (crashText.isBlank()) {
+                    Text(
+                        text = "No uncaught crash has been recorded on this device.",
+                        color = theme.textSecondary,
+                        fontSize = 13.sp
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Recorded: $crashTimeLabel",
+                            color = theme.accentColor,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.Black.copy(alpha = 0.45f))
+                                .verticalScroll(rememberScrollState())
+                                .padding(10.dp)
+                        ) {
+                            Text(
+                                text = crashText.take(4000),
+                                color = theme.textPrimary.copy(alpha = 0.9f),
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (crashText.isNotBlank()) {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+                            cm?.setPrimaryClip(android.content.ClipData.newPlainText("Sonance Crash Log", crashText))
+                            Toast.makeText(context, "Crash log copied", Toast.LENGTH_SHORT).show()
+                        }
+                        showCrashLogDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = theme.accentColor)
+                ) {
+                    Text(
+                        text = if (crashText.isNotBlank()) "Copy Log" else "Close",
+                        color = Color.Black,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            },
+            dismissButton = {
+                if (crashText.isNotBlank()) {
+                    TextButton(
+                        onClick = {
+                            crashPrefs.edit().remove("last_crash").remove("crash_time").apply()
+                            crashText = ""
+                            Toast.makeText(context, "Crash log cleared", Toast.LENGTH_SHORT).show()
+                        }
+                    ) {
+                        Text("Clear", color = theme.textSecondary)
+                    }
                 }
             }
         )

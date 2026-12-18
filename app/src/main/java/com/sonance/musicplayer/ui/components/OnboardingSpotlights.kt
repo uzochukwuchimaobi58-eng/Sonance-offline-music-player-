@@ -38,6 +38,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Wallpaper
+import androidx.compose.ui.res.painterResource
+import com.sonance.musicplayer.R
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -348,12 +350,21 @@ fun OnboardingSpotlightOverlay(
                                     .background(accentColor.copy(alpha = 0.18f)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(
-                                    imageVector = cardIcon,
-                                    contentDescription = null,
-                                    tint = accentColor,
-                                    modifier = Modifier.size(19.dp)
-                                )
+                                if (type == OnboardingSpotlightType.PLAYER_THEME) {
+                                    Icon(
+                                        painter = painterResource(id = R.drawable.ic_theme_shirt),
+                                        contentDescription = null,
+                                        tint = accentColor,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = cardIcon,
+                                        contentDescription = null,
+                                        tint = accentColor,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
                             }
                             Spacer(modifier = Modifier.width(10.dp))
                             Text(
