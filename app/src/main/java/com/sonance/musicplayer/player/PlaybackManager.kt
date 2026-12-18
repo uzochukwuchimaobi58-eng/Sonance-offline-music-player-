@@ -816,9 +816,37 @@ class PlaybackManager(
     }
 
     private var playJob: Job? = null
+    private var autoLyricsJob: Job? = null
+
+    private fun autoFetchLyricsInBackground(track: Track) {
+        autoLyricsJob?.cancel()
+        autoLyricsJob = scope.launch(Dispatchers.IO) {
+            try {
+                // Brief settle so rapid next/prev skips don't issue redundant HTTP calls
+                delay(300L)
+                val lyricsRepo = com.sonance.musicplayer.data.LyricsRepository.getInstance(context)
+                val result = lyricsRepo.load(track, forceNetworkRefresh = false)
+                if (result is com.sonance.musicplayer.data.LyricsState.Found && result.lines.isNotEmpty()) {
+                    val serialized = com.sonance.musicplayer.data.LyricsRepository.serializeLyrics(result)
+                    if (track.lyrics != serialized) {
+                        repository?.updateLyrics(track.id, serialized)
+                        val active = _currentTrack.value
+                        if (active != null && active.id == track.id && active.lyrics != serialized) {
+                            _currentTrack.value = active.copy(lyrics = serialized)
+                        }
+                    }
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                Log.w(tag, "Safe catch in background lyrics lookup for ${track.title}: ${t.message}")
+            }
+        }
+    }
 
     private fun loadAndPlay(track: Track, startPositionMs: Long = 0L) {
         playJob?.cancel()
+        autoFetchLyricsInBackground(track)
 
         val initialDuration = if (track.duration > 0L) track.duration * 1000L else 0L
         _durationMs.value = initialDuration

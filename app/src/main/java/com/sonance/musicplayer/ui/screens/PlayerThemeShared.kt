@@ -521,7 +521,7 @@ fun ThemeInlineLyricsCard(
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text("Lyrics not available", color = textColor, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Text("Lyrics not found", color = textColor, fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     Spacer(modifier = Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = state.onRetryLyrics) {

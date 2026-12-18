@@ -1,5 +1,8 @@
 package com.sonance.musicplayer
 
+import com.sonance.musicplayer.data.LyricLine
+import com.sonance.musicplayer.data.LyricsRepository
+import com.sonance.musicplayer.data.LyricsState
 import com.sonance.musicplayer.lyrics.LyricsQueryCleaner
 import com.sonance.musicplayer.ui.components.InterstitialAdController
 import org.junit.Assert.assertEquals
@@ -65,8 +68,100 @@ class LyricsAndAdPolicyTest {
     }
 
     @Test
-    fun interstitialAdsAreDisabledForAllUsers() {
-        assertFalse(InterstitialAdController.shouldTriggerInterstitial(isPro = false, admobEnabled = true))
-        assertFalse(InterstitialAdController.shouldTriggerInterstitial(isPro = true, admobEnabled = true))
+    fun interstitialAdsRequireRewardedAdAndActiveInAppUsage() {
+        val thresholdMs = InterstitialAdController.DEFAULT_ACTIVE_INTERVAL_MS
+        assertTrue(thresholdMs in InterstitialAdController.MIN_ACTIVE_INTERVAL_MS..InterstitialAdController.MAX_ACTIVE_INTERVAL_MS)
+
+        // Never on app launch or before rewarded ad has shown
+        assertFalse(
+            InterstitialAdController.shouldTriggerInterstitial(
+                isPro = false,
+                admobEnabled = true,
+                isOnline = true,
+                hasShownRewardedAd = false,
+                accumulatedActiveInAppMs = thresholdMs + 60_000L
+            )
+        )
+
+        // Blocked before 40-60 min active in-app usage
+        assertFalse(
+            InterstitialAdController.shouldTriggerInterstitial(
+                isPro = false,
+                admobEnabled = true,
+                isOnline = true,
+                hasShownRewardedAd = true,
+                accumulatedActiveInAppMs = 39L * 60L * 1000L
+            )
+        )
+
+        // Blocked for PRO or offline
+        assertFalse(
+            InterstitialAdController.shouldTriggerInterstitial(
+                isPro = true,
+                admobEnabled = true,
+                isOnline = true,
+                hasShownRewardedAd = true,
+                accumulatedActiveInAppMs = thresholdMs
+            )
+        )
+        assertFalse(
+            InterstitialAdController.shouldTriggerInterstitial(
+                isPro = false,
+                admobEnabled = true,
+                isOnline = false,
+                hasShownRewardedAd = true,
+                accumulatedActiveInAppMs = thresholdMs
+            )
+        )
+
+        // Allowed once rewarded ad shown + >= 45m active app time while online & free
+        assertTrue(
+            InterstitialAdController.shouldTriggerInterstitial(
+                isPro = false,
+                admobEnabled = true,
+                isOnline = true,
+                hasShownRewardedAd = true,
+                accumulatedActiveInAppMs = thresholdMs
+            )
+        )
+    }
+
+    @Test
+    fun interstitialPreload_waitsUntilRewardedShownAndNearActiveThreshold() {
+        assertFalse(
+            InterstitialAdController.shouldPreloadInterstitial(
+                isPro = false,
+                admobEnabled = true,
+                isOnline = true,
+                hasShownRewardedAd = true,
+                accumulatedActiveInAppMs = 10L * 60L * 1000L
+            )
+        )
+        assertTrue(
+            InterstitialAdController.shouldPreloadInterstitial(
+                isPro = false,
+                admobEnabled = true,
+                isOnline = true,
+                hasShownRewardedAd = true,
+                accumulatedActiveInAppMs = InterstitialAdController.DEFAULT_ACTIVE_INTERVAL_MS - 60_000L
+            )
+        )
+    }
+
+    @Test
+    fun serializeLyrics_preservesSyncedTimestampsAndPlainText() {
+        val synced = LyricsState.Found(
+            lines = listOf(LyricLine(12_340L, "Hello world"), LyricLine(65_000L, "Chorus")),
+            synced = true,
+            source = "LRCLIB"
+        )
+        assertEquals("[00:12.34]Hello world\n[01:05.00]Chorus", LyricsRepository.serializeLyrics(synced))
+
+        val plain = LyricsState.Found(
+            lines = listOf(LyricLine(-1L, "Line A"), LyricLine(-1L, "Line B")),
+            synced = false,
+            source = "Lyrics.ovh"
+        )
+        assertEquals("Line A\nLine B", LyricsRepository.serializeLyrics(plain))
     }
 }

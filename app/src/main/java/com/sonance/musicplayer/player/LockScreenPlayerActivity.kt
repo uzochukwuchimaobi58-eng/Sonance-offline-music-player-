@@ -13,6 +13,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -34,6 +35,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -58,6 +62,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -83,6 +88,9 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import com.sonance.musicplayer.R
+import com.sonance.musicplayer.data.LyricsRepository
+import com.sonance.musicplayer.data.LyricsState
+import com.sonance.musicplayer.lyrics.LyricsQueryCleaner
 import com.sonance.musicplayer.model.PlayerSettings
 import com.sonance.musicplayer.model.RepeatMode
 import com.sonance.musicplayer.ui.theme.SonanceTheme
@@ -173,6 +181,52 @@ private fun LockScreenPlayerScreen(
     if (track == null) {
         LaunchedEffect(Unit) { onDismiss() }
         return
+    }
+
+    val lyricsRepo = remember(context) { LyricsRepository.getInstance(context) }
+    var savedLyrics by remember(track.id) {
+        mutableStateOf<LyricsState.Found?>(
+            (lyricsRepo.peekCachedLyrics(track.id) as? LyricsState.Found)?.takeIf { it.lines.isNotEmpty() }
+                ?: if (track.lyrics.isNotBlank()) {
+                    val synced = LyricsQueryCleaner.parseLrc(track.lyrics)
+                    if (synced.isNotEmpty()) LyricsState.Found(synced, true, "Saved LRC")
+                    else LyricsQueryCleaner.parsePlainLines(track.lyrics).takeIf { it.isNotEmpty() }
+                        ?.let { LyricsState.Found(it, false, "Saved") }
+                } else null
+        )
+    }
+    var showLyricsOnCard by remember(track.id) { mutableStateOf(true) }
+    val lyricsListState = rememberLazyListState()
+
+    LaunchedEffect(track.id) {
+        val loadedSaved = lyricsRepo.loadSavedFromInternalStorage(track)
+        if (loadedSaved != null && loadedSaved.lines.isNotEmpty()) {
+            savedLyrics = loadedSaved
+        }
+        lyricsRepo.observeLyricsForTrack(track.id).collect { state ->
+            if (state is LyricsState.Found && state.lines.isNotEmpty()) {
+                savedLyrics = state
+            }
+        }
+    }
+
+    val activeLyricIndex = remember(currentPosMs, savedLyrics) {
+        val ls = savedLyrics
+        if (ls != null && ls.synced && ls.lines.isNotEmpty()) {
+            var found = -1
+            for (i in ls.lines.indices) {
+                if (currentPosMs >= ls.lines[i].timeMs) found = i else break
+            }
+            found
+        } else -1
+    }
+
+    LaunchedEffect(activeLyricIndex, showLyricsOnCard) {
+        if (showLyricsOnCard && activeLyricIndex >= 0) {
+            try {
+                lyricsListState.animateScrollToItem((activeLyricIndex - 2).coerceAtLeast(0))
+            } catch (_: Throwable) {}
+        }
     }
 
     var clockTickMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -267,7 +321,7 @@ private fun LockScreenPlayerScreen(
             )
         }
 
-        // Rich atmospheric dark overlay for readable clock & controls
+        // Rich atmospheric dark overlay for readable clock, lyrics & controls
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -314,39 +368,175 @@ private fun LockScreenPlayerScreen(
                 )
             }
 
-            // Centerpiece Square Album Artwork Screensaver Card
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth(0.78f)
-                    .aspectRatio(1f),
-                shape = RoundedCornerShape(24.dp),
-                color = Color(0xFF141822),
-                shadowElevation = 18.dp
-            ) {
-                if (track.coverArt.isNotBlank()) {
-                    AsyncImage(
-                        model = track.coverArt,
-                        contentDescription = track.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Box(
+            // Centerpiece: Automatically show saved lyrics from internal storage when available, or Album Artwork
+            val currentSavedLyrics = savedLyrics
+            if (currentSavedLyrics != null && showLyricsOnCard) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth(0.92f)
+                        .weight(1f)
+                        .padding(vertical = 12.dp)
+                        .testTag("lock_screen_lyrics_card"),
+                    shape = RoundedCornerShape(24.dp),
+                    color = Color(0xFF0B0F17).copy(alpha = 0.78f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
+                    shadowElevation = 18.dp
+                ) {
+                    Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(
-                                Brush.linearGradient(
-                                    listOf(Color(0xFF1B2434), Color(0xFF0E141E))
-                                )
-                            ),
-                        contentAlignment = Alignment.Center
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.MusicNote,
-                            contentDescription = track.title,
-                            tint = accentGreen,
-                            modifier = Modifier.size(84.dp)
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Surface(
+                                    modifier = Modifier.size(28.dp),
+                                    shape = RoundedCornerShape(7.dp),
+                                    color = Color(0xFF1B2434)
+                                ) {
+                                    if (track.coverArt.isNotBlank()) {
+                                        AsyncImage(
+                                            model = track.coverArt,
+                                            contentDescription = track.title,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = Icons.Default.MusicNote,
+                                                contentDescription = null,
+                                                tint = accentGreen,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (currentSavedLyrics.synced) "SYNCED LYRICS" else "SAVED LYRICS",
+                                    color = accentGreen,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = 0.8.sp
+                                )
+                            }
+
+                            Surface(
+                                onClick = { showLyricsOnCard = false },
+                                shape = RoundedCornerShape(14.dp),
+                                color = Color.White.copy(alpha = 0.12f),
+                                modifier = Modifier.testTag("lock_btn_show_cover")
+                            ) {
+                                Text(
+                                    text = "Cover",
+                                    color = Color.White.copy(alpha = 0.9f),
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        LazyColumn(
+                            state = lyricsListState,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            itemsIndexed(currentSavedLyrics.lines) { idx, line ->
+                                val isActive = idx == activeLyricIndex
+                                Text(
+                                    text = line.text.ifBlank { "♪" },
+                                    color = when {
+                                        isActive -> accentGreen
+                                        currentSavedLyrics.synced -> Color.White.copy(alpha = 0.56f)
+                                        else -> Color.White.copy(alpha = 0.88f)
+                                    },
+                                    fontSize = if (isActive) 19.sp else 15.sp,
+                                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.Medium,
+                                    textAlign = TextAlign.Center,
+                                    lineHeight = if (isActive) 25.sp else 21.sp,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            if (currentSavedLyrics.synced && line.timeMs >= 0L) {
+                                                playbackManager.seekTo(line.timeMs)
+                                            }
+                                        }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.78f)
+                        .aspectRatio(1f),
+                    contentAlignment = Alignment.TopEnd
+                ) {
+                    Surface(
+                        modifier = Modifier.fillMaxSize(),
+                        shape = RoundedCornerShape(24.dp),
+                        color = Color(0xFF141822),
+                        shadowElevation = 18.dp
+                    ) {
+                        if (track.coverArt.isNotBlank()) {
+                            AsyncImage(
+                                model = track.coverArt,
+                                contentDescription = track.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.linearGradient(
+                                            listOf(Color(0xFF1B2434), Color(0xFF0E141E))
+                                        )
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.MusicNote,
+                                    contentDescription = track.title,
+                                    tint = accentGreen,
+                                    modifier = Modifier.size(84.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (currentSavedLyrics != null) {
+                        Surface(
+                            onClick = { showLyricsOnCard = true },
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color.Black.copy(alpha = 0.72f),
+                            border = BorderStroke(1.dp, accentGreen.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .padding(12.dp)
+                                .testTag("lock_btn_show_lyrics")
+                        ) {
+                            Text(
+                                text = "Lyrics",
+                                color = accentGreen,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            )
+                        }
                     }
                 }
             }

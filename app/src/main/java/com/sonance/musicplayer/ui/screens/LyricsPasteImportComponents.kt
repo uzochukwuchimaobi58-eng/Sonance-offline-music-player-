@@ -128,7 +128,7 @@ fun LyricsEmptyAndUploadSection(
         Spacer(modifier = Modifier.height(18.dp))
 
         Text(
-            text = "No lyrics yet",
+            text = "Lyrics not found",
             color = primaryTextColor,
             fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
@@ -139,9 +139,9 @@ fun LyricsEmptyAndUploadSection(
 
         Text(
             text = if (isOffline) {
-                "You are offline. Choose how to add lyrics"
+                "Lyrics not found offline. Connect data or add lyrics below"
             } else {
-                "No lyrics found online. Choose how to add lyrics"
+                "Lyrics not found from the 3 websites. Choose how to add lyrics"
             },
             color = secondaryTextColor,
             fontSize = 14.sp,

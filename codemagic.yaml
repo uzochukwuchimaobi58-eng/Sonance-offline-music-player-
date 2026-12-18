@@ -26,10 +26,11 @@ workflows:
 
       - name: Build Android Release (AAB)
         script: |
-          if [ -n "$CM_KEYSTORE_PATH" ]; then
+          if [ -n "$CM_KEYSTORE_PATH" ] && [ -f "$CM_KEYSTORE_PATH" ]; then
             echo "Found Codemagic Keystore at $CM_KEYSTORE_PATH"
           else
-            echo "WARNING: CM_KEYSTORE_PATH is not set. Check Codemagic code signing settings!"
+            echo "ERROR: CM_KEYSTORE_PATH is missing or not found. Aborting to prevent falling back to debug signing."
+            exit 1
           fi
           ./gradlew bundleRelease --stacktrace
 

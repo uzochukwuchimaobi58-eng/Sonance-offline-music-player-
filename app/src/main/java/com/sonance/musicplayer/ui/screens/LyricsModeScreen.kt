@@ -54,7 +54,7 @@ fun LyricsModeScreen(
     val context = LocalContext.current
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
-    val lyricsRepo = remember { LyricsRepository(context) }
+    val lyricsRepo = remember(context) { LyricsRepository.getInstance(context) }
 
     var lyricsState by remember { mutableStateOf<LyricsState>(LyricsState.None) }
     var lyricsJob by remember { mutableStateOf<Job?>(null) }
@@ -174,7 +174,7 @@ fun LyricsModeScreen(
                                 val s = lyricsState as LyricsState.Found
                                 if (s.synced) "Synchronized • ${s.source}" else s.source
                             }
-                            is LyricsState.NotFound -> "No lyrics yet"
+                            is LyricsState.NotFound -> "Lyrics not found"
                             else -> cleanArtistName(track?.artist.orEmpty())
                         },
                         color = if (lyricsState is LyricsState.Loading) theme.accentColor else theme.textSecondary,

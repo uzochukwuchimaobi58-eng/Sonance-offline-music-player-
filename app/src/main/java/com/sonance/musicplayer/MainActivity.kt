@@ -191,7 +191,7 @@ class MainActivity : ComponentActivity() {
                     val isLibraryOrHomeOrVideo = newView == ActiveView.HOME ||
                         newView == ActiveView.LIBRARY ||
                         newView == ActiveView.VIDEOS
-                    enterMusicSectionWithOnceRewarded(isMusicLibraryOrHome = isLibraryOrHomeOrVideo) {
+                    val performNavigation = {
                         searchQuery = ""
                         if (activeView != newView || activePlaylistId != newPlaylistId) {
                             viewBackStack.add(activeView)
@@ -209,6 +209,18 @@ class MainActivity : ComponentActivity() {
                                     repository.scanMediaStore(force = true)
                                 }
                             }
+                        }
+                    }
+
+                    InterstitialAdController.maybeShowOnNaturalTransition(
+                        activity = this@MainActivity,
+                        isPro = isProEffective,
+                        admobEnabled = remoteSettings.admobEnabled,
+                        isOnline = PersistentBannerManager.isOnlineState.value,
+                        adUnitId = remoteSettings.admobInterstitialUnitId
+                    ) {
+                        enterMusicSectionWithOnceRewarded(isMusicLibraryOrHome = isLibraryOrHomeOrVideo) {
+                            performNavigation()
                         }
                     }
                 }
@@ -235,6 +247,7 @@ class MainActivity : ComponentActivity() {
             var isVideoFullscreen by remember { mutableStateOf(false) }
             var isVideoSearchOpen by remember { mutableStateOf(false) }
             var isVideoMoreSheetOpen by remember { mutableStateOf(false) }
+            var isScreenSaverOpen by remember { mutableStateOf(false) }
 
             LaunchedEffect(activeView) {
                 if (activeView != ActiveView.VIDEOS) {
@@ -255,6 +268,7 @@ class MainActivity : ComponentActivity() {
 
             val handleBack: () -> Unit = {
                 when {
+                    isScreenSaverOpen -> isScreenSaverOpen = false
                     isProUpgradeOpen -> isProUpgradeOpen = false
                     trimmingTrack != null -> {
                         trimmingTrack = null
@@ -656,6 +670,29 @@ class MainActivity : ComponentActivity() {
                 onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
             }
 
+            // Accumulate active foreground in-app time (NOT daily wall-clock time) for 45-min interstitial cadence
+            LaunchedEffect(isProEffective, remoteSettings.admobEnabled, isOnlineForAds, isAdsInitialized) {
+                if (!isProEffective && remoteSettings.admobEnabled && isOnlineForAds && isAdsInitialized) {
+                    var lastTickMs = android.os.SystemClock.elapsedRealtime()
+                    while (kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.isActive == true) {
+                        kotlinx.coroutines.delay(15_000L)
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        val delta = now - lastTickMs
+                        lastTickMs = now
+                        if (lifecycleOwner.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                            InterstitialAdController.accumulateActiveTime(applicationContext, delta)
+                            InterstitialAdController.loadInterstitialIfEligible(
+                                context = applicationContext,
+                                isPro = isProEffective,
+                                admobEnabled = remoteSettings.admobEnabled,
+                                isOnline = isOnlineForAds,
+                                adUnitId = remoteSettings.admobInterstitialUnitId
+                            )
+                        }
+                    }
+                }
+            }
+
             LaunchedEffect(Unit) {
                 PersistentBannerManager.ensureNetworkMonitor(applicationContext)
                 val hasPerm = checkAudioPermission()
@@ -829,6 +866,19 @@ class MainActivity : ComponentActivity() {
                         isPro = isProEffective,
                         admobEnabled = remoteSettings.admobEnabled,
                         onOpenProUpgrade = { isProUpgradeOpen = true }
+                    )
+                } else if (isScreenSaverOpen) {
+                    MusicScreenSaverScreen(
+                        track = currentTrack,
+                        isPlaying = isPlaying,
+                        currentPosMs = currentPosMs,
+                        onTogglePlay = { playbackManager.togglePlayPause() },
+                        onPrev = { playbackManager.skipToPrevious() },
+                        onNext = { playbackManager.skipToNext() },
+                        onSeek = { playbackManager.seekTo(it) },
+                        onExit = { isScreenSaverOpen = false },
+                        timeFormatPreference = playerSettings.lockScreenTimeFormat,
+                        theme = theme
                     )
                 } else if (isLyricsModeOpen) {
                     LyricsModeScreen(
@@ -1390,6 +1440,10 @@ class MainActivity : ComponentActivity() {
                     onOpenWallpapers = { isThemePickerOpen = true },
                     onOpenProUpgrade = { isProUpgradeOpen = true },
                     onUpdateLyrics = { trId, lyrics -> repository.updateLyrics(trId, lyrics) },
+                    onOpenScreenSaver = {
+                        isFullPlayerOpen = false
+                        isScreenSaverOpen = true
+                    },
                     showThemeSpotlight = !showSplashScreen &&
                         hasAudioPermission &&
                         !seenThemePrompt &&
@@ -1549,6 +1603,10 @@ class MainActivity : ComponentActivity() {
                     onOpenProUpgrade = { isProUpgradeOpen = true },
                     onSetDevProState = { isPro -> repository.setDevProState(isPro) },
                     onOpenThemes = { isThemePickerOpen = true },
+                    onOpenScreenSaver = {
+                        isSettingsOpen = false
+                        isScreenSaverOpen = true
+                    },
                     theme = theme,
                     customWallpaperUri = customWallpaperUri,
                     admobEnabled = remoteSettings.admobEnabled

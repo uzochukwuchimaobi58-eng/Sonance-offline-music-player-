@@ -247,4 +247,13 @@ class MonetizationAndAdPolicyTest {
             )
         )
     }
+
+    @Test
+    fun userOptInRewardedAds_alwaysAllowedBeyondAutomaticCapToUnlockFeatures() {
+        assertTrue(RewardedAdController.allowOptInBeyondAutoCap(isUserOptIn = true, autoCapReached = true))
+        assertTrue(RewardedAdController.allowOptInBeyondAutoCap(isUserOptIn = true, autoCapReached = false))
+        assertFalse(RewardedAdController.allowOptInBeyondAutoCap(isUserOptIn = false, autoCapReached = true))
+        assertTrue(RewardedAdController.canShowUserOptInRewardedAd(isOnline = true, admobEnabled = true))
+        assertFalse(RewardedAdController.canShowUserOptInRewardedAd(isOnline = false, admobEnabled = true))
+    }
 }

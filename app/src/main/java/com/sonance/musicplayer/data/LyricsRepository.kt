@@ -12,9 +12,16 @@ import com.sonance.musicplayer.lyrics.LyricsProviderResult
 import com.sonance.musicplayer.lyrics.LyricsQueryCleaner
 import com.sonance.musicplayer.model.Track
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
@@ -23,6 +30,7 @@ import java.io.FileInputStream
 import java.io.InputStream
 import java.nio.charset.Charset
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.ConcurrentHashMap
 
 typealias Song = Track
 
@@ -40,8 +48,9 @@ sealed interface LyricsState {
 }
 
 /**
- * Gets lyrics using offline sources first and then the 3 online providers:
- * Cache -> Track Saved -> Sidecar .lrc/.txt -> ID3v2 USLT/SYLT -> LRCLIB -> Lyrics.ovh -> Karalyr/Lyrist.
+ * Gets lyrics using offline internal-storage sources first and then the 3 online websites:
+ * Internal Storage (filesDir/lyrics) -> Track Saved -> Sidecar .lrc/.txt -> ID3v2 USLT/SYLT -> LRCLIB -> Lyrics.ovh -> Karalyr/Lyrist.
+ * All found lyrics are persisted to internal storage so Lock Screen and Music Screen Saver display them automatically.
  */
 class LyricsRepository(private val ctx: Context) {
 
@@ -56,6 +65,19 @@ class LyricsRepository(private val ctx: Context) {
                 instance ?: LyricsRepository(ctx.applicationContext).also { instance = it }
             }
         }
+
+        fun serializeLyrics(state: LyricsState.Found): String {
+            return state.lines.joinToString("\n") { line ->
+                if (state.synced && line.timeMs >= 0L) {
+                    val min = (line.timeMs / 1000L) / 60L
+                    val sec = (line.timeMs / 1000L) % 60L
+                    val frac = (line.timeMs % 1000L) / 10L
+                    String.format(java.util.Locale.ROOT, "[%02d:%02d.%02d]%s", min, sec, frac, line.text)
+                } else {
+                    line.text
+                }
+            }
+        }
     }
 
     private val appCtx = ctx.applicationContext
@@ -63,9 +85,33 @@ class LyricsRepository(private val ctx: Context) {
     private val lyricsOvhProvider by lazy { LyricsOvhProvider() }
     private val karalyrProvider by lazy { KaralyrProvider() }
 
+    private val lyricsDir: File by lazy {
+        File(appCtx.filesDir, "lyrics").apply {
+            try { mkdirs() } catch (_: Throwable) {}
+        }
+    }
+
+    private val inMemoryCache = ConcurrentHashMap<String, LyricsState>()
+    private val inFlightLoads = ConcurrentHashMap<String, Deferred<LyricsState>>()
+    private val _lyricsUpdates = MutableStateFlow<Pair<String, LyricsState>?>(null)
+
+    fun observeLyricsForTrack(trackId: String): Flow<LyricsState?> {
+        return _lyricsUpdates
+            .map { pair -> if (pair != null && pair.first == trackId) pair.second else inMemoryCache[trackId] }
+            .onStart { emit(inMemoryCache[trackId]) }
+            .distinctUntilChanged()
+    }
+
+    fun peekCachedLyrics(trackId: String): LyricsState? = inMemoryCache[trackId]
+
+    private fun publishState(trackId: String, state: LyricsState) {
+        inMemoryCache[trackId] = state
+        _lyricsUpdates.value = trackId to state
+    }
+
     fun isNetworkAvailable(): Boolean {
         return try {
-            val cm = ctx.applicationContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            val cm = appCtx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
                 ?: return false
             val net = cm.activeNetwork ?: return false
             val caps = cm.getNetworkCapabilities(net) ?: return false
@@ -79,10 +125,26 @@ class LyricsRepository(private val ctx: Context) {
         }
     }
 
-    private fun cacheFileFor(track: Track): File {
-        val safeId = track.id.replace(Regex("[^a-zA-Z0-9_]"), "_")
-        return File(ctx.filesDir, "lyrics_${safeId}.json")
+    private fun safeTrackKey(track: Track): String =
+        track.id.replace(Regex("[^a-zA-Z0-9_]"), "_").ifBlank { track.title.hashCode().toString() }
+
+    private fun normalizedSongKey(track: Track): String {
+        val cleaned = LyricsQueryCleaner.cleanQuery(track.title, track.artist)
+        val raw = "${cleaned.coreTitle.lowercase()}|${cleaned.usablePrimaryArtist.lowercase()}"
+        return "norm_" + raw.hashCode().toUInt().toString(16)
     }
+
+    private fun cacheFileFor(track: Track): File =
+        File(lyricsDir, "lyrics_${safeTrackKey(track)}.json")
+
+    private fun legacyCacheFileFor(track: Track): File =
+        File(appCtx.filesDir, "lyrics_${safeTrackKey(track)}.json")
+
+    private fun normalizedCacheFileFor(track: Track): File =
+        File(lyricsDir, "${normalizedSongKey(track)}.json")
+
+    private fun rawReadableLyricsFileFor(track: Track, isSynced: Boolean): File =
+        File(lyricsDir, "lyrics_${safeTrackKey(track)}${if (isSynced) ".lrc" else ".txt"}")
 
     suspend fun saveCustomLyrics(
         track: Track,
@@ -91,7 +153,9 @@ class LyricsRepository(private val ctx: Context) {
     ): LyricsState = withContext(Dispatchers.IO) {
         val trimmed = rawText.trim()
         if (trimmed.isBlank()) {
-            return@withContext LyricsState.NotFound(isOffline = !isNetworkAvailable())
+            return@withContext LyricsState.NotFound(isOffline = !isNetworkAvailable()).also {
+                publishState(track.id, it)
+            }
         }
         val parsedLrc = LyricsQueryCleaner.parseLrc(trimmed)
         val result = if (parsedLrc.isNotEmpty()) {
@@ -99,84 +163,176 @@ class LyricsRepository(private val ctx: Context) {
         } else {
             val plain = LyricsQueryCleaner.parsePlainLines(trimmed)
             if (plain.isEmpty()) {
-                return@withContext LyricsState.NotFound(isOffline = !isNetworkAvailable())
+                return@withContext LyricsState.NotFound(isOffline = !isNetworkAvailable()).also {
+                    publishState(track.id, it)
+                }
             }
             LyricsProviderResult(lines = plain, isSynced = false, source = source)
         }
-        saveCache(cacheFileFor(track), result)
-        LyricsState.Found(lines = result.lines, synced = result.isSynced, source = result.source)
+        saveToInternalStorage(track, result)
+        LyricsState.Found(lines = result.lines, synced = result.isSynced, source = result.source).also {
+            publishState(track.id, it)
+        }
     }
 
-    suspend fun load(track: Track, forceNetworkRefresh: Boolean = false): LyricsState = withContext(Dispatchers.IO) {
+    /**
+     * Reads saved lyrics strictly from internal storage (cache JSON, .lrc/.txt, saved track metadata,
+     * local sidecar file, or embedded ID3 tags) without hitting the network. Used by Lock Screen and Screen Saver.
+     */
+    suspend fun loadSavedFromInternalStorage(track: Track): LyricsState.Found? = withContext(Dispatchers.IO) {
         try {
-            val cache = cacheFileFor(track)
+            val cachedInMem = inMemoryCache[track.id]
+            if (cachedInMem is LyricsState.Found && cachedInMem.lines.isNotEmpty()) {
+                return@withContext cachedInMem
+            }
 
-            // 1. Check local phone cache
-            if (!forceNetworkRefresh && cache.exists()) {
-                try {
-                    val cachedContent = cache.readText().trim()
-                    if (cachedContent.isNotBlank()) {
-                        val json = JSONObject(cachedContent)
-                        val state = parse(json)
-                        if (state is LyricsState.Found) return@withContext state
+            // Check internal storage JSON files (primary ID, normalized song key, legacy path)
+            val candidateFiles = listOf(
+                cacheFileFor(track),
+                normalizedCacheFileFor(track),
+                legacyCacheFileFor(track)
+            )
+            for (file in candidateFiles) {
+                if (file.exists()) {
+                    try {
+                        val content = file.readText().trim()
+                        if (content.isNotBlank()) {
+                            val parsed = parse(JSONObject(content))
+                            if (parsed is LyricsState.Found && parsed.lines.isNotEmpty()) {
+                                publishState(track.id, parsed)
+                                return@withContext parsed
+                            }
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Internal storage lyrics read error: ${e.message}")
                     }
-                } catch (ce: Exception) {
-                    Log.w(TAG, "Cache parse error: ${ce.message}")
                 }
             }
 
-            // 2. If track model already has saved lyrics (either synced LRC or plain text)
-            if (!forceNetworkRefresh && track.lyrics.isNotBlank()) {
+            // Check internal .lrc / .txt raw saved files
+            for (syncedFlag in listOf(true, false)) {
+                val rawFile = rawReadableLyricsFileFor(track, syncedFlag)
+                if (rawFile.exists()) {
+                    val rawText = rawFile.readText().trim()
+                    if (rawText.isNotBlank()) {
+                        val lrcLines = LyricsQueryCleaner.parseLrc(rawText)
+                        if (lrcLines.isNotEmpty()) {
+                            return@withContext LyricsState.Found(lrcLines, true, "Saved LRC").also {
+                                publishState(track.id, it)
+                            }
+                        }
+                        val plainLines = LyricsQueryCleaner.parsePlainLines(rawText)
+                        if (plainLines.isNotEmpty()) {
+                            return@withContext LyricsState.Found(plainLines, false, "Saved").also {
+                                publishState(track.id, it)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Check track model saved lyrics
+            if (track.lyrics.isNotBlank()) {
                 val syncedLines = LyricsQueryCleaner.parseLrc(track.lyrics)
                 if (syncedLines.isNotEmpty()) {
-                    return@withContext LyricsState.Found(syncedLines, true, "Saved LRC")
+                    return@withContext LyricsState.Found(syncedLines, true, "Saved LRC").also {
+                        publishState(track.id, it)
+                    }
                 }
                 val plainLines = LyricsQueryCleaner.parsePlainLines(track.lyrics)
                 if (plainLines.isNotEmpty()) {
-                    return@withContext LyricsState.Found(plainLines, false, "Saved")
+                    return@withContext LyricsState.Found(plainLines, false, "Saved").also {
+                        publishState(track.id, it)
+                    }
                 }
             }
 
-            // 3. Try scanning local .lrc or .txt file in the same directory on device storage
+            // Check sidecar .lrc/.txt next to audio file
             val localLrc = findLocalLrcFile(track)
             if (!localLrc.isNullOrBlank()) {
                 val synced = LyricsQueryCleaner.parseLrc(localLrc)
                 if (synced.isNotEmpty()) {
-                    return@withContext LyricsState.Found(synced, true, "Local File")
+                    return@withContext LyricsState.Found(synced, true, "Local File").also {
+                        publishState(track.id, it)
+                    }
                 }
                 val plain = LyricsQueryCleaner.parsePlainLines(localLrc)
                 if (plain.isNotEmpty()) {
-                    return@withContext LyricsState.Found(plain, false, "Local File")
+                    return@withContext LyricsState.Found(plain, false, "Local File").also {
+                        publishState(track.id, it)
+                    }
                 }
             }
 
-            // 4. Try extracting embedded ID3v2 USLT/SYLT lyrics from audio file
+            // Check ID3v2 embedded lyrics
             val embedded = extractEmbeddedLyrics(track)
             if (!embedded.isNullOrBlank()) {
                 val synced = LyricsQueryCleaner.parseLrc(embedded)
                 if (synced.isNotEmpty()) {
-                    return@withContext LyricsState.Found(synced, true, "ID3 Tag")
+                    return@withContext LyricsState.Found(synced, true, "ID3 Tag").also {
+                        publishState(track.id, it)
+                    }
                 }
                 val plain = LyricsQueryCleaner.parsePlainLines(embedded)
                 if (plain.isNotEmpty()) {
-                    return@withContext LyricsState.Found(plain, false, "ID3 Tag")
+                    return@withContext LyricsState.Found(plain, false, "ID3 Tag").also {
+                        publishState(track.id, it)
+                    }
                 }
             }
 
-            // 5. If device is offline, immediately surface offline NotFound state
-            val online = isNetworkAvailable()
-            if (!online) {
-                return@withContext LyricsState.NotFound(isOffline = true)
+            null
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    suspend fun load(track: Track, forceNetworkRefresh: Boolean = false): LyricsState = withContext(Dispatchers.IO) {
+        if (!forceNetworkRefresh) {
+            val saved = loadSavedFromInternalStorage(track)
+            if (saved != null) return@withContext saved
+
+            inFlightLoads[track.id]?.let { existingJob ->
+                return@withContext existingJob.await()
+            }
+        }
+
+        val deferred = CompletableDeferred<LyricsState>()
+        if (!forceNetworkRefresh) {
+            val raced = inFlightLoads.putIfAbsent(track.id, deferred)
+            if (raced != null) {
+                return@withContext raced.await()
+            }
+        }
+
+        try {
+            if (!forceNetworkRefresh) {
+                val doubleCheckSaved = loadSavedFromInternalStorage(track)
+                if (doubleCheckSaved != null) {
+                    deferred.complete(doubleCheckSaved)
+                    return@withContext doubleCheckSaved
+                }
             }
 
-            // 6. Online 3-website lookup chain (LRCLIB first for synced, then Lyrics.ovh & Karalyr/Lyrist concurrently)
+            val online = isNetworkAvailable()
+            if (!online) {
+                val offlineState = LyricsState.NotFound(isOffline = true)
+                publishState(track.id, offlineState)
+                deferred.complete(offlineState)
+                return@withContext offlineState
+            }
+
+            // Online 3-website lookup chain (LRCLIB first for synced, then Lyrics.ovh & Karalyr/Lyrist concurrently)
             val durationSec = if (track.duration > 0) track.duration else (track.durationMs / 1000L)
             val lrclibResult = withTimeoutOrNull(10_000L) {
                 lrclibProvider.fetchLyrics(track.title, track.artist, durationSec)
             }
             if (lrclibResult != null && lrclibResult.lines.isNotEmpty()) {
-                saveCache(cache, lrclibResult)
-                return@withContext LyricsState.Found(lrclibResult.lines, lrclibResult.isSynced, lrclibResult.source)
+                saveToInternalStorage(track, lrclibResult)
+                val found = LyricsState.Found(lrclibResult.lines, lrclibResult.isSynced, lrclibResult.source)
+                publishState(track.id, found)
+                deferred.complete(found)
+                return@withContext found
             }
 
             val fallbackResult = withTimeoutOrNull(10_000L) {
@@ -188,40 +344,61 @@ class LyricsRepository(private val ctx: Context) {
                 }
             }
             if (fallbackResult != null) {
-                saveCache(cache, fallbackResult)
-                return@withContext LyricsState.Found(fallbackResult.lines, fallbackResult.isSynced, fallbackResult.source)
+                saveToInternalStorage(track, fallbackResult)
+                val found = LyricsState.Found(fallbackResult.lines, fallbackResult.isSynced, fallbackResult.source)
+                publishState(track.id, found)
+                deferred.complete(found)
+                return@withContext found
             }
 
-            LyricsState.NotFound(isOffline = !isNetworkAvailable())
+            val notFound = LyricsState.NotFound(isOffline = !isNetworkAvailable())
+            publishState(track.id, notFound)
+            deferred.complete(notFound)
+            notFound
         } catch (ce: CancellationException) {
+            deferred.cancel(ce)
             throw ce
         } catch (t: Throwable) {
             Log.e(TAG, "Failed loading lyrics for ${track.title}", t)
-            LyricsState.NotFound(isOffline = !isNetworkAvailable())
+            val fallbackNotFound = LyricsState.NotFound(isOffline = !isNetworkAvailable())
+            publishState(track.id, fallbackNotFound)
+            deferred.complete(fallbackNotFound)
+            fallbackNotFound
+        } finally {
+            inFlightLoads.remove(track.id, deferred)
         }
     }
 
-    private fun saveCache(cacheFile: File, result: LyricsProviderResult) {
+    private fun saveToInternalStorage(track: Track, result: LyricsProviderResult) {
         try {
+            val lrcOrPlain = if (result.isSynced) {
+                result.lines.joinToString("\n") { line ->
+                    val min = (line.timeMs / 1000) / 60
+                    val sec = (line.timeMs / 1000) % 60
+                    val frac = (line.timeMs % 1000) / 10
+                    String.format(java.util.Locale.ROOT, "[%02d:%02d.%02d]%s", min, sec, frac, line.text)
+                }
+            } else {
+                result.lines.joinToString("\n") { it.text }
+            }
+
             val json = JSONObject().apply {
+                put("title", track.title)
+                put("artist", track.artist)
                 put("source", result.source)
                 put("isSynced", result.isSynced)
                 if (result.isSynced) {
-                    val lrcStr = result.lines.joinToString("\n") { line ->
-                        val min = (line.timeMs / 1000) / 60
-                        val sec = (line.timeMs / 1000) % 60
-                        val frac = (line.timeMs % 1000) / 10
-                        String.format(java.util.Locale.ROOT, "[%02d:%02d.%02d]%s", min, sec, frac, line.text)
-                    }
-                    put("syncedLyrics", lrcStr)
+                    put("syncedLyrics", lrcOrPlain)
                 } else {
-                    val plainStr = result.lines.joinToString("\n") { it.text }
-                    put("plainLyrics", plainStr)
+                    put("plainLyrics", lrcOrPlain)
                 }
             }
-            cacheFile.writeText(json.toString())
+            val payload = json.toString()
+            cacheFileFor(track).writeText(payload)
+            normalizedCacheFileFor(track).writeText(payload)
+            rawReadableLyricsFileFor(track, result.isSynced).writeText(lrcOrPlain)
         } catch (e: Exception) {
-            Log.w(TAG, "Failed caching lyrics: ${e.message}")
+            Log.w(TAG, "Failed saving lyrics to internal storage: ${e.message}")
         }
     }
 

@@ -93,7 +93,7 @@ fun LyricsScreen(
                         verticalArrangement = Arrangement.Center
                     ) {
                         Text(
-                            text = "Lyrics not available",
+                            text = "Lyrics not found",
                             textAlign = TextAlign.Center,
                             fontSize = 15.sp,
                             lineHeight = 22.sp,

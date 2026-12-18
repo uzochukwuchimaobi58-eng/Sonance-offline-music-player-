@@ -121,8 +121,8 @@ fun KaraokeStudioDialog(
     LaunchedEffect(isOpen, isLocked, admobEnabled, isAdsReady) {
         if (isOpen) {
             playbackManager?.notifyStudioModalOpened()
-            if (isLocked && admobEnabled && isAdsReady && !RewardedAdController.hasReachedSessionAdLimit()) {
-                RewardedAdController.loadRewardedAd(context.applicationContext, rewardedAdUnitId)
+            if (isLocked && admobEnabled && isAdsReady) {
+                RewardedAdController.preloadForUserOptIn(context.applicationContext, rewardedAdUnitId)
             }
         }
     }

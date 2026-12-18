@@ -180,6 +180,15 @@ object RewardedAdController {
         } catch (_: Throwable) {}
     }
 
+    @Volatile
+    private var isOptInLoadPending: Boolean = false
+
+    fun allowOptInBeyondAutoCap(isUserOptIn: Boolean, autoCapReached: Boolean): Boolean =
+        isUserOptIn || !autoCapReached
+
+    fun canShowUserOptInRewardedAd(isOnline: Boolean, admobEnabled: Boolean): Boolean =
+        admobEnabled && isOnline
+
     fun shouldPreloadOnMusicPlayback(
         isPlaying: Boolean,
         hasTrack: Boolean,
@@ -211,8 +220,8 @@ object RewardedAdController {
     }
 
     /**
-     * Preloads at most one RewardedAd ahead of time once MobileAds is initialized and the 1-ad
-     * session cap has not been reached, never force-retries on failure, and enforces a 65s+ cooldown.
+     * Preloads at most one automatic RewardedAd ahead of time once MobileAds is initialized
+     * and the 1-ad automatic session cap has not been reached, enforcing a 65s+ failure cooldown.
      */
     fun loadRewardedAd(context: Context, adUnitId: String = PRODUCTION_REWARDED_UNIT_ID) {
         val adsReady = try {
@@ -264,7 +273,6 @@ object RewardedAdController {
                                 rewardedAd = null
                                 loadGate.onLoadFailed(System.currentTimeMillis())
                             }
-                            // Never force-retry here; next load waits >= 65s cooldown
                             Log.w(
                                 TAG,
                                 "AdMob Rewarded ad failed to load (cooldown ${FAILURE_COOLDOWN_MS / 1000}s): ${loadAdError.message} (code ${loadAdError.code})"
@@ -281,11 +289,77 @@ object RewardedAdController {
         }
     }
 
+    /**
+     * Warms up a RewardedAd when the user opens a PRO unlock screen so choosing "Watch Ad" responds
+     * quickly even after the automatic 1-ad cap has been reached.
+     */
+    fun preloadForUserOptIn(context: Context, adUnitId: String = PRODUCTION_REWARDED_UNIT_ID) {
+        val adsReady = try {
+            MusicApplication.isAdsInitialized.value
+        } catch (_: Throwable) {
+            true
+        }
+        if (!adsReady) return
+        if (!loadGate.hasReachedLimit()) {
+            loadRewardedAd(context, adUnitId)
+        } else {
+            preloadNextOptInRewardedAd(context, adUnitId)
+        }
+    }
+
+    /**
+     * Preloads a fresh RewardedAd specifically for future user-initiated 24h feature unlocks.
+     * Ignores the automatic 1-ad cap so users who choose to watch ads can always unlock features.
+     */
+    private fun preloadNextOptInRewardedAd(context: Context, adUnitId: String) {
+        val appContext = context.applicationContext
+        val targetUnitId = adUnitId.ifBlank { PRODUCTION_REWARDED_UNIT_ID }
+        val shouldStart = synchronized(lock) {
+            if (rewardedAd != null || isOptInLoadPending) false
+            else {
+                isOptInLoadPending = true
+                true
+            }
+        }
+        if (!shouldStart) return
+
+        runOnMain {
+            enforceAdMobMuted()
+            try {
+                RewardedAd.load(
+                    appContext,
+                    targetUnitId,
+                    AdRequest.Builder().build(),
+                    object : RewardedAdLoadCallback() {
+                        override fun onAdLoaded(ad: RewardedAd) {
+                            synchronized(lock) {
+                                rewardedAd = ad
+                                isOptInLoadPending = false
+                            }
+                            enforceAdMobMuted()
+                            Log.d(TAG, "Opt-in RewardedAd warmed up for next 24h unlock")
+                        }
+
+                        override fun onAdFailedToLoad(loadAdError: LoadAdError) {
+                            synchronized(lock) {
+                                isOptInLoadPending = false
+                            }
+                            Log.w(TAG, "Opt-in preload skipped: ${loadAdError.message}")
+                        }
+                    }
+                )
+            } catch (t: Throwable) {
+                synchronized(lock) { isOptInLoadPending = false }
+                Log.w(TAG, "Opt-in preload error: ${t.message}")
+            }
+        }
+    }
+
     fun isAdReady(): Boolean = !loadGate.hasReachedLimit() && rewardedAd != null
 
     /**
      * Shows the muted, non-pausing rewarded ad at most once per user lifetime when entering a
-     * non-library music section after the user has played music (and within the 1-ad session cap).
+     * non-library music section after the user has played music (within the automatic 1-ad cap).
      */
     fun showOncePerUserMutedRewardedAd(
         activity: Activity,
@@ -314,6 +388,7 @@ object RewardedAdController {
                 override fun onAdShowedFullScreenContent() {
                     enforceAdMobMuted()
                     markShownOncePerUser(activity.applicationContext)
+                    InterstitialAdController.markRewardedAdShown(activity.applicationContext)
                     synchronized(lock) {
                         loadGate.onAdShown()
                     }
@@ -324,18 +399,14 @@ object RewardedAdController {
                 override fun onAdDismissedFullScreenContent() {
                     synchronized(lock) { rewardedAd = null }
                     PlaybackManager.peekInstance()?.setRewardedAdShowing(false)
-                    if (!loadGate.hasReachedLimit()) {
-                        loadRewardedAd(activity.applicationContext, adUnitId)
-                    }
+                    preloadNextOptInRewardedAd(activity.applicationContext, adUnitId)
                     safeInvoke(onComplete)
                 }
 
                 override fun onAdFailedToShowFullScreenContent(adError: AdError) {
                     synchronized(lock) { rewardedAd = null }
                     PlaybackManager.peekInstance()?.setRewardedAdShowing(false)
-                    if (!loadGate.hasReachedLimit()) {
-                        loadRewardedAd(activity.applicationContext, adUnitId)
-                    }
+                    preloadNextOptInRewardedAd(activity.applicationContext, adUnitId)
                     Log.w(TAG, "RewardedAd failed to show: ${adError.message}")
                     safeInvoke(onComplete)
                 }
@@ -355,12 +426,14 @@ object RewardedAdController {
     }
 
     /**
-     * Shows a preloaded opt-in RewardedAd (strictly capped at 1 ad per session). If none is
-     * ready yet, triggers at most one cooldown-safe preload and calls [onAdUnavailable] immediately.
+     * Shows a user opt-in RewardedAd to unlock any PRO feature for 24 hours.
+     * Users who explicitly choose to watch an ad are ALWAYS allowed to watch an ad (even if they
+     * already watched one earlier), and if none is currently cached, a fresh ad is loaded on demand.
      */
     fun showRewardedAd(
         activity: Activity,
         adUnitId: String = PRODUCTION_REWARDED_UNIT_ID,
+        allowMultipleOptIn: Boolean = true,
         onUserEarnedReward: () -> Unit,
         onAdUnavailable: () -> Unit
     ) {
@@ -369,66 +442,132 @@ object RewardedAdController {
                 safeInvoke(onAdUnavailable)
                 return@runOnMain
             }
-            if (loadGate.hasReachedLimit()) {
+            if (!allowOptInBeyondAutoCap(allowMultipleOptIn, loadGate.hasReachedLimit())) {
                 synchronized(lock) { rewardedAd = null }
                 safeInvoke(onAdUnavailable)
                 return@runOnMain
             }
-            val ad = synchronized(lock) { rewardedAd }
-            if (ad == null) {
-                Log.d(TAG, "RewardedAd not ready yet; ensuring cooldown-safe preload and notifying UI.")
-                loadRewardedAd(activity.applicationContext, adUnitId)
-                safeInvoke(onAdUnavailable)
+
+            val cachedAd = synchronized(lock) {
+                rewardedAd.also { rewardedAd = null }
+            }
+            if (cachedAd != null) {
+                presentOptInRewardedAd(
+                    activity = activity,
+                    ad = cachedAd,
+                    adUnitId = adUnitId,
+                    onUserEarnedReward = onUserEarnedReward,
+                    onAdUnavailable = onAdUnavailable
+                )
                 return@runOnMain
             }
+
+            val canStartDemandLoad = synchronized(lock) {
+                if (isOptInLoadPending) false
+                else {
+                    isOptInLoadPending = true
+                    true
+                }
+            }
+            if (!canStartDemandLoad) {
+                android.widget.Toast.makeText(
+                    activity,
+                    MESSAGE_AD_STILL_LOADING,
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+                return@runOnMain
+            }
+
+            android.widget.Toast.makeText(
+                activity,
+                "Loading short ad to unlock 24h free pass...",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
 
             enforceAdMobMuted()
-            PlaybackManager.peekInstance()?.setRewardedAdShowing(true)
-            var rewardGranted = false
-            ad.fullScreenContentCallback = object : FullScreenContentCallback() {
-                override fun onAdDismissedFullScreenContent() {
-                    synchronized(lock) { rewardedAd = null }
-                    PlaybackManager.peekInstance()?.setRewardedAdShowing(false)
-                    // Cap is 1 ad per session; only preload again if ad never showed
-                    if (!loadGate.hasReachedLimit()) {
-                        loadRewardedAd(activity.applicationContext, adUnitId)
-                    }
-                    if (rewardGranted) {
-                        safeInvoke(onUserEarnedReward)
-                    }
-                }
-
-                override fun onAdFailedToShowFullScreenContent(adError: AdError) {
-                    synchronized(lock) { rewardedAd = null }
-                    PlaybackManager.peekInstance()?.setRewardedAdShowing(false)
-                    Log.w(TAG, "RewardedAd failed to show: ${adError.message}")
-                    if (!loadGate.hasReachedLimit()) {
-                        loadRewardedAd(activity.applicationContext, adUnitId)
-                    }
-                    safeInvoke(onAdUnavailable)
-                }
-
-                override fun onAdShowedFullScreenContent() {
-                    enforceAdMobMuted()
-                    synchronized(lock) {
-                        loadGate.onAdShown()
-                    }
-                    PlaybackManager.peekInstance()?.setRewardedAdShowing(true)
-                    Log.d(TAG, "AdMob RewardedAd showed full screen content.")
-                }
-            }
-
+            val targetUnitId = adUnitId.ifBlank { PRODUCTION_REWARDED_UNIT_ID }
             try {
-                ad.show(activity) { rewardItem ->
-                    rewardGranted = true
-                    Log.d(TAG, "User earned reward: ${rewardItem.amount} ${rewardItem.type}")
-                }
+                RewardedAd.load(
+                    activity.applicationContext,
+                    targetUnitId,
+                    AdRequest.Builder().build(),
+                    object : RewardedAdLoadCallback() {
+                        override fun onAdLoaded(loadedAd: RewardedAd) {
+                            synchronized(lock) { isOptInLoadPending = false }
+                            if (activity.isFinishing || activity.isDestroyed) {
+                                synchronized(lock) { rewardedAd = loadedAd }
+                                return
+                            }
+                            presentOptInRewardedAd(
+                                activity = activity,
+                                ad = loadedAd,
+                                adUnitId = targetUnitId,
+                                onUserEarnedReward = onUserEarnedReward,
+                                onAdUnavailable = onAdUnavailable
+                            )
+                        }
+
+                        override fun onAdFailedToLoad(loadAdError: LoadAdError) {
+                            synchronized(lock) { isOptInLoadPending = false }
+                            Log.w(TAG, "On-demand opt-in RewardedAd failed: ${loadAdError.message}")
+                            safeInvoke(onAdUnavailable)
+                        }
+                    }
+                )
             } catch (t: Throwable) {
-                synchronized(lock) { rewardedAd = null }
-                PlaybackManager.peekInstance()?.setRewardedAdShowing(false)
-                Log.w(TAG, "Safe catch during RewardedAd.show: ${t.message}")
+                synchronized(lock) { isOptInLoadPending = false }
+                Log.w(TAG, "On-demand opt-in RewardedAd exception: ${t.message}")
                 safeInvoke(onAdUnavailable)
             }
+        }
+    }
+
+    private fun presentOptInRewardedAd(
+        activity: Activity,
+        ad: RewardedAd,
+        adUnitId: String,
+        onUserEarnedReward: () -> Unit,
+        onAdUnavailable: () -> Unit
+    ) {
+        enforceAdMobMuted()
+        PlaybackManager.peekInstance()?.setRewardedAdShowing(true)
+        var rewardGranted = false
+        ad.fullScreenContentCallback = object : FullScreenContentCallback() {
+            override fun onAdDismissedFullScreenContent() {
+                PlaybackManager.peekInstance()?.setRewardedAdShowing(false)
+                preloadNextOptInRewardedAd(activity.applicationContext, adUnitId)
+                if (rewardGranted) {
+                    safeInvoke(onUserEarnedReward)
+                }
+            }
+
+            override fun onAdFailedToShowFullScreenContent(adError: AdError) {
+                PlaybackManager.peekInstance()?.setRewardedAdShowing(false)
+                Log.w(TAG, "RewardedAd failed to show: ${adError.message}")
+                preloadNextOptInRewardedAd(activity.applicationContext, adUnitId)
+                safeInvoke(onAdUnavailable)
+            }
+
+            override fun onAdShowedFullScreenContent() {
+                enforceAdMobMuted()
+                InterstitialAdController.markRewardedAdShown(activity.applicationContext)
+                synchronized(lock) {
+                    loadGate.onAdShown()
+                }
+                PlaybackManager.peekInstance()?.setRewardedAdShowing(true)
+                Log.d(TAG, "Opt-in RewardedAd showed full screen content for 24h unlock.")
+            }
+        }
+
+        try {
+            ad.show(activity) { rewardItem ->
+                rewardGranted = true
+                Log.d(TAG, "User earned 24h unlock reward: ${rewardItem.amount} ${rewardItem.type}")
+            }
+        } catch (t: Throwable) {
+            PlaybackManager.peekInstance()?.setRewardedAdShowing(false)
+            Log.w(TAG, "Safe catch during opt-in RewardedAd.show: ${t.message}")
+            safeInvoke(onAdUnavailable)
         }
     }
 }

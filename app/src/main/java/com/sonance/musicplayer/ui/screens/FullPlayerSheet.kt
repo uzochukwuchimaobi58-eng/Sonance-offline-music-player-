@@ -90,6 +90,7 @@ fun FullPlayerSheet(
     onOpenWallpapers: () -> Unit = {},
     onOpenProUpgrade: (() -> Unit)? = null,
     onUpdateLyrics: ((String, String) -> Unit)? = null,
+    onOpenScreenSaver: () -> Unit = {},
     showThemeSpotlight: Boolean = false,
     onDismissThemeSpotlight: () -> Unit = {}
 ) {
@@ -115,16 +116,7 @@ fun FullPlayerSheet(
                 val loaded = lyricsRepo.load(targetTrack, forceNetworkRefresh = forceRefresh)
                 lyricsState = loaded
                 if (loaded is LyricsState.Found) {
-                    val serialized = loaded.lines.joinToString("\n") { line ->
-                        if (loaded.synced && line.timeMs >= 0L) {
-                            val min = (line.timeMs / 1000L) / 60L
-                            val sec = (line.timeMs / 1000L) % 60L
-                            val frac = (line.timeMs % 1000L) / 10L
-                            String.format(java.util.Locale.ROOT, "[%02d:%02d.%02d]%s", min, sec, frac, line.text)
-                        } else {
-                            line.text
-                        }
-                    }
+                    val serialized = LyricsRepository.serializeLyrics(loaded)
                     try {
                         onUpdateLyrics?.invoke(targetTrack.id, serialized)
                     } catch (_: Throwable) {}
@@ -333,7 +325,8 @@ fun FullPlayerSheet(
                             onOpenEqualizer = onOpenEqualizer,
                             onOpenSleepTimer = onOpenSleepTimer,
                             onOpenLyricsTab = { isLyricsTabSelected = true },
-                            onOpenQueue = onOpenQueue
+                            onOpenQueue = onOpenQueue,
+                            onOpenScreenSaver = onOpenScreenSaver
                         )
                     }
 
@@ -1358,7 +1351,8 @@ private fun UnifiedPlayerQuickActionsBar(
     onOpenEqualizer: () -> Unit,
     onOpenSleepTimer: () -> Unit,
     onOpenLyricsTab: () -> Unit,
-    onOpenQueue: () -> Unit
+    onOpenQueue: () -> Unit,
+    onOpenScreenSaver: () -> Unit
 ) {
     val barBg = if (useDarkContrastCapsule) Color(0xFF0D1117).copy(alpha = 0.88f) else Color.Transparent
     val iconTint = if (useDarkContrastCapsule) Color.White else theme.textPrimary
@@ -1477,6 +1471,19 @@ private fun UnifiedPlayerQuickActionsBar(
                         modifier = Modifier.size(21.dp)
                     )
                 }
+
+                Spacer(modifier = Modifier.width(6.dp))
+
+                PlayerPillChip(
+                    label = "Screen Saver",
+                    isActive = false,
+                    onClick = onOpenScreenSaver,
+                    accentColor = theme.accentColor,
+                    defaultBg = chipBg,
+                    defaultBorder = chipBorder,
+                    defaultText = iconTint,
+                    tag = "quick_action_screen_saver"
+                )
             }
         }
     }

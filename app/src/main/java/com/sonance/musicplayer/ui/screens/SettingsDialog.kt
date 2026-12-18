@@ -70,6 +70,7 @@ fun SettingsDialog(
     onOpenProUpgrade: () -> Unit = {},
     onSetDevProState: (Boolean) -> Unit = {},
     onOpenThemes: () -> Unit = {},
+    onOpenScreenSaver: () -> Unit = {},
     theme: ThemeConfig,
     customWallpaperUri: String? = null,
     admobEnabled: Boolean = true
@@ -625,6 +626,13 @@ fun SettingsDialog(
                         title = "Lock screen background",
                         subtitle = settings.lockScreenBackground,
                         onClick = { showLockScreenBgDialog = true },
+                        theme = theme
+                    )
+
+                    SettingActionItem(
+                        title = "Music screen saver",
+                        subtitle = "Show ambient clock & saved lyrics now",
+                        onClick = onOpenScreenSaver,
                         theme = theme
                     )
 

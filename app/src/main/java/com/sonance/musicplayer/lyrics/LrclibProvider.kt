@@ -1,6 +1,7 @@
 package com.sonance.musicplayer.lyrics
 
 import android.util.Log
+import com.sonance.musicplayer.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -20,7 +21,7 @@ internal object LyricsHttpClient {
             .followSslRedirects(true)
             .addInterceptor { chain ->
                 val request = chain.request().newBuilder()
-                    .header("User-Agent", "MusicPlayer/2.2.7 (Android)")
+                    .header("User-Agent", "MusicPlayer/${BuildConfig.VERSION_NAME} (Android)")
                     .header("Accept", "application/json")
                     .build()
                 chain.proceed(request)

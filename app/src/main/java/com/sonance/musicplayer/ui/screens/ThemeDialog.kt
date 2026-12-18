@@ -90,8 +90,8 @@ fun ThemeDialog(
 
     val isAdsReady by MusicApplication.isAdsInitialized.collectAsState()
     LaunchedEffect(isOpen, isPro, admobEnabled, isAdsReady) {
-        if (isOpen && !isPro && admobEnabled && isAdsReady && !RewardedAdController.hasReachedSessionAdLimit()) {
-            RewardedAdController.loadRewardedAd(context.applicationContext, rewardedAdUnitId)
+        if (isOpen && !isPro && admobEnabled && isAdsReady) {
+            RewardedAdController.preloadForUserOptIn(context.applicationContext, rewardedAdUnitId)
         }
     }
 
