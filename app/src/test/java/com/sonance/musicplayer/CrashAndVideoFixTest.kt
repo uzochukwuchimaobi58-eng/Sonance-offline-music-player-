@@ -7,7 +7,9 @@ import com.sonance.musicplayer.ui.screens.formatTrackDuration
 import com.sonance.musicplayer.util.MusicFilter
 import com.sonance.musicplayer.util.SafeMediaRetriever
 import com.sonance.musicplayer.video.VideoRepository
+import com.sonance.musicplayer.lyrics.LyricsQueryCleaner
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -145,5 +147,32 @@ class CrashAndVideoFixTest {
     fun safeMediaRetriever_closeQuietlyHandlesNullSafely() {
         SafeMediaRetriever.closeQuietly(null)
         assertTrue(true)
+    }
+
+    @Test
+    fun persistentBannerManager_isAdActiveInForegroundIsFalseWithoutCachedBanner() {
+        PersistentBannerManager.release()
+        PersistentBannerManager.setForeground(false)
+        assertFalse(PersistentBannerManager.isAdActiveInForeground())
+
+        PersistentBannerManager.setForeground(true)
+        assertFalse(PersistentBannerManager.isAdActiveInForeground())
+    }
+
+    @Test
+    fun lyricsQueryCleaner_handlesEmptyMalformedAndNonAsciiTitlesSafely() {
+        val empty = LyricsQueryCleaner.cleanQuery("", "<unknown>")
+        assertEquals("", empty.cleanTitle)
+        assertFalse(empty.hasUsableArtist)
+
+        val noisy = LyricsQueryCleaner.cleanQuery(
+            "01_Artist_Name_-_Song_Title_[Official_Music_Video](320kbps).mp3 || HighlifeNg.com",
+            "Unknown Artist"
+        )
+        assertTrue(noisy.cleanTitle.isNotBlank())
+
+        val unicode = LyricsQueryCleaner.cleanQuery("Café & Nuit (Remastered) — 2026", "Élodie feat. DJ")
+        assertTrue(unicode.cleanTitle.contains("Café"))
+        assertEquals("Élodie", unicode.usablePrimaryArtist)
     }
 }

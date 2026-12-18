@@ -180,6 +180,22 @@ object RewardedAdController {
         } catch (_: Throwable) {}
     }
 
+    fun shouldPreloadOnMusicPlayback(
+        isPlaying: Boolean,
+        hasTrack: Boolean,
+        isOnline: Boolean,
+        isPro: Boolean,
+        admobEnabled: Boolean
+    ): Boolean {
+        return isPlaying &&
+            hasTrack &&
+            isOnline &&
+            !isPro &&
+            admobEnabled &&
+            !loadGate.hasReachedLimit() &&
+            !isAdReady()
+    }
+
     fun shouldShowOncePerUserForMusicSection(
         context: Context,
         isPro: Boolean,

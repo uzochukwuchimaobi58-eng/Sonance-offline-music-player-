@@ -19,6 +19,7 @@ import android.widget.FrameLayout
 import java.util.concurrent.atomic.AtomicLong
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -88,7 +89,22 @@ private fun hardenAdWebViewAudio(root: View) {
     try {
         if (root is WebView) {
             root.settings.mediaPlaybackRequiresUserGesture = true
+            try {
+                MobileAds.setAppMuted(true)
+                MobileAds.setAppVolume(0f)
+            } catch (_: Throwable) {}
+            PlaybackManager.peekInstance()?.markInternalAdActivity()
         } else if (root is ViewGroup) {
+            root.setOnHierarchyChangeListener(object : ViewGroup.OnHierarchyChangeListener {
+                override fun onChildViewAdded(parent: View?, child: View?) {
+                    if (child != null) {
+                        PlaybackManager.peekInstance()?.markInternalAdActivity()
+                        hardenAdWebViewAudio(child)
+                    }
+                }
+
+                override fun onChildViewRemoved(parent: View?, child: View?) = Unit
+            })
             for (i in 0 until root.childCount) {
                 hardenAdWebViewAudio(root.getChildAt(i))
             }
@@ -182,6 +198,9 @@ object PersistentBannerManager {
     fun hasCachedAdView(): Boolean = cachedAdView != null
 
     fun isBannerLoading(): Boolean = isLoadingInFlight
+
+    fun isAdActiveInForeground(): Boolean =
+        isForegroundState.value && cachedAdView != null && (isAdLoadedState.value || isLoadingInFlight)
 
     fun allocateSlotId(): Long = nextSlotCounter.getAndIncrement()
 
@@ -572,12 +591,14 @@ fun AdMobBanner(
     // Never construct or show the WebView banner host while offline, failed, or backgrounded before an ad is loaded
     val canMountHost = isOnline && !adFailed && (isForeground || (PersistentBannerManager.hasCachedAdView() && isAdLoaded))
     val hideBanner = !canMountHost
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .height(if (hideBanner) 0.dp else (bannerHeightDp + 4.dp)),
         contentAlignment = Alignment.Center
     ) {
+        val safeMaxWidth = if (maxWidth > 1.dp) maxWidth else 320.dp
+        val clampedBannerWidth = bannerWidthDp.coerceAtMost(safeMaxWidth)
         if (!hideBanner) {
             Surface(
                 modifier = Modifier
@@ -595,7 +616,7 @@ fun AdMobBanner(
         if (isTopSlot && isAdsReady && !hideBanner) {
             AndroidView(
                 modifier = Modifier
-                    .width(bannerWidthDp)
+                    .width(clampedBannerWidth)
                     .height(bannerHeightDp),
                 factory = { ctx ->
                     FrameLayout(ctx).apply {

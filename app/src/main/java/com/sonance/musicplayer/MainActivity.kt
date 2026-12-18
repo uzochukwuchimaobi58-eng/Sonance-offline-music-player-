@@ -56,7 +56,6 @@ import com.sonance.musicplayer.ui.theme.SonanceTheme
 import com.sonance.musicplayer.util.MusicFilter
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -330,10 +329,41 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            // Mark music played (single startup preload + 1-ad session cap enforced by RewardedAdController)
-            LaunchedEffect(isPlaying, currentTrack?.id) {
-                if (isPlaying && currentTrack != null) {
+            val isAdsInitialized by MusicApplication.isAdsInitialized.collectAsState()
+            val isOnlineForAds by PersistentBannerManager.isOnlineState
+
+            // Never preload Rewarded ads on app open; preload 1 muted Rewarded ad only after the user plays music while online
+            LaunchedEffect(
+                isPlaying,
+                currentTrack?.id,
+                isOnlineForAds,
+                isProEffective,
+                remoteSettings.admobEnabled,
+                isAdsInitialized
+            ) {
+                val activeTrack = currentTrack
+                if (isPlaying && activeTrack != null) {
                     RewardedAdController.markMusicPlayed(applicationContext)
+                    if (isAdsInitialized &&
+                        RewardedAdController.shouldPreloadOnMusicPlayback(
+                            isPlaying = true,
+                            hasTrack = true,
+                            isOnline = isOnlineForAds,
+                            isPro = isProEffective,
+                            admobEnabled = remoteSettings.admobEnabled
+                        )
+                    ) {
+                        kotlinx.coroutines.delay(700L)
+                        if (playbackManager.isPlaying.value &&
+                            playbackManager.currentTrack.value != null &&
+                            !RewardedAdController.hasReachedSessionAdLimit()
+                        ) {
+                            RewardedAdController.loadRewardedAd(
+                                this@MainActivity,
+                                remoteSettings.admobRewardedUnitId
+                            )
+                        }
+                    }
                 }
             }
 
@@ -617,6 +647,7 @@ class MainActivity : ComponentActivity() {
                         }
                         androidx.lifecycle.Lifecycle.Event.ON_PAUSE -> {
                             playbackManager.setAppForeground(false)
+                            repository.flushPendingPersistence()
                         }
                         else -> Unit
                     }
@@ -626,6 +657,7 @@ class MainActivity : ComponentActivity() {
             }
 
             LaunchedEffect(Unit) {
+                PersistentBannerManager.ensureNetworkMonitor(applicationContext)
                 val hasPerm = checkAudioPermission()
                 hasAudioPermission = hasPerm
 
@@ -634,19 +666,9 @@ class MainActivity : ComponentActivity() {
                     permissionLauncher.launch(audioPermissionName)
                 } else {
                     scope.launch(Dispatchers.IO) {
-                        repository.scanMediaStore(force = true)
-                        videoRepo.scanDeviceVideos()
+                        repository.scanMediaStore(force = false)
+                        videoRepo.scanDeviceVideos(force = false)
                     }
-                }
-
-                // Wait until MobileAds finishes initializing and defer past splash before preloading at most 1 rewarded ad
-                MusicApplication.isAdsInitialized.first { it }
-                kotlinx.coroutines.delay(800L)
-                if (!isProEffective && remoteSettings.admobEnabled && !RewardedAdController.hasReachedSessionAdLimit()) {
-                    RewardedAdController.loadRewardedAd(
-                        this@MainActivity,
-                        remoteSettings.admobRewardedUnitId
-                    )
                 }
             }
 
@@ -764,7 +786,11 @@ class MainActivity : ComponentActivity() {
 
                 LaunchedEffect(Unit) {
                     if (showSplashScreen) {
-                        kotlinx.coroutines.delay(650L)
+                        kotlinx.coroutines.coroutineScope {
+                            launch { kotlinx.coroutines.delay(450L) }
+                            launch { repository.awaitInitialLoad(1500L) }
+                            launch { videoRepo.awaitInitialLoad(1000L) }
+                        }
                         showSplashScreen = false
                     }
                 }

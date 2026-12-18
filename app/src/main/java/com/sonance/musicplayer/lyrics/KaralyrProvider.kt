@@ -1,6 +1,7 @@
 package com.sonance.musicplayer.lyrics
 
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -8,7 +9,6 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
-import java.util.concurrent.TimeUnit
 
 class KaralyrProvider {
 
@@ -18,49 +18,43 @@ class KaralyrProvider {
         private const val LYRIST_BASE_URL = "https://lyrist.vercel.app/api/"
     }
 
-    private val client: OkHttpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(5, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
-            .addInterceptor { chain ->
-                val request = chain.request().newBuilder()
-                    .header("User-Agent", "MusicPlayer/2.2.5 (Android)")
-                    .header("Accept", "application/json")
-                    .build()
-                chain.proceed(request)
-            }
-            .build()
-    }
+    private val client: OkHttpClient
+        get() = LyricsHttpClient.shared
 
     suspend fun fetchLyrics(
         title: String,
         artist: String
     ): LyricsProviderResult? = withContext(Dispatchers.IO) {
-        val q = LyricsQueryCleaner.cleanQuery(title, artist)
-        val coreTitle = q.coreTitle
-        val primaryArtist = q.usablePrimaryArtist
-        if (coreTitle.isBlank()) return@withContext null
+        try {
+            val q = LyricsQueryCleaner.cleanQuery(title, artist)
+            val coreTitle = q.coreTitle
+            val primaryArtist = q.usablePrimaryArtist
+            if (coreTitle.isBlank()) return@withContext null
 
-        // 1. Try Lyrist public JSON lyrics API (fast, clean REST fallback)
-        if (primaryArtist.isNotBlank()) {
-            fetchLyrist("${LYRIST_BASE_URL}${encPath(coreTitle)}/${encPath(primaryArtist)}")?.let { return@withContext it }
+            // 1. Try Lyrist public JSON lyrics API (fast, clean REST fallback)
+            if (primaryArtist.isNotBlank()) {
+                fetchLyrist("${LYRIST_BASE_URL}${encPath(coreTitle)}/${encPath(primaryArtist)}")?.let { return@withContext it }
+            }
+            fetchLyrist("${LYRIST_BASE_URL}${encPath(coreTitle)}")?.let { return@withContext it }
+
+            // 2. Try Karalyr direct get endpoint
+            if (primaryArtist.isNotBlank()) {
+                val getUrl = "${BASE_URL}api/get?track_name=${enc(coreTitle)}&artist_name=${enc(primaryArtist)}"
+                fetchAndParse(getUrl)?.let { return@withContext it }
+            }
+
+            // 3. Try Karalyr search endpoint
+            val query = if (primaryArtist.isNotBlank()) "$primaryArtist $coreTitle" else coreTitle
+            val searchUrl = "${BASE_URL}api/search?q=${enc(query)}"
+            fetchAndParseSearch(searchUrl)?.let { return@withContext it }
+
+            null
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Log.w(TAG, "Safe catch in KaralyrProvider.fetchLyrics: ${t.message}")
+            null
         }
-        fetchLyrist("${LYRIST_BASE_URL}${encPath(coreTitle)}")?.let { return@withContext it }
-
-        // 2. Try Karalyr direct get endpoint
-        if (primaryArtist.isNotBlank()) {
-            val getUrl = "${BASE_URL}api/get?track_name=${enc(coreTitle)}&artist_name=${enc(primaryArtist)}"
-            fetchAndParse(getUrl)?.let { return@withContext it }
-        }
-
-        // 3. Try Karalyr search endpoint
-        val query = if (primaryArtist.isNotBlank()) "$primaryArtist $coreTitle" else coreTitle
-        val searchUrl = "${BASE_URL}api/search?q=${enc(query)}"
-        fetchAndParseSearch(searchUrl)?.let { return@withContext it }
-
-        null
     }
 
     private fun fetchLyrist(url: String): LyricsProviderResult? {
@@ -79,8 +73,8 @@ class KaralyrProvider {
                 }
                 null
             }
-        } catch (e: Exception) {
-            Log.d(TAG, "Lyrist request failed: ${e.message}")
+        } catch (t: Throwable) {
+            Log.d(TAG, "Lyrist request failed: ${t.message}")
             null
         }
     }
@@ -93,8 +87,8 @@ class KaralyrProvider {
                 val body = response.body?.string() ?: return null
                 parseKaralyrResponse(body)
             }
-        } catch (e: Exception) {
-            Log.d(TAG, "Karalyr get failed: ${e.message}")
+        } catch (t: Throwable) {
+            Log.d(TAG, "Karalyr get failed: ${t.message}")
             null
         }
     }
@@ -107,8 +101,8 @@ class KaralyrProvider {
                 val body = response.body?.string() ?: return null
                 parseKaralyrSearchResponse(body)
             }
-        } catch (e: Exception) {
-            Log.d(TAG, "Karalyr search failed: ${e.message}")
+        } catch (t: Throwable) {
+            Log.d(TAG, "Karalyr search failed: ${t.message}")
             null
         }
     }

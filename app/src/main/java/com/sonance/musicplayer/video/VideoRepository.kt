@@ -14,6 +14,7 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Log
 import com.sonance.musicplayer.util.SafeMediaRetriever
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -24,6 +25,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import android.media.MediaScannerConnection
 import android.os.Environment
 import com.sonance.musicplayer.R
@@ -48,18 +50,27 @@ class VideoRepository(private val context: Context) {
     val isScanning: StateFlow<Boolean> = _isScanning.asStateFlow()
 
     private var videoContentObserver: ContentObserver? = null
+    private val initialLoadDeferred = CompletableDeferred<Unit>()
+    @Volatile
+    private var lastSuccessfulScanTimeMs: Long = 0L
 
     init {
         coroutineScope.launch {
-            purgeDemoVideos()
-            loadCustomVideos()
+            try {
+                purgeDemoVideos()
+                restoreCachedAndCustomVideos()
+            } catch (t: Throwable) {
+                Log.w("VideoRepository", "Initial video cache restore warning: ${t.message}")
+            } finally {
+                initialLoadDeferred.complete(Unit)
+            }
 
             try {
                 videoContentObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
                     override fun onChange(selfChange: Boolean, uri: Uri?) {
                         super.onChange(selfChange, uri)
                         coroutineScope.launch {
-                            scanDeviceVideos()
+                            scanDeviceVideos(force = true)
                         }
                     }
                 }
@@ -72,7 +83,15 @@ class VideoRepository(private val context: Context) {
                 Log.w("VideoRepository", "Could not register video content observer", e)
             }
 
-            scanDeviceVideos()
+            scanDeviceVideos(force = true)
+        }
+    }
+
+    suspend fun awaitInitialLoad(timeoutMs: Long = 1000L) {
+        if (!initialLoadDeferred.isCompleted) {
+            withTimeoutOrNull(timeoutMs) {
+                initialLoadDeferred.await()
+            }
         }
     }
 
@@ -173,7 +192,11 @@ class VideoRepository(private val context: Context) {
         )
     }
 
-    suspend fun scanDeviceVideos() = withContext(Dispatchers.IO) {
+    suspend fun scanDeviceVideos(force: Boolean = true) = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        if (!force && (now - lastSuccessfulScanTimeMs < 6_000L || _isScanning.value) && _videos.value.isNotEmpty()) {
+            return@withContext
+        }
         scanMutex.withLock {
             _isScanning.value = true
             try {
@@ -501,11 +524,15 @@ class VideoRepository(private val context: Context) {
 
                 purgeDemoVideos()
 
-                _videos.value = allMap.values
+                val finalVideos = allMap.values
                     .filter { !isDemoVideo(it) }
                     .distinctBy { it.uri.toString() }
                     .distinctBy { it.id }
                     .sortedByDescending { it.dateAdded }
+
+                _videos.value = finalVideos
+                saveCachedDeviceVideos(finalVideos)
+                lastSuccessfulScanTimeMs = System.currentTimeMillis()
             } finally {
                 _isScanning.value = false
             }
@@ -551,10 +578,20 @@ class VideoRepository(private val context: Context) {
                e == "mov" || e == "m4v" || e == "ts" || e == "avi"
     }
 
-    private fun loadCustomVideos() {
-        val list = loadSavedCustomVideos()
+    private fun restoreCachedAndCustomVideos() {
         val deletedIds = getDeletedVideoIds()
-        _videos.value = list.filter { !deletedIds.contains(it.id.toString()) }
+        val custom = loadVideoListFromPrefs(KEY_CUSTOM_VIDEOS)
+        val cached = loadVideoListFromPrefs(KEY_CACHED_DEVICE_VIDEOS)
+        val combined = (custom + cached)
+            .filter { item ->
+                !deletedIds.contains(item.id.toString()) &&
+                    !isDemoVideo(item) &&
+                    (item.uri.scheme != "file" || isVideoUriReadable(item.uri))
+            }
+            .distinctBy { it.uri.toString() }
+            .distinctBy { it.id }
+            .sortedByDescending { it.dateAdded }
+        _videos.value = combined
     }
 
     private fun isVideoUriReadable(uri: Uri): Boolean {
@@ -576,51 +613,24 @@ class VideoRepository(private val context: Context) {
         }
     }
 
-    private fun loadSavedCustomVideos(): List<VideoItem> {
-        val raw = prefs.getString("custom_user_videos", null) ?: return emptyList()
-        val list = mutableListOf<VideoItem>()
+    private fun loadSavedCustomVideos(): List<VideoItem> = loadVideoListFromPrefs(KEY_CUSTOM_VIDEOS)
+
+    private fun loadVideoListFromPrefs(key: String): List<VideoItem> {
+        val raw = prefs.getString(key, null) ?: return emptyList()
+        return decodeVideosJson(raw)
+    }
+
+    private fun saveCachedDeviceVideos(items: List<VideoItem>) {
         try {
-            val array = JSONArray(raw)
-            for (i in 0 until array.length()) {
-                val obj = array.getJSONObject(i)
-                list.add(
-                    VideoItem(
-                        id = obj.optLong("id", System.currentTimeMillis()),
-                        title = obj.optString("title", "User Video"),
-                        path = obj.optString("path", ""),
-                        uri = Uri.parse(obj.optString("uri")),
-                        durationMs = obj.optLong("durationMs", 0L),
-                        sizeBytes = obj.optLong("sizeBytes", 0L),
-                        width = obj.optInt("width", 1920),
-                        height = obj.optInt("height", 1080),
-                        dateAdded = obj.optLong("dateAdded", System.currentTimeMillis() / 1000)
-                    )
-                )
-            }
+            prefs.edit().putString(KEY_CACHED_DEVICE_VIDEOS, encodeVideosJson(items)).apply()
         } catch (e: Exception) {
-            Log.e("VideoRepository", "Failed to parse saved custom videos", e)
+            Log.e("VideoRepository", "Failed to cache device videos", e)
         }
-        return list
     }
 
     private fun saveCustomVideos(items: List<VideoItem>) {
         try {
-            val array = JSONArray()
-            items.forEach { v ->
-                val obj = JSONObject().apply {
-                    put("id", v.id)
-                    put("title", v.title)
-                    put("path", v.path)
-                    put("uri", v.uri.toString())
-                    put("durationMs", v.durationMs)
-                    put("sizeBytes", v.sizeBytes)
-                    put("width", v.width)
-                    put("height", v.height)
-                    put("dateAdded", v.dateAdded)
-                }
-                array.put(obj)
-            }
-            prefs.edit().putString("custom_user_videos", array.toString()).apply()
+            prefs.edit().putString(KEY_CUSTOM_VIDEOS, encodeVideosJson(items)).apply()
         } catch (e: Exception) {
             Log.e("VideoRepository", "Failed to save custom videos", e)
         }
@@ -736,7 +746,57 @@ class VideoRepository(private val context: Context) {
     }
 
     companion object {
+        private const val KEY_CUSTOM_VIDEOS = "custom_user_videos"
+        private const val KEY_CACHED_DEVICE_VIDEOS = "cached_device_videos"
         private const val KEY_VIDEO_TREE_URIS = "saf_video_tree_uris"
+
+        internal fun encodeVideosJson(items: List<VideoItem>): String {
+            val array = JSONArray()
+            items.forEach { v ->
+                val obj = JSONObject().apply {
+                    put("id", v.id)
+                    put("title", v.title)
+                    put("path", v.path)
+                    put("uri", v.uri.toString())
+                    put("durationMs", v.durationMs)
+                    put("sizeBytes", v.sizeBytes)
+                    put("width", v.width)
+                    put("height", v.height)
+                    put("dateAdded", v.dateAdded)
+                }
+                array.put(obj)
+            }
+            return array.toString()
+        }
+
+        internal fun decodeVideosJson(raw: String): List<VideoItem> {
+            if (raw.isBlank()) return emptyList()
+            val list = mutableListOf<VideoItem>()
+            try {
+                val array = JSONArray(raw)
+                for (i in 0 until array.length()) {
+                    val obj = array.getJSONObject(i)
+                    val uriStr = obj.optString("uri", "")
+                    if (uriStr.isBlank()) continue
+                    list.add(
+                        VideoItem(
+                            id = obj.optLong("id", System.currentTimeMillis()),
+                            title = obj.optString("title", "User Video"),
+                            path = obj.optString("path", ""),
+                            uri = Uri.parse(uriStr),
+                            durationMs = obj.optLong("durationMs", 0L),
+                            sizeBytes = obj.optLong("sizeBytes", 0L),
+                            width = obj.optInt("width", 1920),
+                            height = obj.optInt("height", 1080),
+                            dateAdded = obj.optLong("dateAdded", System.currentTimeMillis() / 1000)
+                        )
+                    )
+                }
+            } catch (e: Exception) {
+                Log.e("VideoRepository", "Failed to parse saved videos", e)
+            }
+            return list
+        }
         const val DIRECT_FILE_ID_OFFSET = 1_000_000_000L
         const val CUSTOM_URI_ID_OFFSET = 2_000_000_000L
         const val SAF_URI_ID_OFFSET = 3_000_000_000L

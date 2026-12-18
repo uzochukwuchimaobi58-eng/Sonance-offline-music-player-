@@ -48,5 +48,8 @@
 # --- Google Play Billing / Play Review / GMS Ads R8 Safety ---
 -keep class com.android.billingclient.api.** { *; }
 -keep class com.google.android.play.core.review.** { *; }
+-keep class com.google.android.gms.ads.** { *; }
+-keep class com.google.ads.** { *; }
 -dontwarn com.google.android.play.core.**
+-dontwarn com.google.android.gms.ads.**
 -dontwarn javax.annotation.**

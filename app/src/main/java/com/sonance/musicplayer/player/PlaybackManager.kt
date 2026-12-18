@@ -409,13 +409,18 @@ class PlaybackManager(
         } catch (_: Throwable) {
             false
         }
+        val bannerActiveInForeground = try {
+            com.sonance.musicplayer.ui.components.PersistentBannerManager.isAdActiveInForeground()
+        } catch (_: Throwable) {
+            false
+        }
         // Protect against WebView/AdMob AudioFocus pings right after a banner load starts,
         // even if the user briefly pulled down Quick Settings / notification shade.
         if (bannerActivelyLoading || (now - lastInternalAdActivityMs) <= 3500L) {
             return true
         }
         if (!isAppInForeground) return false
-        if (isAnyStudioModalOpen) return true
+        if (isAnyStudioModalOpen || bannerActiveInForeground) return true
         return (now - lastInternalAdActivityMs) <= 15_000L || (now - lastStudioModalOpenMs) <= 8_000L
     }
 

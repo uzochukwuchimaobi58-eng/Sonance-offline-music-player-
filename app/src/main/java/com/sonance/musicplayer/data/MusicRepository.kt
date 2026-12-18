@@ -138,18 +138,18 @@ class MusicRepository(private val context: Context) {
      */
     fun cleanSongTitle(raw: String): String {
         var t = raw.trim()
-        t = t.replace(Regex("\\.(mp3|m4a|flac|wav|aac|ogg|opus)$", RegexOption.IGNORE_CASE), "")
-        t = t.replace(Regex("^\\d{1,3}[\\s._-]+"), "")
+        t = t.replace(REGEX_AUDIO_EXT, "")
+        t = t.replace(REGEX_TRACK_PREFIX, "")
         if (t.contains(" - ")) {
             val parts = t.split(" - ")
             if (parts.size == 2 && parts[1].isNotBlank()) {
                 t = parts[1].trim()
             }
         }
-        t = t.replace(Regex("\\[(Official.*|Audio|Video|Lyrics|HD|HQ)\\]", RegexOption.IGNORE_CASE), "")
-        t = t.replace(Regex("\\((Official.*|Audio|Video|Lyrics|HD|HQ|Remastered.*?)\\)", RegexOption.IGNORE_CASE), "")
-        return t.replace(Regex("[^a-zA-Z0-9\\s]"), " ")
-            .replace(Regex("\\s+"), " ")
+        t = t.replace(REGEX_BRACKET_TAGS, "")
+        t = t.replace(REGEX_PAREN_TAGS, "")
+        return t.replace(REGEX_NON_ALNUM, " ")
+            .replace(REGEX_WHITESPACE, " ")
             .trim()
             .lowercase()
     }
@@ -157,8 +157,8 @@ class MusicRepository(private val context: Context) {
     fun cleanArtist(raw: String): String {
         val a = raw.trim().lowercase()
         if (a == "<unknown>" || a == "unknown artist" || a == "unknown" || a == "download") return ""
-        return a.replace(Regex("[^a-zA-Z0-9\\s]"), " ")
-            .replace(Regex("\\s+"), " ")
+        return a.replace(REGEX_NON_ALNUM, " ")
+            .replace(REGEX_WHITESPACE, " ")
             .trim()
     }
 
@@ -169,6 +169,10 @@ class MusicRepository(private val context: Context) {
 
     fun isTrackDeleted(track: Track): Boolean {
         val deletedSet = deletedPrefs.getStringSet("deleted_keys_set", emptySet()) ?: emptySet()
+        return isTrackDeleted(track, deletedSet)
+    }
+
+    private fun isTrackDeleted(track: Track, deletedSet: Set<String>): Boolean {
         if (deletedSet.isEmpty()) return false
 
         if (deletedSet.contains(track.id)) return true
@@ -235,13 +239,14 @@ class MusicRepository(private val context: Context) {
     fun deduplicateTracks(rawTracks: List<Track>): List<Track> {
         if (rawTracks.isEmpty()) return emptyList()
 
+        val deletedSet = deletedPrefs.getStringSet("deleted_keys_set", emptySet()) ?: emptySet()
         val result = ArrayList<Track>(rawTracks.size)
         val idToIndex = HashMap<String, Int>(rawTracks.size)
         val urlToIndex = HashMap<String, Int>(rawTracks.size)
         val keyToIndex = HashMap<String, Int>(rawTracks.size)
 
         for (incoming in rawTracks) {
-            if (isTrackDeleted(incoming)) continue
+            if (isTrackDeleted(incoming, deletedSet)) continue
 
             val normUrl = incoming.url.lowercase(java.util.Locale.ROOT).removePrefix("file://")
             val cleanT = cleanSongTitle(incoming.title)
@@ -764,6 +769,8 @@ class MusicRepository(private val context: Context) {
     private val coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + coroutineExceptionHandler)
     private var mediaObserver: ContentObserver? = null
     private var persistTracksJob: kotlinx.coroutines.Job? = null
+    @Volatile
+    private var dirtyTracksToPersist: List<Track>? = null
     private val initialLoadDeferred = CompletableDeferred<Unit>()
 
     init {
@@ -814,7 +821,71 @@ class MusicRepository(private val context: Context) {
 
     private fun loadPersistedData() {
         coroutineScope.launch {
-            // Load Settings
+            try {
+                // 1. Restore Theme & Custom Wallpaper first so UI paints cleanly
+                val themeStr = prefs.getString("app_theme", DEFAULT_APP_THEME.idStr)
+                val matchingTheme = if (themeStr == null) {
+                    DEFAULT_APP_THEME
+                } else {
+                    AppTheme.entries.find { it.idStr == themeStr } ?: DEFAULT_APP_THEME
+                }
+                _currentTheme.value = matchingTheme
+                val playerThemeStr = prefs.getString("player_theme", PlayerTheme.CLASSIC.idStr)
+                _playerTheme.value = PlayerTheme.fromId(playerThemeStr)
+                _customWallpaperUri.value = prefs.getString("custom_wallpaper_uri", null)
+
+                // 2. Restore cached Tracks IMMEDIATELY so Home/Library/MiniPlayer show on frame 1
+                val deletedSet = deletedPrefs.getStringSet("deleted_keys_set", emptySet()) ?: emptySet()
+                val tracksJson = prefs.getString("tracks", null)
+                val savedTracks: List<Track> = if (!tracksJson.isNullOrBlank()) {
+                    try {
+                        val loadNow = System.currentTimeMillis()
+                        val parsed: List<Track> = json.decodeFromString(tracksJson)
+                        parsed.asSequence()
+                            .filter { tr ->
+                                tr.sourceType == "local" &&
+                                tr.url.isNotBlank() &&
+                                !tr.url.startsWith("content://media/internal/") &&
+                                !tr.url.contains("SoundHelix") &&
+                                MusicFilter.isMusicTrack(tr) &&
+                                !isTrackDeleted(tr, deletedSet)
+                            }
+                            .distinctBy { it.id }
+                            .map { tr ->
+                                val sanitizedDate = normalizeTimestampToMs(tr.dateAdded, loadNow)
+                                if (sanitizedDate != tr.dateAdded) tr.copy(dateAdded = sanitizedDate) else tr
+                            }
+                            .toList()
+                    } catch (e: Exception) {
+                        Log.w("MusicRepository", "Failed to parse cached tracks: ${e.message}")
+                        emptyList()
+                    }
+                } else {
+                    emptyList()
+                }
+                _tracks.value = savedTracks
+
+                // 3. Restore Playlists right alongside tracks so Home playlists count renders immediately
+                val playlistsJson = prefs.getString("playlists", null)
+                if (playlistsJson != null) {
+                    try {
+                        val loaded: List<Playlist> = json.decodeFromString(playlistsJson)
+                        val cleaned = loaded.filterNot { it.id == "playlist-chill" && it.trackIds.isEmpty() }
+                        _playlists.value = if (cleaned.isNotEmpty()) cleaned else DefaultTracks.initialPlaylists
+                    } catch (e: Exception) {
+                        Log.e("MusicRepository", "Failed to parse playlists", e)
+                        _playlists.value = DefaultTracks.initialPlaylists
+                    }
+                } else {
+                    _playlists.value = DefaultTracks.initialPlaylists
+                }
+            } catch (t: Throwable) {
+                Log.e("MusicRepository", "Cold-start cache restore warning: ${t.message}")
+            } finally {
+                initialLoadDeferred.complete(Unit)
+            }
+
+            // 4. Restore remaining preferences & passes
             val settingsJson = prefs.getString("player_settings", null)
             if (settingsJson != null) {
                 try {
@@ -824,16 +895,6 @@ class MusicRepository(private val context: Context) {
                 }
             }
 
-            // Load Theme & Unlocked Themes (default: Dandelion Blue Sky for all new installs)
-            val themeStr = prefs.getString("app_theme", DEFAULT_APP_THEME.idStr)
-            val matchingTheme = if (themeStr == null) {
-                DEFAULT_APP_THEME
-            } else {
-                AppTheme.entries.find { it.idStr == themeStr } ?: DEFAULT_APP_THEME
-            }
-            _currentTheme.value = matchingTheme
-            val playerThemeStr = prefs.getString("player_theme", PlayerTheme.CLASSIC.idStr)
-            _playerTheme.value = PlayerTheme.fromId(playerThemeStr)
             val savedTimedJson = prefs.getString("timed_unlock_expiries", null)
             if (!savedTimedJson.isNullOrBlank()) {
                 try {
@@ -844,9 +905,7 @@ class MusicRepository(private val context: Context) {
                 }
             }
             refreshTimedUnlockFlows(System.currentTimeMillis())
-            _customWallpaperUri.value = prefs.getString("custom_wallpaper_uri", null)
 
-            // Load Equalizer
             val eqJson = prefs.getString("equalizer_settings", null)
             if (eqJson != null) {
                 try {
@@ -859,48 +918,6 @@ class MusicRepository(private val context: Context) {
                 _equalizerSettings.value = EqualizerSettings(enabled = false)
             }
 
-            // Load Playlists
-            val playlistsJson = prefs.getString("playlists", null)
-            if (playlistsJson != null) {
-                try {
-                    val loaded: List<Playlist> = json.decodeFromString(playlistsJson)
-                    // If loaded contains legacy empty 3rd default playlist, normalize to 2
-                    val cleaned = loaded.filterNot { it.id == "playlist-chill" && it.trackIds.isEmpty() }
-                    _playlists.value = if (cleaned.isNotEmpty()) cleaned else DefaultTracks.initialPlaylists
-                } catch (e: Exception) {
-                    Log.e("MusicRepository", "Failed to parse playlists", e)
-                    _playlists.value = DefaultTracks.initialPlaylists
-                }
-            } else {
-                _playlists.value = DefaultTracks.initialPlaylists
-            }
-
-            // Load Tracks or default - ensure only valid local user tracks are kept, deleted tracks are filtered, and duplicates are resolved to the one with artwork
-            val tracksJson = prefs.getString("tracks", null)
-            val savedTracks: List<Track>? = if (tracksJson != null) {
-                try {
-                    val loadNow = System.currentTimeMillis()
-                    val parsed: List<Track> = json.decodeFromString(tracksJson)
-                    val valid = parsed.filter { tr ->
-                        tr.sourceType == "local" &&
-                        !tr.url.startsWith("content://media/internal/") &&
-                        !tr.url.contains("SoundHelix") &&
-                        tr.url.isNotBlank() &&
-                        MusicFilter.isMusicTrack(tr) &&
-                        !isTrackDeleted(tr)
-                    }.map { tr ->
-                        val sanitizedDate = normalizeTimestampToMs(tr.dateAdded, loadNow)
-                        if (sanitizedDate != tr.dateAdded) tr.copy(dateAdded = sanitizedDate) else tr
-                    }
-                    deduplicateTracks(valid)
-                } catch (e: Exception) {
-                    null
-                }
-            } else null
-
-            _tracks.value = savedTracks ?: emptyList()
-            initialLoadDeferred.complete(Unit)
-
             val curSub = userSubscription.value
             if (curSub.isPro && curSub.purchaseToken.isBlank()) {
                 firebaseService.updateSubscriptionLocal(com.sonance.musicplayer.model.UserSubscription())
@@ -908,7 +925,7 @@ class MusicRepository(private val context: Context) {
 
             startMediaStoreObserver()
 
-            // Auto-scan local storage in background
+            // Refresh library quietly in background without blocking initial UI display
             scanMediaStore(force = true)
 
             // Fetch latest backend settings from Firebase Console
@@ -928,7 +945,7 @@ class MusicRepository(private val context: Context) {
         }
 
         val currentTime = System.currentTimeMillis()
-        if (!force && currentTime - lastSuccessfulScanTime < 1_500L && _tracks.value.isNotEmpty()) {
+        if (!force && (currentTime - lastSuccessfulScanTime < 8_000L || _isScanning.value) && _tracks.value.isNotEmpty()) {
             return@withContext _tracks.value.size
         }
 
@@ -1074,7 +1091,7 @@ class MusicRepository(private val context: Context) {
 
                                 val addedMs = normalizeTimestampToMs(dateAddedRaw, scanNow)
                                 val modifiedMs = normalizeTimestampToMs(dateModifiedRaw, scanNow)
-                                val fileModMs = if (dataPath.isNotEmpty()) {
+                                val fileModMs = if (addedMs <= 0L && modifiedMs <= 0L && dataPath.isNotEmpty()) {
                                     try {
                                         normalizeTimestampToMs(File(dataPath).lastModified(), scanNow)
                                     } catch (_: Exception) {
@@ -1652,6 +1669,7 @@ class MusicRepository(private val context: Context) {
     }
 
     private fun persistTracks(list: List<Track>, immediate: Boolean = false) {
+        dirtyTracksToPersist = list
         persistTracksJob?.cancel()
         persistTracksJob = coroutineScope.launch {
             if (!immediate) {
@@ -1659,8 +1677,22 @@ class MusicRepository(private val context: Context) {
             }
             try {
                 prefs.edit().putString("tracks", json.encodeToString(list)).apply()
+                dirtyTracksToPersist = null
             } catch (e: Exception) {
                 Log.e("MusicRepository", "Failed to persist tracks", e)
+            }
+        }
+    }
+
+    fun flushPendingPersistence() {
+        val pending = dirtyTracksToPersist ?: return
+        dirtyTracksToPersist = null
+        persistTracksJob?.cancel()
+        coroutineScope.launch {
+            try {
+                prefs.edit().putString("tracks", json.encodeToString(pending)).apply()
+            } catch (e: Exception) {
+                Log.e("MusicRepository", "Failed flushing tracks", e)
             }
         }
     }
@@ -1677,6 +1709,13 @@ class MusicRepository(private val context: Context) {
 
     companion object {
         internal val DEFAULT_APP_THEME: AppTheme = AppTheme.DANDELION_SKY
+
+        private val REGEX_AUDIO_EXT = Regex("\\.(mp3|m4a|flac|wav|aac|ogg|opus)$", RegexOption.IGNORE_CASE)
+        private val REGEX_TRACK_PREFIX = Regex("^\\d{1,3}[\\s._-]+")
+        private val REGEX_BRACKET_TAGS = Regex("\\[(Official.*|Audio|Video|Lyrics|HD|HQ)\\]", RegexOption.IGNORE_CASE)
+        private val REGEX_PAREN_TAGS = Regex("\\((Official.*|Audio|Video|Lyrics|HD|HQ|Remastered.*?)\\)", RegexOption.IGNORE_CASE)
+        private val REGEX_NON_ALNUM = Regex("[^a-zA-Z0-9\\s]")
+        private val REGEX_WHITESPACE = Regex("\\s+")
 
         @Volatile
         private var instance: MusicRepository? = null

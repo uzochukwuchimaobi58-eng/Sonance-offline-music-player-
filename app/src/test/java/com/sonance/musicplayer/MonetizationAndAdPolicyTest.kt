@@ -189,4 +189,62 @@ class MonetizationAndAdPolicyTest {
             ).isEmpty()
         )
     }
+
+    @Test
+    fun rewardedAdController_onlyPreloadsDuringActiveOnlineMusicPlayback() {
+        assertFalse(
+            RewardedAdController.shouldPreloadOnMusicPlayback(
+                isPlaying = false,
+                hasTrack = true,
+                isOnline = true,
+                isPro = false,
+                admobEnabled = true
+            )
+        )
+        assertFalse(
+            RewardedAdController.shouldPreloadOnMusicPlayback(
+                isPlaying = true,
+                hasTrack = false,
+                isOnline = true,
+                isPro = false,
+                admobEnabled = true
+            )
+        )
+        assertFalse(
+            RewardedAdController.shouldPreloadOnMusicPlayback(
+                isPlaying = true,
+                hasTrack = true,
+                isOnline = false,
+                isPro = false,
+                admobEnabled = true
+            )
+        )
+        assertFalse(
+            RewardedAdController.shouldPreloadOnMusicPlayback(
+                isPlaying = true,
+                hasTrack = true,
+                isOnline = true,
+                isPro = true,
+                admobEnabled = true
+            )
+        )
+        assertFalse(
+            RewardedAdController.shouldPreloadOnMusicPlayback(
+                isPlaying = true,
+                hasTrack = true,
+                isOnline = true,
+                isPro = false,
+                admobEnabled = false
+            )
+        )
+        assertTrue(
+            RewardedAdController.shouldPreloadOnMusicPlayback(
+                isPlaying = true,
+                hasTrack = true,
+                isOnline = true,
+                isPro = false,
+                admobEnabled = true
+            )
+        )
+    }
 }

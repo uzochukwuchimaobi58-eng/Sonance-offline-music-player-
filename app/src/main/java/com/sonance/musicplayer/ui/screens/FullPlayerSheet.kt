@@ -97,43 +97,57 @@ fun FullPlayerSheet(
 
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val lyricsRepo = remember { LyricsRepository(context) }
+    val lyricsRepo = remember(context) { LyricsRepository.getInstance(context) }
     var lyricsState by remember { mutableStateOf<LyricsState>(LyricsState.None) }
     val lyricsListState = rememberLazyListState()
+    var lyricsFetchJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
 
     var isLyricsTabSelected by remember { mutableStateOf(false) }
     var classicShowVisualizer by remember { mutableStateOf(false) }
     var showPasteLyricsDialog by remember { mutableStateOf(false) }
 
     fun fetchLyricsForCurrentTrack(forceRefresh: Boolean = false) {
-        coroutineScope.launch {
-            lyricsState = LyricsState.Loading
-            val loaded = lyricsRepo.load(track, forceNetworkRefresh = forceRefresh)
-            lyricsState = loaded
-            if (loaded is LyricsState.Found) {
-                val serialized = loaded.lines.joinToString("\n") { line ->
-                    if (loaded.synced && line.timeMs >= 0L) {
-                        val min = (line.timeMs / 1000L) / 60L
-                        val sec = (line.timeMs / 1000L) % 60L
-                        val frac = (line.timeMs % 1000L) / 10L
-                        String.format(java.util.Locale.ROOT, "[%02d:%02d.%02d]%s", min, sec, frac, line.text)
-                    } else {
-                        line.text
+        val targetTrack = track
+        lyricsFetchJob?.cancel()
+        lyricsFetchJob = coroutineScope.launch {
+            try {
+                lyricsState = LyricsState.Loading
+                val loaded = lyricsRepo.load(targetTrack, forceNetworkRefresh = forceRefresh)
+                lyricsState = loaded
+                if (loaded is LyricsState.Found) {
+                    val serialized = loaded.lines.joinToString("\n") { line ->
+                        if (loaded.synced && line.timeMs >= 0L) {
+                            val min = (line.timeMs / 1000L) / 60L
+                            val sec = (line.timeMs / 1000L) % 60L
+                            val frac = (line.timeMs % 1000L) / 10L
+                            String.format(java.util.Locale.ROOT, "[%02d:%02d.%02d]%s", min, sec, frac, line.text)
+                        } else {
+                            line.text
+                        }
                     }
+                    try {
+                        onUpdateLyrics?.invoke(targetTrack.id, serialized)
+                    } catch (_: Throwable) {}
                 }
-                onUpdateLyrics?.invoke(track.id, serialized)
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                lyricsState = LyricsState.NotFound(isOffline = !lyricsRepo.isNetworkAvailable())
             }
         }
     }
 
     fun applyCustomLyrics(rawText: String, sourceLabel: String) {
+        val targetTrack = track
         coroutineScope.launch {
-            val savedState = lyricsRepo.saveCustomLyrics(track, rawText, source = sourceLabel)
-            lyricsState = savedState
-            if (savedState is LyricsState.Found) {
-                onUpdateLyrics?.invoke(track.id, rawText)
-                Toast.makeText(context, "Lyrics saved to song!", Toast.LENGTH_SHORT).show()
-            }
+            try {
+                val savedState = lyricsRepo.saveCustomLyrics(targetTrack, rawText, source = sourceLabel)
+                lyricsState = savedState
+                if (savedState is LyricsState.Found) {
+                    onUpdateLyrics?.invoke(targetTrack.id, rawText)
+                    Toast.makeText(context, "Lyrics saved to song!", Toast.LENGTH_SHORT).show()
+                }
+            } catch (_: Throwable) {}
         }
     }
 

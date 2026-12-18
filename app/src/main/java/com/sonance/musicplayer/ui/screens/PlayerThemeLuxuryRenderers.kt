@@ -88,8 +88,7 @@ fun AutumnGlassPlayerLayout(state: PlayerThemeUiState) {
                 accentTint = Color(0xFFFBBF24)
             )
 
-            Spacer(modifier = Modifier.weight(0.45f, fill = false))
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(36.dp))
 
             if (state.showLyricsInline) {
                 ThemeInlineLyricsCard(
@@ -643,8 +642,7 @@ fun LiquidChromePlayerLayout(state: PlayerThemeUiState) {
                 accentTint = Color(0xFFF4A7C6)
             )
 
-            Spacer(modifier = Modifier.weight(0.5f, fill = false))
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(36.dp))
 
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -818,8 +816,7 @@ fun BlushArchPlayerLayout(state: PlayerThemeUiState) {
                 accentTint = Color(0xFFBE185D)
             )
 
-            Spacer(modifier = Modifier.weight(0.4f, fill = false))
-            Spacer(modifier = Modifier.height(14.dp))
+            Spacer(modifier = Modifier.height(28.dp))
 
             // Signature overlapping circular crest + dusty rose card
             Box(
@@ -1269,8 +1266,7 @@ fun PampasCreamPlayerLayout(state: PlayerThemeUiState) {
                 accentTint = warmBrown
             )
 
-            Spacer(modifier = Modifier.weight(0.45f, fill = false))
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(34.dp))
 
             Surface(
                 modifier = Modifier.fillMaxWidth(),

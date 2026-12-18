@@ -1,6 +1,7 @@
 package com.sonance.musicplayer.lyrics
 
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -10,14 +11,8 @@ import org.json.JSONObject
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
-class LrclibProvider {
-
-    companion object {
-        private const val TAG = "LrclibProvider"
-        private const val BASE_URL = "https://lrclib.net/"
-    }
-
-    private val client: OkHttpClient by lazy {
+internal object LyricsHttpClient {
+    val shared: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(6, TimeUnit.SECONDS)
@@ -25,65 +20,83 @@ class LrclibProvider {
             .followSslRedirects(true)
             .addInterceptor { chain ->
                 val request = chain.request().newBuilder()
-                    .header("User-Agent", "MusicPlayer/2.2.5 (https://lrclib.net)")
+                    .header("User-Agent", "MusicPlayer/2.2.7 (Android)")
                     .header("Accept", "application/json")
                     .build()
                 chain.proceed(request)
             }
             .build()
     }
+}
+
+class LrclibProvider {
+
+    companion object {
+        private const val TAG = "LrclibProvider"
+        private const val BASE_URL = "https://lrclib.net/"
+    }
+
+    private val client: OkHttpClient
+        get() = LyricsHttpClient.shared
 
     suspend fun fetchLyrics(
         title: String,
         artist: String,
         durationSec: Long? = null
     ): LyricsProviderResult? = withContext(Dispatchers.IO) {
-        val q = LyricsQueryCleaner.cleanQuery(title, artist)
-        val coreTitle = q.coreTitle
-        val cleanTitle = q.cleanTitle
-        val primaryArtist = q.usablePrimaryArtist
-        val cleanArtist = q.cleanArtist.takeIf { q.hasUsableArtist }.orEmpty()
+        try {
+            val q = LyricsQueryCleaner.cleanQuery(title, artist)
+            val coreTitle = q.coreTitle
+            val cleanTitle = q.cleanTitle
+            val primaryArtist = q.usablePrimaryArtist
+            val cleanArtist = q.cleanArtist.takeIf { q.hasUsableArtist }.orEmpty()
 
-        // Tier 1: Direct /api/get with coreTitle + primaryArtist
-        if (coreTitle.isNotBlank() && primaryArtist.isNotBlank()) {
-            if (durationSec != null && durationSec > 0) {
+            // Tier 1: Direct /api/get with coreTitle + primaryArtist
+            if (coreTitle.isNotBlank() && primaryArtist.isNotBlank()) {
+                if (durationSec != null && durationSec > 0) {
+                    fetchAndParseJson(
+                        "${BASE_URL}api/get?track_name=${enc(coreTitle)}&artist_name=${enc(primaryArtist)}&duration=$durationSec"
+                    )?.let { return@withContext it }
+                }
                 fetchAndParseJson(
-                    "${BASE_URL}api/get?track_name=${enc(coreTitle)}&artist_name=${enc(primaryArtist)}&duration=$durationSec"
+                    "${BASE_URL}api/get?track_name=${enc(coreTitle)}&artist_name=${enc(primaryArtist)}"
                 )?.let { return@withContext it }
             }
-            fetchAndParseJson(
-                "${BASE_URL}api/get?track_name=${enc(coreTitle)}&artist_name=${enc(primaryArtist)}"
-            )?.let { return@withContext it }
-        }
 
-        // Tier 2: Structured /api/search with track_name + artist_name (more forgiving than /api/get)
-        if (coreTitle.isNotBlank() && primaryArtist.isNotBlank()) {
-            fetchAndParseSearch(
-                "${BASE_URL}api/search?track_name=${enc(coreTitle)}&artist_name=${enc(primaryArtist)}",
-                expectedTitle = coreTitle,
-                expectedArtist = primaryArtist
-            )?.let { return@withContext it }
-        }
-
-        // Tier 3: Combined query searches
-        val searchQueries = buildList {
-            if (primaryArtist.isNotBlank() && coreTitle.isNotBlank()) add("$primaryArtist $coreTitle")
-            if (cleanArtist.isNotBlank() && cleanTitle.isNotBlank() && "$cleanArtist $cleanTitle" != "$primaryArtist $coreTitle") {
-                add("$cleanArtist $cleanTitle")
+            // Tier 2: Structured /api/search with track_name + artist_name (more forgiving than /api/get)
+            if (coreTitle.isNotBlank() && primaryArtist.isNotBlank()) {
+                fetchAndParseSearch(
+                    "${BASE_URL}api/search?track_name=${enc(coreTitle)}&artist_name=${enc(primaryArtist)}",
+                    expectedTitle = coreTitle,
+                    expectedArtist = primaryArtist
+                )?.let { return@withContext it }
             }
-            if (coreTitle.isNotBlank()) add(coreTitle)
-            if (cleanTitle.isNotBlank() && !cleanTitle.equals(coreTitle, ignoreCase = true)) add(cleanTitle)
-        }.distinct()
 
-        for (query in searchQueries) {
-            fetchAndParseSearch(
-                "${BASE_URL}api/search?q=${enc(query)}",
-                expectedTitle = coreTitle,
-                expectedArtist = primaryArtist
-            )?.let { return@withContext it }
+            // Tier 3: Combined query searches
+            val searchQueries = buildList {
+                if (primaryArtist.isNotBlank() && coreTitle.isNotBlank()) add("$primaryArtist $coreTitle")
+                if (cleanArtist.isNotBlank() && cleanTitle.isNotBlank() && "$cleanArtist $cleanTitle" != "$primaryArtist $coreTitle") {
+                    add("$cleanArtist $cleanTitle")
+                }
+                if (coreTitle.isNotBlank()) add(coreTitle)
+                if (cleanTitle.isNotBlank() && !cleanTitle.equals(coreTitle, ignoreCase = true)) add(cleanTitle)
+            }.distinct()
+
+            for (query in searchQueries) {
+                fetchAndParseSearch(
+                    "${BASE_URL}api/search?q=${enc(query)}",
+                    expectedTitle = coreTitle,
+                    expectedArtist = primaryArtist
+                )?.let { return@withContext it }
+            }
+
+            null
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Log.w(TAG, "Safe catch in LrclibProvider.fetchLyrics: ${t.message}")
+            null
         }
-
-        null
     }
 
     private fun fetchAndParseJson(url: String): LyricsProviderResult? {
@@ -94,8 +107,8 @@ class LrclibProvider {
                 val body = response.body?.string() ?: return null
                 parseLyricsJson(body)
             }
-        } catch (e: Exception) {
-            Log.d(TAG, "Request to $url failed: ${e.message}")
+        } catch (t: Throwable) {
+            Log.d(TAG, "Request to $url failed: ${t.message}")
             null
         }
     }
@@ -112,8 +125,8 @@ class LrclibProvider {
                 val body = response.body?.string() ?: return null
                 parseSearchArray(body, expectedTitle, expectedArtist)
             }
-        } catch (e: Exception) {
-            Log.d(TAG, "Search request to $url failed: ${e.message}")
+        } catch (t: Throwable) {
+            Log.d(TAG, "Search request to $url failed: ${t.message}")
             null
         }
     }

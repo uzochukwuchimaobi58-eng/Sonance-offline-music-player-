@@ -11,6 +11,7 @@ import com.sonance.musicplayer.lyrics.LyricsOvhProvider
 import com.sonance.musicplayer.lyrics.LyricsProviderResult
 import com.sonance.musicplayer.lyrics.LyricsQueryCleaner
 import com.sonance.musicplayer.model.Track
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -46,8 +47,18 @@ class LyricsRepository(private val ctx: Context) {
 
     companion object {
         private const val TAG = "LyricsRepository"
+
+        @Volatile
+        private var instance: LyricsRepository? = null
+
+        fun getInstance(ctx: Context): LyricsRepository {
+            return instance ?: synchronized(this) {
+                instance ?: LyricsRepository(ctx.applicationContext).also { instance = it }
+            }
+        }
     }
 
+    private val appCtx = ctx.applicationContext
     private val lrclibProvider by lazy { LrclibProvider() }
     private val lyricsOvhProvider by lazy { LyricsOvhProvider() }
     private val karalyrProvider by lazy { KaralyrProvider() }
@@ -182,8 +193,10 @@ class LyricsRepository(private val ctx: Context) {
             }
 
             LyricsState.NotFound(isOffline = !isNetworkAvailable())
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed loading lyrics for ${track.title}", e)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed loading lyrics for ${track.title}", t)
             LyricsState.NotFound(isOffline = !isNetworkAvailable())
         }
     }
