@@ -13,6 +13,7 @@ import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Log
+import com.sonance.musicplayer.util.SafeMediaRetriever
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -135,14 +136,13 @@ class VideoRepository(private val context: Context) {
         }
 
         if (!skipHeavyRetriever) {
-            var retriever: MediaMetadataRetriever? = null
-            try {
-                retriever = MediaMetadataRetriever()
-                if (file != null && file.exists()) {
-                    retriever.setDataSource(file.absolutePath)
+            SafeMediaRetriever.useRetriever { retriever ->
+                val ok = if (file != null && file.exists()) {
+                    SafeMediaRetriever.setDataSourceSafely(retriever, context, file.absolutePath)
                 } else {
-                    retriever.setDataSource(context, uri)
+                    SafeMediaRetriever.setDataSourceSafely(retriever, context, uri)
                 }
+                if (!ok) return@useRetriever
                 val d = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 if (d != null) duration = d.toLongOrNull() ?: 0L
                 val w = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)
@@ -151,12 +151,6 @@ class VideoRepository(private val context: Context) {
                 if (h != null) height = h.toIntOrNull() ?: 720
                 val t = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
                 if (!t.isNullOrBlank() && customTitle.isBlank()) title = t
-            } catch (e: Exception) {
-                Log.w("VideoRepository", "Retriever metadata extraction info", e)
-            } finally {
-                try {
-                    retriever?.release()
-                } catch (_: Throwable) {}
             }
         }
 

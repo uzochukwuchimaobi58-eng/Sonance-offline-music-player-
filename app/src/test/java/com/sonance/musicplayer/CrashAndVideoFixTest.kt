@@ -2,7 +2,10 @@ package com.sonance.musicplayer
 
 import com.sonance.musicplayer.model.Track
 import com.sonance.musicplayer.ui.components.PersistentBannerManager
+import com.sonance.musicplayer.ui.components.getTrackIndexKey
+import com.sonance.musicplayer.ui.screens.formatTrackDuration
 import com.sonance.musicplayer.util.MusicFilter
+import com.sonance.musicplayer.util.SafeMediaRetriever
 import com.sonance.musicplayer.video.VideoRepository
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -96,6 +99,51 @@ class CrashAndVideoFixTest {
 
         PersistentBannerManager.unregisterSlot(mainSlot)
         assertNull(PersistentBannerManager.topSlotId.value)
+        assertTrue(true)
+    }
+
+    @Test
+    fun persistentBannerManager_neverStartsLoadWhenOfflineOrBackgrounded() {
+        PersistentBannerManager.release()
+        PersistentBannerManager.setForeground(false)
+        PersistentBannerManager.ensureLoadedIfNeeded(
+            unitId = "test-unit",
+            isAdsReady = true,
+            isOnline = true
+        )
+        assertEquals(false, PersistentBannerManager.isBannerLoading())
+        assertEquals(false, PersistentBannerManager.hasCachedAdView())
+
+        PersistentBannerManager.setForeground(true)
+        PersistentBannerManager.ensureLoadedIfNeeded(
+            unitId = "test-unit",
+            isAdsReady = true,
+            isOnline = false
+        )
+        assertEquals(false, PersistentBannerManager.isBannerLoading())
+        assertEquals(false, PersistentBannerManager.hasCachedAdView())
+    }
+
+    @Test
+    fun formatTrackDuration_handlesZeroNegativeAndLongDurationsWithoutAllocErrors() {
+        assertEquals("0:00", formatTrackDuration(-10L))
+        assertEquals("0:00", formatTrackDuration(0L))
+        assertEquals("0:07", formatTrackDuration(7L))
+        assertEquals("3:05", formatTrackDuration(185L))
+        assertEquals("62:09", formatTrackDuration(3729L))
+    }
+
+    @Test
+    fun getTrackIndexKey_groupsNonAlphaIntoHashAndLettersCorrectly() {
+        assertEquals("#", getTrackIndexKey(""))
+        assertEquals("#", getTrackIndexKey("042 || Mix"))
+        assertEquals("Z", getTrackIndexKey("  zoro - song"))
+        assertEquals("A", getTrackIndexKey("Afrobeats"))
+    }
+
+    @Test
+    fun safeMediaRetriever_closeQuietlyHandlesNullSafely() {
+        SafeMediaRetriever.closeQuietly(null)
         assertTrue(true)
     }
 }

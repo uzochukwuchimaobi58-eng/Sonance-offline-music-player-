@@ -745,7 +745,7 @@ private fun ClassicPlayerLayoutContent(
 
             val maxDuration = effectiveDurationMs.coerceAtLeast(1000L).toFloat()
             val currentPos = if (isDragging) dragPositionMs else currentPosMs.toFloat()
-            val safeCurrentPos = currentPos.coerceIn(0f, maxDuration)
+            val safeCurrentPos = (if (currentPos.isFinite()) currentPos else 0f).coerceIn(0f, maxDuration)
 
             Column(modifier = Modifier.fillMaxWidth()) {
                 Slider(
@@ -1264,7 +1264,8 @@ private fun UnifiedFullPlayerLyricsTabContent(
             var dragPos by remember { mutableFloatStateOf(0f) }
             val maxDurFloat = effectiveDurationMs.coerceAtLeast(1000L).toFloat()
             val shownMs = if (isDragging) dragPos.toLong() else currentPosMs
-            val sliderVal = (if (isDragging) dragPos else currentPosMs.toFloat()).coerceIn(0f, maxDurFloat)
+            val rawSliderVal = if (isDragging) dragPos else currentPosMs.toFloat()
+            val sliderVal = (if (rawSliderVal.isFinite()) rawSliderVal else 0f).coerceIn(0f, maxDurFloat)
 
             Row(
                 modifier = Modifier

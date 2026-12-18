@@ -33,3 +33,20 @@
     public <init>();
 }
 
+# --- Preserve App Models & Kotlinx Serialization ---
+-keep class com.sonance.musicplayer.model.** { *; }
+
+# --- Retrofit / OkHttp R8 Safety ---
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn retrofit2.**
+-keepattributes Signature, InnerClasses, EnclosingMethod
+-keepclassmembers,allowshrinking,allowobfuscation interface * {
+    @retrofit2.http.* <methods>;
+}
+
+# --- Google Play Billing / Play Review / GMS Ads R8 Safety ---
+-keep class com.android.billingclient.api.** { *; }
+-keep class com.google.android.play.core.review.** { *; }
+-dontwarn com.google.android.play.core.**
+-dontwarn javax.annotation.**

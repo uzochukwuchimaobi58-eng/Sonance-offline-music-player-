@@ -11,7 +11,6 @@ import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
-import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
 import android.provider.MediaStore
 import android.util.Log
@@ -24,6 +23,8 @@ import com.sonance.musicplayer.model.PlayerTheme
 import com.sonance.musicplayer.model.Playlist
 import com.sonance.musicplayer.model.Track
 import com.sonance.musicplayer.model.UserProfile
+import com.sonance.musicplayer.util.SafeMediaRetriever
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +37,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import com.sonance.musicplayer.util.MusicFilter
@@ -341,11 +343,9 @@ class MusicRepository(private val context: Context) {
     }
 
     fun extractEmbeddedArtwork(filePath: String, trackId: String): String {
-        return try {
-            val retriever = MediaMetadataRetriever()
-            retriever.setDataSource(filePath)
+        return SafeMediaRetriever.useRetriever { retriever ->
+            if (!SafeMediaRetriever.setDataSourceSafely(retriever, context, filePath)) return@useRetriever ""
             val pic = retriever.embeddedPicture
-            retriever.release()
             if (pic != null && pic.isNotEmpty()) {
                 val cacheFolder = File(context.cacheDir, "albumart")
                 if (!cacheFolder.exists()) cacheFolder.mkdirs()
@@ -355,9 +355,7 @@ class MusicRepository(private val context: Context) {
                 }
                 Uri.fromFile(artFile).toString()
             } else ""
-        } catch (_: Exception) {
-            ""
-        }
+        } ?: ""
     }
 
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
@@ -766,9 +764,18 @@ class MusicRepository(private val context: Context) {
     private val coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + coroutineExceptionHandler)
     private var mediaObserver: ContentObserver? = null
     private var persistTracksJob: kotlinx.coroutines.Job? = null
+    private val initialLoadDeferred = CompletableDeferred<Unit>()
 
     init {
         loadPersistedData()
+    }
+
+    suspend fun awaitInitialLoad(timeoutMs: Long = 1500L) {
+        if (!initialLoadDeferred.isCompleted) {
+            withTimeoutOrNull(timeoutMs) {
+                initialLoadDeferred.await()
+            }
+        }
     }
 
     private fun startMediaStoreObserver() {
@@ -892,6 +899,7 @@ class MusicRepository(private val context: Context) {
             } else null
 
             _tracks.value = savedTracks ?: emptyList()
+            initialLoadDeferred.complete(Unit)
 
             val curSub = userSubscription.value
             if (curSub.isPro && curSub.purchaseToken.isBlank()) {

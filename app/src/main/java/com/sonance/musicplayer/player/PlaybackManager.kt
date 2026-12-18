@@ -74,6 +74,8 @@ class PlaybackManager(
     private var progressJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var eqCollectorJob: Job? = null
+    @Volatile
+    private var isReleased: Boolean = false
 
     private val _currentTrack = MutableStateFlow<Track?>(null)
     val currentTrack: StateFlow<Track?> = _currentTrack.asStateFlow()
@@ -402,27 +404,40 @@ class PlaybackManager(
                 isRewardedAdShowing = false
             }
         }
+        val bannerActivelyLoading = try {
+            com.sonance.musicplayer.ui.components.PersistentBannerManager.isBannerLoading()
+        } catch (_: Throwable) {
+            false
+        }
+        // Protect against WebView/AdMob AudioFocus pings right after a banner load starts,
+        // even if the user briefly pulled down Quick Settings / notification shade.
+        if (bannerActivelyLoading || (now - lastInternalAdActivityMs) <= 3500L) {
+            return true
+        }
         if (!isAppInForeground) return false
         if (isAnyStudioModalOpen) return true
-        return (now - lastInternalAdActivityMs) <= 6000L || (now - lastStudioModalOpenMs) <= 6000L
+        return (now - lastInternalAdActivityMs) <= 15_000L || (now - lastStudioModalOpenMs) <= 8_000L
     }
 
     private fun reclaimPlaybackDuringMutedAd() {
         if (isCallInProgress() || pausedDueToCall) return
         requestAudioFocusWithResult()
         playerScope.launch {
-            delay(80L)
-            val mp = mediaPlayer ?: return@launch
-            val mpPlaying = try { mp.isPlaying } catch (_: Throwable) { false }
-            if (!mpPlaying && _isPlaying.value && !isCallInProgress() && !pausedDueToCall) {
-                try {
-                    applyVolumeInternal(mp, _volume.value, force = true)
-                    mp.start()
-                } catch (_: Throwable) {}
-            } else if (mpPlaying) {
-                try {
-                    applyVolumeInternal(mp, _volume.value, force = true)
-                } catch (_: Throwable) {}
+            for (delayMs in longArrayOf(80L, 280L)) {
+                delay(delayMs)
+                val mp = mediaPlayer ?: return@launch
+                val mpPlaying = try { mp.isPlaying } catch (_: Throwable) { false }
+                if (!mpPlaying && _isPlaying.value && !isCallInProgress() && !pausedDueToCall) {
+                    try {
+                        requestAudioFocusWithResult()
+                        applyVolumeInternal(mp, _volume.value, force = true)
+                        mp.start()
+                    } catch (_: Throwable) {}
+                } else if (mpPlaying) {
+                    try {
+                        applyVolumeInternal(mp, _volume.value, force = true)
+                    } catch (_: Throwable) {}
+                }
             }
         }
     }
@@ -806,27 +821,16 @@ class PlaybackManager(
         currentStatsTrackId = track.id
 
         if (initialDuration <= 0L && track.url.isNotEmpty()) {
-            scope.launch(Dispatchers.IO) {
-                var retriever: android.media.MediaMetadataRetriever? = null
-                try {
-                    retriever = android.media.MediaMetadataRetriever()
-                    if (track.url.startsWith("content://")) {
-                        retriever.setDataSource(context, Uri.parse(track.url))
-                    } else if (track.url.startsWith("/") || track.url.startsWith("file://")) {
-                        val path = if (track.url.startsWith("file://")) Uri.parse(track.url).path ?: track.url else track.url
-                        retriever.setDataSource(path)
+            scope.launch(com.sonance.musicplayer.util.SafeMediaRetriever.boundedDispatcher) {
+                val pDur = com.sonance.musicplayer.util.SafeMediaRetriever.useRetriever { retriever ->
+                    if (!com.sonance.musicplayer.util.SafeMediaRetriever.setDataSourceSafely(retriever, context, track.url)) {
+                        return@useRetriever 0L
                     }
-                    val dStr = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
-                    val pDur = dStr?.toLongOrNull() ?: 0L
-                    if (pDur > 0L && _currentTrack.value?.id == track.id && _durationMs.value <= 0L) {
-                        _durationMs.value = pDur
-                        notificationManager.updateNotification(track, _isPlaying.value, _currentPositionMs.value, pDur)
-                    }
-                } catch (_: Throwable) {
-                } finally {
-                    try {
-                        retriever?.release()
-                    } catch (_: Throwable) {}
+                    retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                } ?: 0L
+                if (pDur > 0L && _currentTrack.value?.id == track.id && _durationMs.value <= 0L) {
+                    _durationMs.value = pDur
+                    notificationManager.updateNotification(track, _isPlaying.value, _currentPositionMs.value, pDur)
                 }
             }
         }
@@ -2175,16 +2179,18 @@ class PlaybackManager(
     }
 
     fun release() {
+        isReleased = true
         pausedDueToTransientLoss = false
         pausedDueToCall = false
         wasCallActiveObserved = false
         lastPausedByFocusLossTimeMs = 0L
         pendingCallResumeJob?.cancel()
         callMonitorJob?.cancel()
+        eqCollectorJob?.cancel()
         playJob?.cancel()
         progressJob?.cancel()
         sleepTimerJob?.cancel()
-        notificationManager.cancelNotification()
+        notificationManager.release()
         try {
             shakeListener?.let { sensorManager?.unregisterListener(it) }
             shakeListener = null
@@ -2199,6 +2205,11 @@ class PlaybackManager(
             }
             audioModeChangedListener = null
         } catch (_: Throwable) {}
+        synchronized(PlaybackManager::class.java) {
+            if (instance === this) {
+                instance = null
+            }
+        }
         playerScope.launch {
             abandonAudioFocus()
             releasePlayerSync()
@@ -2209,15 +2220,25 @@ class PlaybackManager(
         @Volatile
         private var instance: PlaybackManager? = null
 
-        fun peekInstance(): PlaybackManager? = instance
+        fun peekInstance(): PlaybackManager? = instance?.takeIf { !it.isReleased }
 
         fun getInstance(
             context: Context,
             repository: com.sonance.musicplayer.data.MusicRepository? = null
         ): PlaybackManager {
-            val inst = instance ?: synchronized(this) {
-                instance ?: PlaybackManager(context.applicationContext) { _ ->
-                }.also { instance = it }
+            val existing = instance
+            val inst = if (existing != null && !existing.isReleased) {
+                existing
+            } else {
+                synchronized(this) {
+                    val locked = instance
+                    if (locked != null && !locked.isReleased) {
+                        locked
+                    } else {
+                        PlaybackManager(context.applicationContext) { _ ->
+                        }.also { instance = it }
+                    }
+                }
             }
             if (repository != null && inst.repository !== repository) {
                 inst.repository = repository

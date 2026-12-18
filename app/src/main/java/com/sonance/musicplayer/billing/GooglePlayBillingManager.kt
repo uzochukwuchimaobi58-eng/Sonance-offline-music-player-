@@ -165,14 +165,17 @@ class GooglePlayBillingManager private constructor(private val context: Context)
                 .enableAutoServiceReconnection()
                 .build()
 
-            // Defer network observation slightly off startup to keep cold launch fast
+            // Defer network observation slightly off startup and settle cellular handoffs before connecting
             coroutineScope.launch {
-                delay(350L)
+                delay(450L)
                 try {
                     com.sonance.musicplayer.util.NetworkHelper.observeNetwork(context).collect { isOnline ->
                         if (isOnline) {
-                            Log.i(TAG, "Network connection detected. Connecting to Google Play Billing...")
-                            startConnection()
+                            delay(750L)
+                            if (com.sonance.musicplayer.util.NetworkHelper.isNetworkAvailable(context)) {
+                                Log.i(TAG, "Network connection detected. Connecting to Google Play Billing...")
+                                startConnection()
+                            }
                         } else {
                             Log.i(TAG, "Device is offline. Google Play Billing postponed.")
                             _isConnected.value = false
@@ -289,14 +292,18 @@ class GooglePlayBillingManager private constructor(private val context: Context)
 
                 runCatching {
                     client.queryProductDetailsAsync(inAppParams) { billingResult, queryProductDetailsResult ->
-                        if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
-                            val list = queryProductDetailsResult.productDetailsList ?: emptyList()
-                            val current = _products.value.toMutableMap()
-                            list.forEach { current[it.productId] = it }
-                            _products.value = current
-                            Log.d(TAG, "INAPP products queried successfully: ${list.map { it.productId }}")
-                        } else {
-                            Log.w(TAG, "queryProductDetailsAsync (INAPP) code: ${billingResult.responseCode}, msg: ${billingResult.debugMessage}")
+                        runCatching {
+                            if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
+                                val list = queryProductDetailsResult.productDetailsList ?: emptyList()
+                                val current = _products.value.toMutableMap()
+                                list.forEach { current[it.productId] = it }
+                                _products.value = current
+                                Log.d(TAG, "INAPP products queried successfully: ${list.map { it.productId }}")
+                            } else {
+                                Log.w(TAG, "queryProductDetailsAsync (INAPP) code: ${billingResult.responseCode}, msg: ${billingResult.debugMessage}")
+                            }
+                        }.onFailure { err ->
+                            Log.e(TAG, "Safe catch inside INAPP queryProductDetailsAsync callback", err)
                         }
                     }
                 }
@@ -314,14 +321,18 @@ class GooglePlayBillingManager private constructor(private val context: Context)
 
                 runCatching {
                     client.queryProductDetailsAsync(subsParams) { billingResult, queryProductDetailsResult ->
-                        if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
-                            val list = queryProductDetailsResult.productDetailsList ?: emptyList()
-                            val current = _products.value.toMutableMap()
-                            list.forEach { current[it.productId] = it }
-                            _products.value = current
-                            Log.d(TAG, "SUBS products queried successfully: ${list.map { it.productId }}")
-                        } else {
-                            Log.w(TAG, "queryProductDetailsAsync (SUBS) code: ${billingResult.responseCode}, msg: ${billingResult.debugMessage}")
+                        runCatching {
+                            if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
+                                val list = queryProductDetailsResult.productDetailsList ?: emptyList()
+                                val current = _products.value.toMutableMap()
+                                list.forEach { current[it.productId] = it }
+                                _products.value = current
+                                Log.d(TAG, "SUBS products queried successfully: ${list.map { it.productId }}")
+                            } else {
+                                Log.w(TAG, "queryProductDetailsAsync (SUBS) code: ${billingResult.responseCode}, msg: ${billingResult.debugMessage}")
+                            }
+                        }.onFailure { err ->
+                            Log.e(TAG, "Safe catch inside SUBS queryProductDetailsAsync callback", err)
                         }
                     }
                 }
@@ -623,76 +634,90 @@ class GooglePlayBillingManager private constructor(private val context: Context)
                     .build()
 
                 client.queryPurchasesAsync(inAppParams) { res, purchases ->
-                    if (res.responseCode == BillingClient.BillingResponseCode.OK) {
-                        val valid = purchases.filter { it.purchaseState == Purchase.PurchaseState.PURCHASED }
-                        val lifetime = valid.find { p ->
-                            p.products.any { prodId ->
-                                prodId.contains("life", ignoreCase = true) ||
-                                        prodId.contains("pro", ignoreCase = true) ||
-                                        INAPP_CANDIDATE_IDS.contains(prodId)
-                            }
-                        }
-                        if (lifetime != null) {
-                            foundPro = true
-                            detectedPlan = "lifetime"
-                            details = "Restored Lifetime Pro license"
-                            handlePurchase(lifetime)
-                        }
-                    }
-
-                    // Check Subs (Yearly/Monthly)
-                    if (!client.isReady) {
-                        coroutineScope.launch(Dispatchers.Main) {
-                            if (!foundPro) onNoPurchasesFound?.invoke()
-                            onResult?.invoke(foundPro, details)
-                            onPurchasesRestored?.invoke(foundPro, details)
-                        }
-                        return@queryPurchasesAsync
-                    }
-                    val subsParams = QueryPurchasesParams.newBuilder()
-                        .setProductType(BillingClient.ProductType.SUBS)
-                        .build()
-
                     runCatching {
-                        client.queryPurchasesAsync(subsParams) { subRes, subPurchases ->
-                            if (subRes.responseCode == BillingClient.BillingResponseCode.OK) {
-                                val validSubs = subPurchases.filter { it.purchaseState == Purchase.PurchaseState.PURCHASED }
-                                val subItem = validSubs.find { p ->
-                                    p.products.any { prodId ->
-                                        prodId.contains("year", ignoreCase = true) ||
-                                                prodId.contains("month", ignoreCase = true) ||
-                                                SUBS_CANDIDATE_IDS.contains(prodId)
-                                    }
-                                }
-                                if (subItem != null) {
-                                    foundPro = true
-                                    val isMonthly = subItem.products.any { it.contains("month", ignoreCase = true) }
-                                    detectedPlan = if (isMonthly) "monthly" else "yearly"
-                                    details = "Restored Pro subscription"
-                                    handlePurchase(subItem)
+                        if (res.responseCode == BillingClient.BillingResponseCode.OK) {
+                            val valid = purchases.filter { it.purchaseState == Purchase.PurchaseState.PURCHASED }
+                            val lifetime = valid.find { p ->
+                                p.products.any { prodId ->
+                                    prodId.contains("life", ignoreCase = true) ||
+                                            prodId.contains("pro", ignoreCase = true) ||
+                                            INAPP_CANDIDATE_IDS.contains(prodId)
                                 }
                             }
-
-                            if (foundPro) {
-                                _isPremium.value = true
-                                _activePlan.value = detectedPlan
-                                _statusMessage.value = "Active Google Play Premium: $detectedPlan"
-                            } else {
-                                _statusMessage.value = "No active Google Play purchases found"
+                            if (lifetime != null) {
+                                foundPro = true
+                                detectedPlan = "lifetime"
+                                details = "Restored Lifetime Pro license"
+                                handlePurchase(lifetime)
                             }
+                        }
 
+                        // Check Subs (Yearly/Monthly)
+                        if (!client.isReady) {
                             coroutineScope.launch(Dispatchers.Main) {
-                                if (!foundPro) {
-                                    onNoPurchasesFound?.invoke()
-                                }
+                                if (!foundPro) onNoPurchasesFound?.invoke()
                                 onResult?.invoke(foundPro, details)
                                 onPurchasesRestored?.invoke(foundPro, details)
                             }
+                            return@queryPurchasesAsync
                         }
-                    }.onFailure { t ->
-                        Log.e(TAG, "Error querying SUBS purchases", t)
+                        val subsParams = QueryPurchasesParams.newBuilder()
+                            .setProductType(BillingClient.ProductType.SUBS)
+                            .build()
+
+                        runCatching {
+                            client.queryPurchasesAsync(subsParams) { subRes, subPurchases ->
+                                runCatching {
+                                    if (subRes.responseCode == BillingClient.BillingResponseCode.OK) {
+                                        val validSubs = subPurchases.filter { it.purchaseState == Purchase.PurchaseState.PURCHASED }
+                                        val subItem = validSubs.find { p ->
+                                            p.products.any { prodId ->
+                                                prodId.contains("year", ignoreCase = true) ||
+                                                        prodId.contains("month", ignoreCase = true) ||
+                                                        SUBS_CANDIDATE_IDS.contains(prodId)
+                                            }
+                                        }
+                                        if (subItem != null) {
+                                            foundPro = true
+                                            val isMonthly = subItem.products.any { it.contains("month", ignoreCase = true) }
+                                            detectedPlan = if (isMonthly) "monthly" else "yearly"
+                                            details = "Restored Pro subscription"
+                                            handlePurchase(subItem)
+                                        }
+                                    }
+
+                                    if (foundPro) {
+                                        _isPremium.value = true
+                                        _activePlan.value = detectedPlan
+                                        _statusMessage.value = "Active Google Play Premium: $detectedPlan"
+                                    } else {
+                                        _statusMessage.value = "No active Google Play purchases found"
+                                    }
+
+                                    coroutineScope.launch(Dispatchers.Main) {
+                                        if (!foundPro) {
+                                            onNoPurchasesFound?.invoke()
+                                        }
+                                        onResult?.invoke(foundPro, details)
+                                        onPurchasesRestored?.invoke(foundPro, details)
+                                    }
+                                }.onFailure { err ->
+                                    Log.e(TAG, "Safe catch inside SUBS queryPurchasesAsync callback", err)
+                                    coroutineScope.launch(Dispatchers.Main) {
+                                        onResult?.invoke(foundPro, if (foundPro) details else "Error restoring subscriptions")
+                                    }
+                                }
+                            }
+                        }.onFailure { t ->
+                            Log.e(TAG, "Error querying SUBS purchases", t)
+                            coroutineScope.launch(Dispatchers.Main) {
+                                onResult?.invoke(foundPro, if (foundPro) details else "Error querying subscriptions")
+                            }
+                        }
+                    }.onFailure { err ->
+                        Log.e(TAG, "Safe catch inside INAPP queryPurchasesAsync callback", err)
                         coroutineScope.launch(Dispatchers.Main) {
-                            onResult?.invoke(foundPro, if (foundPro) details else "Error querying subscriptions")
+                            onResult?.invoke(false, "Error restoring purchases")
                         }
                     }
                 }

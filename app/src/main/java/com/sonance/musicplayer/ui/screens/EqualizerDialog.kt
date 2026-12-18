@@ -5,6 +5,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import com.sonance.musicplayer.util.SafeMediaRetriever
 import android.widget.Toast
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -168,27 +169,18 @@ private object AudioSpecCache {
 
         // 2. Fallback to MediaMetadataRetriever for bitrate/sample rate if MediaExtractor missed them
         if (uri != null && url.isNotBlank() && (bitrateBps == null || sampleRateHz == null)) {
-            val retriever = MediaMetadataRetriever()
-            try {
-                if (uri.scheme == "file" && !uri.path.isNullOrBlank()) {
-                    retriever.setDataSource(uri.path!!)
-                } else {
-                    retriever.setDataSource(context, uri)
+            SafeMediaRetriever.useRetriever { retriever ->
+                if (SafeMediaRetriever.setDataSourceSafely(retriever, context, uri)) {
+                    if (bitrateBps == null) {
+                        bitrateBps = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull()
+                    }
+                    if (sampleRateHz == null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                        sampleRateHz = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_SAMPLERATE)?.toIntOrNull()
+                    }
+                    if (detectedMime.isNullOrBlank()) {
+                        detectedMime = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE)
+                    }
                 }
-                if (bitrateBps == null) {
-                    bitrateBps = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_BITRATE)?.toIntOrNull()
-                }
-                if (sampleRateHz == null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-                    sampleRateHz = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_SAMPLERATE)?.toIntOrNull()
-                }
-                if (detectedMime.isNullOrBlank()) {
-                    detectedMime = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_MIMETYPE)
-                }
-            } catch (_: Throwable) {
-            } finally {
-                try {
-                    retriever.release()
-                } catch (_: Throwable) {}
             }
         }
 

@@ -18,9 +18,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -491,16 +488,12 @@ class MainActivity : ComponentActivity() {
                         var durationMs = 0L
                         var width = 1280
                         var height = 720
-                        var retriever: MediaMetadataRetriever? = null
-                        try {
-                            retriever = MediaMetadataRetriever()
-                            retriever.setDataSource(this@MainActivity, uri)
-                            durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                            width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 1280
-                            height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 720
-                        } catch (_: Throwable) {
-                        } finally {
-                            try { retriever?.release() } catch (_: Throwable) {}
+                        com.sonance.musicplayer.util.SafeMediaRetriever.useRetriever { retriever ->
+                            if (com.sonance.musicplayer.util.SafeMediaRetriever.setDataSourceSafely(retriever, this@MainActivity, uri)) {
+                                durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                                width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 1280
+                                height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 720
+                            }
                         }
                         com.sonance.musicplayer.video.VideoItem(
                             id = uriStr.hashCode().toLong(),
@@ -536,18 +529,14 @@ class MainActivity : ComponentActivity() {
                         var metaArtist: String? = null
                         var metaAlbum: String? = null
                         var durationSec = 0L
-                        var retriever: MediaMetadataRetriever? = null
-                        try {
-                            retriever = MediaMetadataRetriever()
-                            retriever.setDataSource(this@MainActivity, uri)
-                            metaTitle = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
-                            metaArtist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
-                            metaAlbum = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
-                            val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-                            durationSec = durMs / 1000L
-                        } catch (_: Throwable) {
-                        } finally {
-                            try { retriever?.release() } catch (_: Throwable) {}
+                        com.sonance.musicplayer.util.SafeMediaRetriever.useRetriever { retriever ->
+                            if (com.sonance.musicplayer.util.SafeMediaRetriever.setDataSourceSafely(retriever, this@MainActivity, uri)) {
+                                metaTitle = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
+                                metaArtist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
+                                metaAlbum = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
+                                val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                                durationSec = durMs / 1000L
+                            }
                         }
 
                         Track(
@@ -762,13 +751,11 @@ class MainActivity : ComponentActivity() {
                     if (searchQuery.isBlank()) {
                         base
                     } else {
-                        val q = searchQuery.trim().lowercase()
+                        val q = searchQuery.trim()
                         base.filter {
-                            MusicFilter.isMusicTrack(it) && (
-                                it.title.lowercase().contains(q) ||
-                                it.artist.lowercase().contains(q) ||
-                                it.album.lowercase().contains(q)
-                            )
+                            it.title.contains(q, ignoreCase = true) ||
+                                it.artist.contains(q, ignoreCase = true) ||
+                                it.album.contains(q, ignoreCase = true)
                         }
                     }
                 }
@@ -976,12 +963,8 @@ class MainActivity : ComponentActivity() {
                                             .background(theme.miniPlayerBg.copy(alpha = 0.92f))
                                             .navigationBarsPadding()
                                     ) {
-                                        // Mini Player (Lifted on top of AdMobBanner)
-                                        AnimatedVisibility(
-                                            visible = currentTrack != null,
-                                            enter = slideInVertically(initialOffsetY = { it }),
-                                            exit = slideOutVertically(targetOffsetY = { it })
-                                        ) {
+                                        // Mini Player (Lifted on top of AdMobBanner without Scaffold innerPadding relayout churn)
+                                        if (currentTrack != null) {
                                             MiniPlayerBar(
                                                 track = currentTrack,
                                                 isPlaying = isPlaying,
@@ -1683,6 +1666,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        playbackManager.setAppForeground(true)
         PersistentBannerManager.onResume()
         val now = System.currentTimeMillis()
         if (now - lastResumeScanTime > 15_000L) {
@@ -1695,6 +1679,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        playbackManager.setAppForeground(false)
         PersistentBannerManager.onPause()
         super.onPause()
     }
@@ -1732,8 +1717,8 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         PersistentBannerManager.destroyForActivity(this)
         super.onDestroy()
-        // Do NOT stop playback if music is currently active so background playback continues even when user swipes away app!
-        if (!playbackManager.isPlaying.value) {
+        // Do NOT stop or release playback on config changes or while audio is active in background!
+        if (!isChangingConfigurations && isFinishing && !playbackManager.isPlaying.value) {
             playbackManager.release()
         }
     }

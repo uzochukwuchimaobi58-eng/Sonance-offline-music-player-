@@ -8,8 +8,11 @@ import android.os.Build
 import android.provider.MediaStore
 import android.util.LruCache
 import android.util.Size
-import kotlinx.coroutines.Dispatchers
+import com.sonance.musicplayer.util.SafeMediaRetriever
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withContext
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 
 object VideoThumbnailCache {
     private val maxMemoryKb = (Runtime.getRuntime().maxMemory() / 1024).toInt()
@@ -21,9 +24,18 @@ object VideoThumbnailCache {
         }
     }
 
+    private val failedIds: MutableSet<Long> = Collections.synchronizedSet(
+        Collections.newSetFromMap(object : LinkedHashMap<Long, Boolean>(128, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, Boolean>?): Boolean = size > 256
+        })
+    )
+
+    private val inFlightRequests = ConcurrentHashMap<Long, CompletableDeferred<Bitmap?>>()
+
     fun get(id: Long): Bitmap? = memoryCache.get(id)
 
     fun put(id: Long, bitmap: Bitmap) {
+        failedIds.remove(id)
         memoryCache.put(id, bitmap)
     }
 
@@ -58,70 +70,89 @@ object VideoThumbnailCache {
         }
     }
 
-    suspend fun loadThumbnail(context: Context, video: VideoItem): Bitmap? = withContext(Dispatchers.IO) {
+    suspend fun loadThumbnail(context: Context, video: VideoItem): Bitmap? = withContext(SafeMediaRetriever.boundedDispatcher) {
         get(video.id)?.let { return@withContext it }
+        if (failedIds.contains(video.id)) return@withContext null
 
-        var bmp: Bitmap? = null
-
-        // Strategy 1: Android Q+ ContentResolver loadThumbnail (uses Android OS pre-computed thumbnail cache)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            try {
-                bmp = context.contentResolver.loadThumbnail(
-                    video.uri,
-                    Size(360, 240),
-                    null
-                )
-            } catch (_: Throwable) {}
+        val existingDeferred = inFlightRequests[video.id]
+        if (existingDeferred != null) {
+            return@withContext existingDeferred.await()
         }
 
-        // Strategy 2: Pre-Q MediaStore query
-        if (bmp == null) {
-            try {
-                @Suppress("DEPRECATION")
-                bmp = MediaStore.Video.Thumbnails.getThumbnail(
-                    context.contentResolver,
-                    video.id,
-                    MediaStore.Video.Thumbnails.MINI_KIND,
-                    null
-                )
-            } catch (_: Throwable) {}
+        val deferred = CompletableDeferred<Bitmap?>()
+        val raced = inFlightRequests.putIfAbsent(video.id, deferred)
+        if (raced != null) {
+            return@withContext raced.await()
         }
 
-        // Strategy 3: MediaMetadataRetriever
-        if (bmp == null) {
-            var retriever: MediaMetadataRetriever? = null
-            try {
-                retriever = MediaMetadataRetriever()
-                if (video.path.startsWith("/") || video.path.startsWith("file://")) {
-                    val cleanPath = video.path.removePrefix("file://")
-                    retriever.setDataSource(cleanPath)
-                    bmp = retriever.getFrameAtTime(1_000_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                } else if (video.uri.scheme == "content") {
-                    retriever.setDataSource(context, video.uri)
-                    bmp = retriever.getFrameAtTime(1_000_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                }
-            } catch (_: Throwable) {
-            } finally {
-                try { retriever?.release() } catch (_: Throwable) {}
+        try {
+            var bmp: Bitmap? = null
+
+            // Strategy 1: Android Q+ ContentResolver loadThumbnail (uses Android OS pre-computed thumbnail cache)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                try {
+                    bmp = context.contentResolver.loadThumbnail(
+                        video.uri,
+                        Size(360, 240),
+                        null
+                    )
+                } catch (_: Throwable) {}
             }
-        }
 
-        // Strategy 4: Legacy ThumbnailUtils
-        if (bmp == null && video.path.isNotBlank() && video.path.startsWith("/")) {
-            try {
-                @Suppress("DEPRECATION")
-                bmp = ThumbnailUtils.createVideoThumbnail(
-                    video.path,
-                    MediaStore.Images.Thumbnails.MINI_KIND
-                )
-            } catch (_: Throwable) {}
-        }
+            // Strategy 2: Pre-Q MediaStore query
+            if (bmp == null) {
+                try {
+                    @Suppress("DEPRECATION")
+                    bmp = MediaStore.Video.Thumbnails.getThumbnail(
+                        context.contentResolver,
+                        video.id,
+                        MediaStore.Video.Thumbnails.MINI_KIND,
+                        null
+                    )
+                } catch (_: Throwable) {}
+            }
 
-        val bounded = bmp?.let { downsampleIfNeeded(it) }
-        if (bounded != null) {
-            put(video.id, bounded)
-        }
+            // Strategy 3: Bounded SafeMediaRetriever (guaranteed close/release)
+            if (bmp == null) {
+                bmp = SafeMediaRetriever.useRetriever { retriever ->
+                    val ok = if (video.path.startsWith("/") || video.path.startsWith("file://")) {
+                        val cleanPath = video.path.removePrefix("file://")
+                        SafeMediaRetriever.setDataSourceSafely(retriever, context, cleanPath)
+                    } else if (video.uri.scheme == "content") {
+                        SafeMediaRetriever.setDataSourceSafely(retriever, context, video.uri)
+                    } else {
+                        false
+                    }
+                    if (ok) {
+                        retriever.getFrameAtTime(1_000_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    } else null
+                }
+            }
 
-        bounded
+            // Strategy 4: Legacy ThumbnailUtils
+            if (bmp == null && video.path.isNotBlank() && video.path.startsWith("/")) {
+                try {
+                    @Suppress("DEPRECATION")
+                    bmp = ThumbnailUtils.createVideoThumbnail(
+                        video.path,
+                        MediaStore.Images.Thumbnails.MINI_KIND
+                    )
+                } catch (_: Throwable) {}
+            }
+
+            val bounded = bmp?.let { downsampleIfNeeded(it) }
+            if (bounded != null) {
+                put(video.id, bounded)
+            } else {
+                failedIds.add(video.id)
+            }
+            deferred.complete(bounded)
+            bounded
+        } catch (t: Throwable) {
+            deferred.complete(null)
+            null
+        } finally {
+            inFlightRequests.remove(video.id, deferred)
+        }
     }
 }

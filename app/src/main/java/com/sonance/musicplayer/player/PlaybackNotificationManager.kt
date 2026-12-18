@@ -42,7 +42,7 @@ class PlaybackNotificationManager(private val context: Context) {
         private const val TAG = "PlaybackNotification"
         const val CHANNEL_ID = "sonance_music_playback"
         const val NOTIFICATION_ID = 1001
-        private const val ART_MAX_SIZE_PX = 384
+        private const val ART_MAX_SIZE_PX = 192
 
         @Volatile
         var cachedNotification: Notification? = null
@@ -109,7 +109,7 @@ class PlaybackNotificationManager(private val context: Context) {
 
     private val openAppPendingIntent: PendingIntent by lazy {
         val openAppIntent = Intent(appContext, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         PendingIntent.getActivity(
             appContext,
@@ -230,6 +230,7 @@ class PlaybackNotificationManager(private val context: Context) {
             return
         }
 
+        ensureChannel(appContext)
         val hasNotificationPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ContextCompat.checkSelfPermission(
                 appContext,
@@ -239,20 +240,56 @@ class PlaybackNotificationManager(private val context: Context) {
             true
         }
 
+        // Immediately post a lightweight/cached-art notification & promote ForegroundService
+        // synchronously within any broadcast/media button exemption window before async art fetch.
+        val quickArt = if (cachedArtTrackId == track.id) ensureSoftwareBitmap(cachedArtBitmap) else null
+        try {
+            buildAndPostNotification(
+                track = track,
+                isPlaying = isPlaying,
+                currentPosMs = currentPosMs,
+                durationMs = durationMs,
+                artBitmap = quickArt,
+                hasNotificationPermission = hasNotificationPermission,
+                updateWidgets = false
+            )
+        } catch (t: Throwable) {
+            Log.w(TAG, "Immediate notification sync warning: ${t.message}")
+        }
+
         synchronized(notifyLock) {
             notifyJob?.cancel()
             notifyJob = scope.launch {
-                ensureChannel(appContext)
                 val artBitmap = loadAlbumArtBitmap(track)
 
                 withContext(Dispatchers.Main) {
                     try {
-                        buildAndPostNotification(track, isPlaying, currentPosMs, durationMs, artBitmap, hasNotificationPermission)
+                        buildAndPostNotification(
+                            track = track,
+                            isPlaying = isPlaying,
+                            currentPosMs = currentPosMs,
+                            durationMs = durationMs,
+                            artBitmap = artBitmap,
+                            hasNotificationPermission = hasNotificationPermission,
+                            updateWidgets = true
+                        )
                     } catch (t: Throwable) {
                         Log.e(TAG, "Error posting notification", t)
                     }
                 }
             }
+        }
+    }
+
+    private fun ensureForegroundServiceStarted() {
+        if (MusicPlaybackService.isForegroundRunning) return
+        try {
+            val serviceIntent = Intent(appContext, MusicPlaybackService::class.java).apply {
+                action = MusicPlaybackService.ACTION_START_SERVICE
+            }
+            ContextCompat.startForegroundService(appContext, serviceIntent)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Could not start foreground service cleanly: ${t.message}")
         }
     }
 
@@ -262,7 +299,8 @@ class PlaybackNotificationManager(private val context: Context) {
         currentPosMs: Long,
         durationMs: Long,
         artBitmap: Bitmap?,
-        hasNotificationPermission: Boolean
+        hasNotificationPermission: Boolean,
+        updateWidgets: Boolean = true
     ) {
         ensureChannel(appContext)
         val session = getOrInitMediaSession() ?: return
@@ -274,7 +312,7 @@ class PlaybackNotificationManager(private val context: Context) {
         }
         val safePos = if (safeDuration > 0L) currentPosMs.coerceIn(0L, safeDuration) else currentPosMs.coerceAtLeast(0L)
 
-        // 1. Update MediaSession Metadata
+        // 1. Update MediaSession Metadata (single ALBUM_ART bitmap keeps Binder IPC well below 1 MB)
         val metadataBuilder = MediaMetadataCompat.Builder()
             .putString(MediaMetadataCompat.METADATA_KEY_TITLE, track.title)
             .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, if (track.artist == "<unknown>") "Unknown Artist" else track.artist)
@@ -286,7 +324,6 @@ class PlaybackNotificationManager(private val context: Context) {
         val safeArt = ensureSoftwareBitmap(artBitmap)
         if (safeArt != null) {
             metadataBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ALBUM_ART, safeArt)
-            metadataBuilder.putBitmap(MediaMetadataCompat.METADATA_KEY_ART, safeArt)
         }
         try {
             session.setMetadata(metadataBuilder.build())
@@ -359,15 +396,8 @@ class PlaybackNotificationManager(private val context: Context) {
 
         cachedNotification = notification
 
-        if (isPlaying && !MusicPlaybackService.isForegroundRunning) {
-            try {
-                val serviceIntent = Intent(appContext, MusicPlaybackService::class.java).apply {
-                    action = MusicPlaybackService.ACTION_START_SERVICE
-                }
-                ContextCompat.startForegroundService(appContext, serviceIntent)
-            } catch (t: Throwable) {
-                Log.w(TAG, "Could not start foreground service cleanly: ${t.message}")
-            }
+        if (isPlaying) {
+            ensureForegroundServiceStarted()
         }
 
         if (hasNotificationPermission) {
@@ -377,20 +407,22 @@ class PlaybackNotificationManager(private val context: Context) {
                 Log.w(TAG, "Could not post notification: ${t.message}")
             }
         }
-        val progressPct = if (safeDuration > 0L) ((safePos * 100L) / safeDuration).toInt().coerceIn(0, 100) else 0
-        try {
-            SonanceMusicWidgetProvider.updateWidgets(
-                context = appContext,
-                title = track.title,
-                artist = track.artist,
-                isPlaying = isPlaying,
-                isFavorite = track.isFavorite,
-                progressPercent = progressPct,
-                artBitmap = safeArt,
-                track = track
-            )
-        } catch (t: Throwable) {
-            Log.w(TAG, "Widget update skipped safely: ${t.message}")
+        if (updateWidgets) {
+            val progressPct = if (safeDuration > 0L) ((safePos * 100L) / safeDuration).toInt().coerceIn(0, 100) else 0
+            try {
+                SonanceMusicWidgetProvider.updateWidgets(
+                    context = appContext,
+                    title = track.title,
+                    artist = track.artist,
+                    isPlaying = isPlaying,
+                    isFavorite = track.isFavorite,
+                    progressPercent = progressPct,
+                    artBitmap = safeArt,
+                    track = track
+                )
+            } catch (t: Throwable) {
+                Log.w(TAG, "Widget update skipped safely: ${t.message}")
+            }
         }
     }
 

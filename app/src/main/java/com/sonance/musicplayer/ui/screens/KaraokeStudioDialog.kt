@@ -378,28 +378,15 @@ fun KaraokeStudioDialog(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = "AI Vocal Remover",
-                                        color = Color.White,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    if (isLocked) {
-                                        Icon(
-                                            imageVector = Icons.Default.Lock,
-                                            contentDescription = "Locked",
-                                            tint = proGold,
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    }
-                                }
+                                Text(
+                                    text = "AI Vocal Remover",
+                                    color = Color.White,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
                                 Text(
                                     text = when {
-                                        isLocked -> "PRO Locked • Tap to unlock Karaoke"
+                                        isLocked -> "Tap to unlock Karaoke"
                                         localIsKaraokeActive -> "ON • Vocals isolated & reduced"
                                         else -> "OFF • Original stereo audio"
                                     },
@@ -546,15 +533,6 @@ fun KaraokeStudioDialog(
                                     horizontalArrangement = Arrangement.Center,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
                                 ) {
-                                    if (isLocked) {
-                                        Icon(
-                                            imageVector = Icons.Default.Lock,
-                                            contentDescription = "Locked",
-                                            tint = proGold,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                    }
                                     Text(
                                         text = preset.label,
                                         color = when {
@@ -651,16 +629,16 @@ fun KaraokeStudioDialog(
                                         modifier = Modifier
                                             .size(38.dp)
                                             .clip(CircleShape)
-                                            .background(if (isLocked) proGold.copy(alpha = 0.2f) else cyanDeep)
+                                            .background(if (isLocked) cyanDeep.copy(alpha = 0.45f) else cyanDeep)
                                             .then(
-                                                if (isLocked) Modifier.border(1.dp, proGold.copy(alpha = 0.7f), CircleShape) else Modifier
+                                                if (isLocked) Modifier.border(1.dp, proGold.copy(alpha = 0.45f), CircleShape) else Modifier
                                             ),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
-                                            imageVector = if (isLocked) Icons.Default.Lock else if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                                             contentDescription = if (isLocked) "Unlock PRO to control Karaoke playback" else if (isPlaying) "Pause" else "Play",
-                                            tint = if (isLocked) proGold else Color.White,
+                                            tint = if (isLocked) Color.White.copy(alpha = 0.78f) else Color.White,
                                             modifier = Modifier.size(19.dp)
                                         )
                                     }
@@ -984,7 +962,7 @@ private fun KaraokeWaveformMeter30Fps(
                     )
                     Text(
                         text = when {
-                            isLocked -> "PRO LOCKED • PREVIEW"
+                            isLocked -> "PREVIEW MODE"
                             isPlaying && isKaraokeActive -> "LIVE • VOCALS REDUCED"
                             isPlaying -> "LIVE • ORIGINAL AUDIO"
                             isKaraokeActive -> "ARMED • READY TO SING"
@@ -1002,8 +980,8 @@ private fun KaraokeWaveformMeter30Fps(
                 }
 
                 Text(
-                    text = if (isLocked) "LOCKED" else if (isPlaying) "$avgLevel%" else "0%",
-                    color = if (isLocked) proGold else if (isKaraokeActive && isPlaying) cyanGlow else Color(0xFF64748B),
+                    text = if (isLocked) "PREVIEW" else if (isPlaying) "$avgLevel%" else "0%",
+                    color = if (isLocked) proGold.copy(alpha = 0.85f) else if (isKaraokeActive && isPlaying) cyanGlow else Color(0xFF64748B),
                     fontSize = 10.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
@@ -1076,27 +1054,14 @@ private fun KaraokeKnobCard(
                 .padding(vertical = 12.dp, horizontal = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Text(
-                    text = title,
-                    color = if (isActive && !isLocked) Color.White else Color(0xFF94A3B8),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (isLocked) {
-                    Icon(
-                        imageVector = Icons.Default.Lock,
-                        contentDescription = "Locked",
-                        tint = proGold,
-                        modifier = Modifier.size(12.dp)
-                    )
-                }
-            }
+            Text(
+                text = title,
+                color = if (isActive && !isLocked) Color.White else Color(0xFF94A3B8),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
 
             Spacer(modifier = Modifier.height(10.dp))
 
@@ -1314,35 +1279,18 @@ private fun KaraokeRotaryKnob(
             )
         }
 
-        // Single clean center medallion (Lock icon + percentage when PRO-locked)
-        if (isLocked) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Default.Lock,
-                    contentDescription = "Locked",
-                    tint = proGold,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = "PRO",
-                    color = proGold,
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Black,
-                    textAlign = TextAlign.Center
-                )
-            }
-        } else {
-            Text(
-                text = "${value}%",
-                color = if (isActive) glowColor else Color(0xFF64748B),
-                fontSize = 14.sp,
-                fontWeight = FontWeight.ExtraBold,
-                textAlign = TextAlign.Center
-            )
-        }
+        // Clean studio percentage medallion (muted dial preview when locked)
+        Text(
+            text = "${value}%",
+            color = when {
+                isLocked -> proGold.copy(alpha = 0.72f)
+                isActive -> glowColor
+                else -> Color(0xFF64748B)
+            },
+            fontSize = 14.sp,
+            fontWeight = FontWeight.ExtraBold,
+            textAlign = TextAlign.Center
+        )
     }
 }
 

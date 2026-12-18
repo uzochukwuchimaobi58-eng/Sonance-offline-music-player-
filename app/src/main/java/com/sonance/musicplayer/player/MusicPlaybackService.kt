@@ -85,6 +85,7 @@ class MusicPlaybackService : Service() {
     }
 
     private fun promoteToForegroundSafely(): Boolean {
+        PlaybackNotificationManager.ensureChannel(applicationContext)
         val notification = try {
             PlaybackNotificationManager.cachedNotification
                 ?: PlaybackNotificationManager.buildFallbackNotification(applicationContext)
@@ -107,8 +108,10 @@ class MusicPlaybackService : Service() {
             true
         } catch (t: Throwable) {
             isForegroundRunning = false
-            Log.e(TAG, "Error promoting MusicPlaybackService to foreground", t)
-            stopSelf()
+            Log.w(TAG, "Foreground promotion aborted cleanly: ${t.message}")
+            try {
+                stopSelf()
+            } catch (_: Throwable) {}
             false
         }
     }

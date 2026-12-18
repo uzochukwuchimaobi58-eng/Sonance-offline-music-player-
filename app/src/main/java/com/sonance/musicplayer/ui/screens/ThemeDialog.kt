@@ -403,7 +403,7 @@ fun ThemeDialog(
                         )
                     }
 
-                    items(allThemes) { item ->
+                    items(allThemes, key = { it.idStr }, contentType = { "theme_card" }) { item ->
                         val cfg = ThemeRepository.getTheme(item)
                         val isCurrentlyActive = (item == currentTheme && customWallpaperUri == null)
 
@@ -601,7 +601,7 @@ fun ThemeDialog(
                             .fillMaxWidth()
                             .weight(1f)
                     ) {
-                        items(proWildlifeThemes) { item ->
+                        items(proWildlifeThemes, key = { it.idStr }, contentType = { "pro_theme_card" }) { item ->
                             val cfg = ThemeRepository.getTheme(item)
                             val isCurrentlyActive = (item == currentTheme && customWallpaperUri == null)
                             val unlocked = isThemeUnlocked(item)

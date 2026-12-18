@@ -43,11 +43,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.google.android.gms.ads.AdListener
 import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.AdSize
 import com.google.android.gms.ads.AdView
 import com.google.android.gms.ads.LoadAdError
+import com.google.android.gms.ads.MobileAds
 import com.sonance.musicplayer.MusicApplication
 import com.sonance.musicplayer.model.ThemeConfig
 import com.sonance.musicplayer.player.PlaybackManager
@@ -56,6 +60,7 @@ private const val TAG = "AdMobBanner"
 const val PRODUCTION_BANNER_UNIT_ID = "ca-app-pub-6322953088287505/5517813262"
 const val TEST_BANNER_UNIT_ID = "ca-app-pub-3940256099942544/6300978111"
 private const val RELOAD_COOLDOWN_MS = 60_000L
+private const val NETWORK_SETTLE_DELAY_MS = 550L
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -107,6 +112,7 @@ object PersistentBannerManager {
     private var resolvedAdHeightDp: Int = 50
 
     val isOnlineState = mutableStateOf(false)
+    val isForegroundState = mutableStateOf(false)
     val isAdLoadedState = mutableStateOf(false)
     val adFailedState = mutableStateOf(false)
     val bannerWidthDpState = mutableStateOf(320.dp)
@@ -117,6 +123,13 @@ object PersistentBannerManager {
 
     private var registeredConnectivityManager: ConnectivityManager? = null
     private var registeredNetworkCallback: ConnectivityManager.NetworkCallback? = null
+    private var pendingOnlineRunnable: Runnable? = null
+
+    private fun mainHandler(): Handler? = try {
+        Looper.getMainLooper()?.let { Handler(it) }
+    } catch (_: Throwable) {
+        null
+    }
 
     private fun runOnMain(block: () -> Unit) {
         try {
@@ -124,12 +137,51 @@ object PersistentBannerManager {
             if (mainLooper == null || Looper.myLooper() == mainLooper) {
                 block()
             } else {
-                Handler(mainLooper).post(block)
+                Handler(mainLooper).post {
+                    try {
+                        block()
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Safe catch on main banner dispatch: ${t.message}")
+                    }
+                }
             }
         } catch (_: Throwable) {
-            block()
+            try {
+                block()
+            } catch (_: Throwable) {}
         }
     }
+
+    private fun scheduleDebouncedOnlineState(connected: Boolean) {
+        runOnMain {
+            val handler = mainHandler()
+            pendingOnlineRunnable?.let { handler?.removeCallbacks(it) }
+            pendingOnlineRunnable = null
+
+            if (!connected) {
+                isOnlineState.value = false
+                return@runOnMain
+            }
+
+            if (isOnlineState.value) return@runOnMain
+
+            if (handler == null) {
+                isOnlineState.value = true
+                return@runOnMain
+            }
+
+            val runnable = Runnable {
+                pendingOnlineRunnable = null
+                isOnlineState.value = true
+            }
+            pendingOnlineRunnable = runnable
+            handler.postDelayed(runnable, NETWORK_SETTLE_DELAY_MS)
+        }
+    }
+
+    fun hasCachedAdView(): Boolean = cachedAdView != null
+
+    fun isBannerLoading(): Boolean = isLoadingInFlight
 
     fun allocateSlotId(): Long = nextSlotCounter.getAndIncrement()
 
@@ -147,23 +199,27 @@ object PersistentBannerManager {
 
     fun ensureNetworkMonitor(context: Context) {
         val appCtx = context.applicationContext
-        isOnlineState.value = checkCurrentNetworkConnected(appCtx)
+        val currentlyConnected = checkCurrentNetworkConnected(appCtx)
+        isOnlineState.value = currentlyConnected
         if (registeredNetworkCallback != null) return
 
         val cm = appCtx.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
-                runOnMain { isOnlineState.value = true }
+                scheduleDebouncedOnlineState(checkCurrentNetworkConnected(appCtx))
             }
 
             override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                val connected = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-                runOnMain { isOnlineState.value = connected }
+                val hasInternet = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
+                        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+                        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN))
+                scheduleDebouncedOnlineState(hasInternet)
             }
 
             override fun onLost(network: Network) {
-                val connected = checkCurrentNetworkConnected(appCtx)
-                runOnMain { isOnlineState.value = connected }
+                scheduleDebouncedOnlineState(checkCurrentNetworkConnected(appCtx))
             }
         }
         try {
@@ -208,11 +264,17 @@ object PersistentBannerManager {
         if (effectiveActivity != null && (effectiveActivity.isFinishing || effectiveActivity.isDestroyed)) {
             return
         }
+        // Never construct a new WebView-backed AdView while the app is backgrounded/paused
+        if (cachedAdView == null && (!isForegroundState.value || !isOnline)) {
+            return
+        }
+
         val hostContext: Context = effectiveActivity ?: context.applicationContext
         val activityHash = effectiveActivity?.let { System.identityHashCode(it) } ?: 0
 
         if (cachedAdView != null && (cachedUnitId != unitId || (activityHash != 0 && cachedActivityHash != activityHash))) {
             destroyCachedAdView()
+            if (!isForegroundState.value || !isOnline) return
         }
 
         val existingAdView = cachedAdView
@@ -226,6 +288,11 @@ object PersistentBannerManager {
 
         val adView = existingAdView ?: run {
             try {
+                try {
+                    MobileAds.setAppMuted(true)
+                    MobileAds.setAppVolume(0f)
+                } catch (_: Throwable) {}
+
                 val adSize = resolveStableBannerSize(hostContext)
                 resolvedAdWidthDp = adSize.width.coerceAtLeast(320)
                 resolvedAdHeightDp = adSize.height.coerceAtLeast(50)
@@ -244,8 +311,20 @@ object PersistentBannerManager {
                                 adFailedState.value = false
                                 PlaybackManager.peekInstance()?.markInternalAdActivity()
                                 hardenAdWebViewAudio(this@apply)
+                                this@apply.post { hardenAdWebViewAudio(this@apply) }
+                                if (!isForegroundState.value) {
+                                    try { this@apply.pause() } catch (_: Throwable) {}
+                                }
                             }
                             Log.d(TAG, "Persistent AdMob banner loaded successfully ($unitId).")
+                        }
+
+                        override fun onAdImpression() {
+                            super.onAdImpression()
+                            runOnMain {
+                                PlaybackManager.peekInstance()?.markInternalAdActivity()
+                                hardenAdWebViewAudio(this@apply)
+                            }
                         }
 
                         override fun onAdFailedToLoad(error: LoadAdError) {
@@ -260,6 +339,7 @@ object PersistentBannerManager {
 
                         override fun onAdOpened() {
                             super.onAdOpened()
+                            PlaybackManager.peekInstance()?.markInternalAdActivity()
                             Log.d(TAG, "AdMob banner opened by user.")
                         }
                     }
@@ -318,7 +398,7 @@ object PersistentBannerManager {
     ) {
         val adView = cachedAdView ?: return
         if (cachedUnitId != unitId) return
-        if (!isAdsReady || !isOnline) return
+        if (!isAdsReady || !isOnline || !isForegroundState.value) return
         if (isAdLoadedState.value || isLoadingInFlight) return
 
         val now = SystemClock.elapsedRealtime()
@@ -331,6 +411,10 @@ object PersistentBannerManager {
         adFailedState.value = false
 
         try {
+            try {
+                MobileAds.setAppMuted(true)
+                MobileAds.setAppVolume(0f)
+            } catch (_: Throwable) {}
             PlaybackManager.peekInstance()?.markInternalAdActivity()
             hardenAdWebViewAudio(adView)
             adView.loadAd(AdRequest.Builder().build())
@@ -341,27 +425,45 @@ object PersistentBannerManager {
         }
     }
 
+    fun setForeground(foreground: Boolean) {
+        runOnMain {
+            isForegroundState.value = foreground
+            if (foreground) {
+                try {
+                    PlaybackManager.peekInstance()?.markInternalAdActivity()
+                    cachedAdView?.resume()
+                } catch (_: Throwable) {}
+            } else {
+                try {
+                    cachedAdView?.pause()
+                } catch (_: Throwable) {}
+            }
+        }
+    }
+
     fun onResume() {
-        try {
-            PlaybackManager.peekInstance()?.markInternalAdActivity()
-            cachedAdView?.resume()
-        } catch (_: Throwable) {}
+        setForeground(true)
     }
 
     fun onPause() {
-        try {
-            cachedAdView?.pause()
-        } catch (_: Throwable) {}
+        setForeground(false)
     }
 
     fun release() {
-        destroyCachedAdView()
-        slotStack.clear()
-        topSlotId.value = null
+        runOnMain {
+            pendingOnlineRunnable?.let { mainHandler()?.removeCallbacks(it) }
+            pendingOnlineRunnable = null
+            destroyCachedAdView()
+            slotStack.clear()
+            topSlotId.value = null
+        }
     }
 
     fun destroyForActivity(activity: Activity) {
         val hash = System.identityHashCode(activity)
+        pendingOnlineRunnable?.let { mainHandler()?.removeCallbacks(it) }
+        pendingOnlineRunnable = null
+        isForegroundState.value = false
         if (cachedActivityHash == 0 || cachedActivityHash == hash) {
             destroyCachedAdView()
         }
@@ -411,6 +513,7 @@ fun AdMobBanner(
     if (LocalInspectionMode.current) return
 
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val isAdsReady by MusicApplication.isAdsInitialized.collectAsState()
     val effectiveUnitId = remember(adUnitId) {
         adUnitId.ifBlank { PRODUCTION_BANNER_UNIT_ID }
@@ -420,6 +523,23 @@ fun AdMobBanner(
 
     LaunchedEffect(context) {
         PersistentBannerManager.ensureNetworkMonitor(context)
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val currentlyResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+        if (currentlyResumed) {
+            PersistentBannerManager.setForeground(true)
+        }
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> PersistentBannerManager.setForeground(true)
+                Lifecycle.Event.ON_PAUSE,
+                Lifecycle.Event.ON_STOP -> PersistentBannerManager.setForeground(false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     DisposableEffect(slotId) {
@@ -432,14 +552,15 @@ fun AdMobBanner(
     val topSlotId by PersistentBannerManager.topSlotId
     val isTopSlot = topSlotId == slotId
     val isOnline by PersistentBannerManager.isOnlineState
+    val isForeground by PersistentBannerManager.isForegroundState
     val isAdLoaded by PersistentBannerManager.isAdLoadedState
     val adFailed by PersistentBannerManager.adFailedState
     val bannerWidthDp by PersistentBannerManager.bannerWidthDpState
     val bannerHeightDp: Dp by PersistentBannerManager.bannerHeightDpState
 
-    // Trigger at most one initial load (or one cooldown-gated load on reconnect)
-    LaunchedEffect(isTopSlot, isAdsReady, isOnline, effectiveUnitId) {
-        if (isTopSlot && isAdsReady) {
+    // Trigger at most one initial load (or one cooldown-gated load when foreground + online)
+    LaunchedEffect(isTopSlot, isAdsReady, isOnline, isForeground, effectiveUnitId) {
+        if (isTopSlot && isAdsReady && isOnline && isForeground) {
             PersistentBannerManager.ensureLoadedIfNeeded(
                 unitId = effectiveUnitId,
                 isAdsReady = isAdsReady,
@@ -448,7 +569,9 @@ fun AdMobBanner(
         }
     }
 
-    val hideBanner = !isOnline || adFailed
+    // Never construct or show the WebView banner host while offline, failed, or backgrounded before an ad is loaded
+    val canMountHost = isOnline && !adFailed && (isForeground || (PersistentBannerManager.hasCachedAdView() && isAdLoaded))
+    val hideBanner = !canMountHost
     Box(
         modifier = modifier
             .fillMaxWidth()

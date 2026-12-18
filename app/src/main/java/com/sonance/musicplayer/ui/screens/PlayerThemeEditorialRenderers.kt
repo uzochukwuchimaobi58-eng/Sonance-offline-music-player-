@@ -322,7 +322,7 @@ fun EmeraldArcPlayerLayout(state: PlayerThemeUiState) {
                     val arcDiameter = artW + 34.dp
                     Canvas(
                         modifier = Modifier
-                            .padding(top = artH - arcDiameter / 2f - 10.dp)
+                            .padding(top = (artH - arcDiameter / 2f - 10.dp).coerceAtLeast(0.dp))
                             .size(arcDiameter)
                             .pointerInput(totalMs) {
                                 detectTapGestures { pos ->

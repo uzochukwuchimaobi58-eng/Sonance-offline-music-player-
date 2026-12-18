@@ -39,6 +39,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
 import com.sonance.musicplayer.model.ActiveView
 import com.sonance.musicplayer.model.Playlist
 import com.sonance.musicplayer.model.RepeatMode
@@ -358,7 +360,11 @@ fun TrackListScreen(
                             .fillMaxSize()
                             .padding(horizontal = 14.dp)
                     ) {
-                        items(folderGroups.keys.toList(), key = { folderName -> folderName }) { folderName ->
+                        items(
+                            folderGroups.keys.toList(),
+                            key = { folderName -> folderName },
+                            contentType = { "folder_row" }
+                        ) { folderName ->
                             val count = folderGroups[folderName]?.size ?: 0
                             Row(
                                 modifier = Modifier
@@ -516,7 +522,11 @@ fun TrackListScreen(
                                     .fillMaxSize()
                                     .padding(start = 8.dp, end = if (showAlphabetScroller) 26.dp else 8.dp)
                             ) {
-                                itemsIndexed(finalTracks, key = { index, it -> "${it.id}_$index" }) { index, track ->
+                                itemsIndexed(
+                                    finalTracks,
+                                    key = { _, it -> it.id },
+                                    contentType = { _, _ -> "track_row" }
+                                ) { index, track ->
                                     val isCurrent = track.id == currentTrackId
                                     val isSelected = selectedTrackIds.contains(track.id)
 
@@ -598,8 +608,16 @@ fun TrackListScreen(
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 if (track.coverArt.isNotEmpty()) {
+                                                    val thumbReq = remember(track.coverArt, context) {
+                                                        ImageRequest.Builder(context)
+                                                            .data(track.coverArt)
+                                                            .size(96, 96)
+                                                            .precision(Precision.INEXACT)
+                                                            .crossfade(false)
+                                                            .build()
+                                                    }
                                                     AsyncImage(
-                                                        model = track.coverArt,
+                                                        model = thumbReq,
                                                         contentDescription = track.title,
                                                         modifier = Modifier.fillMaxSize(),
                                                         contentScale = ContentScale.Crop
@@ -658,10 +676,8 @@ fun TrackListScreen(
                                                         modifier = Modifier.weight(1f, fill = false)
                                                     )
 
-                                                    val m = track.duration / 60
-                                                    val s = track.duration % 60
                                                     Text(
-                                                        text = "• ${String.format("%d:%02d", m, s)}",
+                                                        text = "• ${formatTrackDuration(track.duration)}",
                                                         color = theme.textSecondary.copy(alpha = 0.7f),
                                                         fontSize = 10.5.sp
                                                     )
@@ -733,8 +749,7 @@ fun TrackListScreen(
                                                 }
 
                                                 IconButton(
-                                                    onClick = { onToggleFavorite(track.id) },
-                                                    modifier = Modifier.size(30.dp)
+                                                    onClick = { onToggleFavorite(track.id) }
                                                 ) {
                                                     Icon(
                                                         imageVector = if (track.isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
@@ -747,9 +762,7 @@ fun TrackListScreen(
                                                 // Every music from the side of most play has its own three side dot
                                                 IconButton(
                                                     onClick = { activeTrackForMenu = track },
-                                                    modifier = Modifier
-                                                        .size(30.dp)
-                                                        .testTag("btn_more_${track.id}")
+                                                    modifier = Modifier.testTag("btn_more_${track.id}")
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Default.MoreVert,
@@ -1431,6 +1444,18 @@ private fun TrackActionRow(
             color = tint ?: theme.textPrimary,
             fontSize = 14.sp
         )
+    }
+}
+
+internal fun formatTrackDuration(totalSeconds: Long): String {
+    val safeSec = totalSeconds.coerceAtLeast(0L)
+    val mins = safeSec / 60L
+    val secs = safeSec % 60L
+    return buildString(6) {
+        append(mins)
+        append(':')
+        if (secs < 10L) append('0')
+        append(secs)
     }
 }
 

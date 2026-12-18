@@ -42,8 +42,9 @@ fun MiniPlayerBar(
 ) {
     if (track == null) return
 
-    val progress = if (durationMs > 0) {
-        (currentPosMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    val progress = if (durationMs > 0L) {
+        val raw = currentPosMs.toFloat() / durationMs.toFloat()
+        if (raw.isFinite()) raw.coerceIn(0f, 1f) else 0f
     } else 0f
 
     Column(

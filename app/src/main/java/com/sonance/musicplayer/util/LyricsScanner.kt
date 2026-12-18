@@ -1,8 +1,6 @@
 package com.sonance.musicplayer.util
 
 import android.content.Context
-import android.media.MediaMetadataRetriever
-import android.net.Uri
 import com.sonance.musicplayer.model.Track
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -28,19 +26,13 @@ object LyricsScanner {
             return@withContext localLrc
         }
 
-        // 3. Try reading embedded lyrics via MediaMetadataRetriever
-        val embedded = extractEmbeddedLyrics(context, track)
-        if (!embedded.isNullOrBlank()) {
-            return@withContext embedded
-        }
-
-        // 4. Try online lyrics search via public LRCLib API
+        // 3. Try online lyrics search via public LRCLib API
         val onlineLyrics = fetchOnlineLrc(track.title, track.artist, track.duration)
         if (!onlineLyrics.isNullOrBlank()) {
             return@withContext onlineLyrics
         }
 
-        // 5. Generate intelligent synchronized music captions based on audio structure
+        // 4. Generate intelligent synchronized music captions based on audio structure
         return@withContext generateSynchronizedMusicCaptions(track)
     }
 
@@ -62,26 +54,6 @@ object LyricsScanner {
             null
         } catch (_: Exception) {
             null
-        }
-    }
-
-    private fun extractEmbeddedLyrics(context: Context, track: Track): String? {
-        val retriever = MediaMetadataRetriever()
-        return try {
-            if (track.contentUri.startsWith("content://")) {
-                retriever.setDataSource(context, Uri.parse(track.contentUri))
-            } else if (track.contentUri.isNotBlank() && !track.contentUri.startsWith("http")) {
-                retriever.setDataSource(track.contentUri)
-            } else {
-                return null
-            }
-            // Some players store lyrics in METADATA_KEY_COMPILATION or ID3 tags
-            val title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)
-            null
-        } catch (_: Exception) {
-            null
-        } finally {
-            try { retriever.release() } catch (_: Exception) {}
         }
     }
 

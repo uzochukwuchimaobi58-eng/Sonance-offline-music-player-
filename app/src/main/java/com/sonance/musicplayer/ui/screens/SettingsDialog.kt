@@ -1043,7 +1043,7 @@ fun SettingsDialog(
                             .heightIn(max = 320.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(duplicates) { tr ->
+                        items(duplicates, key = { it.id }, contentType = { "duplicate_track" }) { tr ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1342,7 +1342,7 @@ fun SettingsDialog(
                         .heightIn(max = 350.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(faqs) { (q, a) ->
+                    items(faqs, key = { it.first }, contentType = { "faq_item" }) { (q, a) ->
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()

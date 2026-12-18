@@ -884,9 +884,11 @@ fun VideoPlayerScreen(
                             }
 
                             Slider(
-                                value = if (durationMs > 0) currentPositionMs.toFloat() / durationMs.toFloat() else 0f,
+                                value = if (durationMs > 0L) {
+                                    (currentPositionMs.toFloat() / durationMs.toFloat()).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
+                                } else 0f,
                                 onValueChange = { frac ->
-                                    val target = (frac * durationMs).toLong()
+                                    val target = (frac.coerceIn(0f, 1f) * durationMs.coerceAtLeast(0L)).toLong()
                                     currentPositionMs = target
                                     exoPlayer.seekTo(target)
                                 },
@@ -909,8 +911,7 @@ fun VideoPlayerScreen(
                                 // Previous / Next
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     IconButton(
-                                        onClick = { playPreviousVideo() },
-                                        modifier = Modifier.size(38.dp)
+                                        onClick = { playPreviousVideo() }
                                     ) {
                                         Icon(
                                             imageVector = Icons.Default.SkipPrevious,
@@ -1029,8 +1030,7 @@ fun VideoPlayerScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                                 IconButton(
-                                    onClick = { showFullscreenQueue = false },
-                                    modifier = Modifier.size(28.dp)
+                                    onClick = { showFullscreenQueue = false }
                                 ) {
                                     Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
                                 }
@@ -1042,7 +1042,11 @@ fun VideoPlayerScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                itemsIndexed(videos, key = { idx, v -> "${v.id}_${v.uri}_$idx" }) { idx, v ->
+                                itemsIndexed(
+                                    videos.distinctBy { "${it.id}_${it.uri}" },
+                                    key = { _, v -> "${v.id}_${v.uri}" },
+                                    contentType = { _, _ -> "video_queue_chip" }
+                                ) { idx, v ->
                                     val isSelected = idx == activeVideoIndex
                                     Column(
                                         modifier = Modifier
@@ -1560,13 +1564,17 @@ fun VideoPlayerScreen(
                                     }
 
                                     IconButton(
-                                        onClick = { playNextVideo() },
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.Black.copy(alpha = 0.6f))
+                                        onClick = { playNextVideo() }
                                     ) {
-                                        Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = Color.White, modifier = Modifier.size(24.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.Black.copy(alpha = 0.6f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = Color.White, modifier = Modifier.size(24.dp))
+                                        }
                                     }
                                 }
 
@@ -1584,9 +1592,11 @@ fun VideoPlayerScreen(
                                         Text(text = formatTime(durationMs), color = Color(0xFFA1A1AA), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                     }
                                     Slider(
-                                        value = if (durationMs > 0) currentPositionMs.toFloat() / durationMs.toFloat() else 0f,
+                                        value = if (durationMs > 0L) {
+                                            (currentPositionMs.toFloat() / durationMs.toFloat()).takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
+                                        } else 0f,
                                         onValueChange = { frac ->
-                                            val target = (frac * durationMs).toLong()
+                                            val target = (frac.coerceIn(0f, 1f) * durationMs.coerceAtLeast(0L)).toLong()
                                             currentPositionMs = target
                                             exoPlayer.seekTo(target)
                                         },
@@ -1756,7 +1766,11 @@ fun VideoPlayerScreen(
                         contentPadding = PaddingValues(top = 2.dp, bottom = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        itemsIndexed(filteredVideos, key = { index, v -> "${v.id}_${v.uri}_$index" }) { _, itemVideo ->
+                        itemsIndexed(
+                            filteredVideos.distinctBy { "${it.id}_${it.uri}" },
+                            key = { _, v -> "${v.id}_${v.uri}" },
+                            contentType = { _, _ -> "video_row" }
+                        ) { _, itemVideo ->
                             val isCurrentlyPlaying = (hasSelectedVideo && itemVideo.id == activeVideo?.id)
                             VideoRowItem(
                                 video = itemVideo,
@@ -1907,9 +1921,7 @@ private fun VideoRowItem(
         Box {
             IconButton(
                 onClick = { showMenu = true },
-                modifier = Modifier
-                    .size(40.dp)
-                    .testTag("btn_video_menu_${video.id}")
+                modifier = Modifier.testTag("btn_video_menu_${video.id}")
             ) {
                 Icon(
                     imageVector = Icons.Default.MoreVert,
@@ -2054,9 +2066,11 @@ private fun VideoTrimmerDialog(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val maxSec = (video.durationMs / 1000f).coerceAtLeast(30f)
-    var startSec by remember { mutableFloatStateOf(0f) }
-    var endSec by remember { mutableFloatStateOf((maxSec.coerceAtMost(30f))) }
+    val maxSec = (video.durationMs / 1000f).let { if (it.isFinite()) it else 30f }.coerceAtLeast(30f)
+    var startSec by remember(maxSec) { mutableFloatStateOf(0f) }
+    var endSec by remember(maxSec) { mutableFloatStateOf(maxSec.coerceAtMost(30f)) }
+    val safeStartSec = startSec.coerceIn(0f, (endSec - 1f).coerceIn(0f, maxSec))
+    val safeEndSec = endSec.coerceIn((safeStartSec + 1f).coerceAtMost(maxSec), maxSec)
     var isSaving by remember { mutableStateOf(false) }
 
     AlertDialog(
@@ -2086,13 +2100,13 @@ private fun VideoTrimmerDialog(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = "Start: ${String.format("%02d:%02d", (startSec / 60).toInt(), (startSec % 60).toInt())}",
+                        text = "Start: ${String.format("%02d:%02d", (safeStartSec / 60).toInt(), (safeStartSec % 60).toInt())}",
                         color = Color(0xFF22C55E),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "End: ${String.format("%02d:%02d", (endSec / 60).toInt(), (endSec % 60).toInt())}",
+                        text = "End: ${String.format("%02d:%02d", (safeEndSec / 60).toInt(), (safeEndSec % 60).toInt())}",
                         color = Color(0xFF22C55E),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
@@ -2103,8 +2117,8 @@ private fun VideoTrimmerDialog(
 
                 Text("Start Point (sec):", color = Color(0xFF8E8E93), fontSize = 11.sp)
                 Slider(
-                    value = startSec,
-                    onValueChange = { startSec = it.coerceAtMost(endSec - 1f) },
+                    value = safeStartSec,
+                    onValueChange = { startSec = it.coerceIn(0f, (endSec - 1f).coerceAtLeast(0f)) },
                     valueRange = 0f..maxSec,
                     colors = SliderDefaults.colors(
                         thumbColor = Color(0xFF22C55E),
@@ -2114,8 +2128,8 @@ private fun VideoTrimmerDialog(
 
                 Text("End Point (sec):", color = Color(0xFF8E8E93), fontSize = 11.sp)
                 Slider(
-                    value = endSec,
-                    onValueChange = { endSec = it.coerceAtLeast(startSec + 1f) },
+                    value = safeEndSec,
+                    onValueChange = { endSec = it.coerceIn((startSec + 1f).coerceAtMost(maxSec), maxSec) },
                     valueRange = 0f..maxSec,
                     colors = SliderDefaults.colors(
                         thumbColor = Color(0xFF22C55E),

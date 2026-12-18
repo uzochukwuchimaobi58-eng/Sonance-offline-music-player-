@@ -167,14 +167,13 @@ fun HomeScreen(
                                 )
                             }
                             IconButton(
-                                onClick = { isAnnouncementDismissed = true },
-                                modifier = Modifier.size(24.dp)
+                                onClick = { isAnnouncementDismissed = true }
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Close,
                                     contentDescription = "Dismiss",
                                     tint = Color(0xFF8E8E93),
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
@@ -372,7 +371,7 @@ fun HomeScreen(
                 }
             }
 
-            // Studio Tools Grid - IntrinsicSize.Max matches row heights so text never clips on any device or font scale
+            // Studio Tools Grid - Fixed card height eliminates double IntrinsicSize.Max measurement passes during scroll
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -381,7 +380,7 @@ fun HomeScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(IntrinsicSize.Max),
+                        .height(114.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
@@ -405,7 +404,7 @@ fun HomeScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(IntrinsicSize.Max),
+                        .height(114.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
@@ -652,26 +651,29 @@ private fun StudioMusicTrimModule(
                         .border(1.dp, Color.White.copy(alpha = 0.15f), RoundedCornerShape(6.dp))
                 ) {
                     // Audio waveform & trim sliders
+                    val heights = remember {
+                        floatArrayOf(
+                            0.2f, 0.4f, 0.7f, 0.5f, 0.9f, 0.6f, 0.8f, 0.95f, 0.75f, 0.85f,
+                            0.6f, 0.9f, 0.4f, 0.7f, 0.85f, 0.6f, 0.5f, 0.75f, 0.9f, 0.4f,
+                            0.6f, 0.8f, 0.5f, 0.3f, 0.7f, 0.5f, 0.4f, 0.2f
+                        )
+                    }
+                    val waveColor = remember(accent) { accent.copy(alpha = 0.85f) }
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val w = size.width
                         val h = size.height
                         val centerY = h / 2f
 
                         // Green audio waveform peaks
-                        val barCount = 28
+                        val barCount = heights.size
                         val barWidth = (w - 20.dp.toPx()) / barCount
-                        val heights = listOf(
-                            0.2f, 0.4f, 0.7f, 0.5f, 0.9f, 0.6f, 0.8f, 0.95f, 0.75f, 0.85f,
-                            0.6f, 0.9f, 0.4f, 0.7f, 0.85f, 0.6f, 0.5f, 0.75f, 0.9f, 0.4f,
-                            0.6f, 0.8f, 0.5f, 0.3f, 0.7f, 0.5f, 0.4f, 0.2f
-                        )
 
                         for (i in 0 until barCount) {
-                            val factor = heights[i % heights.size]
+                            val factor = heights[i]
                             val barH = (h * 0.75f) * factor
                             val x = 10.dp.toPx() + i * barWidth
                             drawLine(
-                                color = accent.copy(alpha = 0.85f),
+                                color = waveColor,
                                 start = Offset(x, centerY - barH / 2),
                                 end = Offset(x, centerY + barH / 2),
                                 strokeWidth = 1.8.dp.toPx()
