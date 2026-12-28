@@ -323,6 +323,7 @@ class MusicRepository(private val context: Context) {
                     winner.album
                 }
                 val mergedArt = if (hasValidArtwork(winner)) winner.coverArt else loser.coverArt
+                val mergedGenre = winner.genre.ifBlank { loser.genre }
                 val mergedLyrics = winner.lyrics.ifBlank { loser.lyrics }
                 val mergedPlays = maxOf(winner.playCount, loser.playCount)
                 val mergedFav = winner.isFavorite || loser.isFavorite
@@ -333,6 +334,7 @@ class MusicRepository(private val context: Context) {
                     duration = mergedDuration,
                     artist = mergedArtist,
                     album = mergedAlbum,
+                    genre = mergedGenre,
                     coverArt = mergedArt,
                     lyrics = mergedLyrics,
                     playCount = mergedPlays,
@@ -959,20 +961,67 @@ class MusicRepository(private val context: Context) {
                 val existingFilePaths = mutableSetOf<String>()
 
                 val scanNow = System.currentTimeMillis()
-                val standardProjection = arrayOf(
-                    MediaStore.Audio.Media._ID,
-                    MediaStore.Audio.Media.TITLE,
-                    MediaStore.Audio.Media.ARTIST,
-                    MediaStore.Audio.Media.ALBUM,
-                    MediaStore.Audio.Media.DURATION,
-                    MediaStore.Audio.Media.DATA,
-                    MediaStore.Audio.Media.DATE_ADDED,
-                    MediaStore.Audio.Media.DATE_MODIFIED,
-                    MediaStore.Audio.Media.IS_RINGTONE,
-                    MediaStore.Audio.Media.IS_ALARM,
-                    MediaStore.Audio.Media.IS_NOTIFICATION,
-                    MediaStore.Audio.Media.SIZE
-                )
+                val genreByMediaId = mutableMapOf<Long, String>()
+                try {
+                    context.contentResolver.query(
+                        MediaStore.Audio.Genres.EXTERNAL_CONTENT_URI,
+                        arrayOf(MediaStore.Audio.Genres._ID, MediaStore.Audio.Genres.NAME),
+                        null,
+                        null,
+                        null
+                    )?.use { gCursor ->
+                        val gIdCol = gCursor.getColumnIndex(MediaStore.Audio.Genres._ID)
+                        val gNameCol = gCursor.getColumnIndex(MediaStore.Audio.Genres.NAME)
+                        if (gIdCol >= 0 && gNameCol >= 0) {
+                            while (gCursor.moveToNext()) {
+                                val gId = gCursor.getLong(gIdCol)
+                                val gName = gCursor.getString(gNameCol)?.trim().orEmpty()
+                                if (gName.isEmpty() || gName == "<unknown>") continue
+                                try {
+                                    val membersUri = MediaStore.Audio.Genres.Members.getContentUri("external", gId)
+                                    context.contentResolver.query(
+                                        membersUri,
+                                        arrayOf(MediaStore.Audio.Genres.Members._ID),
+                                        null,
+                                        null,
+                                        null
+                                    )?.use { mCursor ->
+                                        val mIdCol = mCursor.getColumnIndex(MediaStore.Audio.Genres.Members._ID)
+                                        if (mIdCol >= 0) {
+                                            while (mCursor.moveToNext()) {
+                                                val audioId = mCursor.getLong(mIdCol)
+                                                if (!genreByMediaId.containsKey(audioId)) {
+                                                    genreByMediaId[audioId] = gName
+                                                }
+                                            }
+                                        }
+                                    }
+                                } catch (_: Throwable) {
+                                }
+                            }
+                        }
+                    }
+                } catch (e: Throwable) {
+                    Log.w("MusicRepository", "Genres scan note: ${e.message}")
+                }
+
+                val standardProjection = buildList {
+                    add(MediaStore.Audio.Media._ID)
+                    add(MediaStore.Audio.Media.TITLE)
+                    add(MediaStore.Audio.Media.ARTIST)
+                    add(MediaStore.Audio.Media.ALBUM)
+                    add(MediaStore.Audio.Media.DURATION)
+                    add(MediaStore.Audio.Media.DATA)
+                    add(MediaStore.Audio.Media.DATE_ADDED)
+                    add(MediaStore.Audio.Media.DATE_MODIFIED)
+                    add(MediaStore.Audio.Media.IS_RINGTONE)
+                    add(MediaStore.Audio.Media.IS_ALARM)
+                    add(MediaStore.Audio.Media.IS_NOTIFICATION)
+                    add(MediaStore.Audio.Media.SIZE)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        add(MediaStore.Audio.Media.GENRE)
+                    }
+                }.toTypedArray()
 
                 fun queryUri(contentUriBase: Uri, selection: String? = null) {
                     var cursor: android.database.Cursor? = null
@@ -1027,6 +1076,9 @@ class MusicRepository(private val context: Context) {
                             val isAlarmCol = it.getColumnIndex(MediaStore.Audio.Media.IS_ALARM)
                             val isNotificationCol = it.getColumnIndex(MediaStore.Audio.Media.IS_NOTIFICATION)
                             val sizeCol = it.getColumnIndex(MediaStore.Audio.Media.SIZE)
+                            val genreCol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                it.getColumnIndex(MediaStore.Audio.Media.GENRE)
+                            } else -1
 
                             while (it.moveToNext()) {
                                 val mediaId = it.getLong(idCol)
@@ -1109,11 +1161,17 @@ class MusicRepository(private val context: Context) {
                                 val sizeMb = String.format(java.util.Locale.ROOT, "%.1f MB", sizeBytes / (1024.0 * 1024.0))
                                 val albumArtUri = "content://media/external/audio/media/$mediaId/albumart"
 
+                                val rawGenre = if (genreCol >= 0) it.getString(genreCol)?.trim().orEmpty() else ""
+                                val resolvedGenre = when {
+                                    rawGenre.isNotBlank() && rawGenre != "<unknown>" -> rawGenre
+                                    else -> genreByMediaId[mediaId].orEmpty()
+                                }
                                 val track = Track(
                                     id = "local-$mediaId",
                                     title = title,
                                     artist = artist,
                                     album = album,
+                                    genre = resolvedGenre,
                                     duration = durationMs / 1000L,
                                     url = contentUri,
                                     coverArt = albumArtUri,

@@ -27,10 +27,18 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -47,10 +55,17 @@ import com.sonance.musicplayer.model.RepeatMode
 import com.sonance.musicplayer.model.ThemeConfig
 import com.sonance.musicplayer.model.Track
 import com.sonance.musicplayer.ui.components.AlphabetFastScroller
+import com.sonance.musicplayer.ui.components.LibraryCategoryTab
+import com.sonance.musicplayer.ui.components.LibraryCategoryTabBar
+import com.sonance.musicplayer.ui.components.LibraryGroupItem
+import com.sonance.musicplayer.ui.components.LibraryGroupsList
+import com.sonance.musicplayer.ui.components.LibraryPlaylistsList
+import com.sonance.musicplayer.ui.components.libraryTabIcon
 import com.sonance.musicplayer.util.MusicFilter
 import com.sonance.musicplayer.util.TrackComparators
 import kotlinx.coroutines.launch
 import java.io.File
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -88,11 +103,20 @@ fun TrackListScreen(
     onOpenScan: (() -> Unit)? = null,
     hasAudioPermission: Boolean = true,
     onRequestAudioPermission: (() -> Unit)? = null,
-    onPickAudioFile: (() -> Unit)? = null
+    onPickAudioFile: (() -> Unit)? = null,
+    onOpenCreatePlaylist: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    var selectedFolder by remember { mutableStateOf<String?>(null) }
+    val density = LocalDensity.current
+    var selectedLibraryTab by remember(view) { mutableStateOf(LibraryCategoryTab.SONGS) }
+    var selectedFolder by remember(view) { mutableStateOf<String?>(null) }
+    var selectedPlaylistId by remember(view) { mutableStateOf<String?>(null) }
+    var selectedArtist by remember(view) { mutableStateOf<String?>(null) }
+    var selectedAlbum by remember(view) { mutableStateOf<String?>(null) }
+    var selectedGenre by remember(view) { mutableStateOf<String?>(null) }
+    var tabBarOffsetPx by remember { mutableFloatStateOf(0f) }
+    val tabBarHeightPx = with(density) { 48.dp.toPx() }
     var sortBy by remember(activeSortBy, view) {
         mutableStateOf(
             if (activeSortBy.isNotBlank() && activeSortBy != "default") {
@@ -128,36 +152,152 @@ fun TrackListScreen(
         selectionSearchQuery = ""
     }
 
+    val hasLibraryDrillDown = view == ActiveView.LIBRARY && (
+        (selectedLibraryTab == LibraryCategoryTab.PLAYLISTS && selectedPlaylistId != null) ||
+        (selectedLibraryTab == LibraryCategoryTab.FOLDERS && selectedFolder != null) ||
+        (selectedLibraryTab == LibraryCategoryTab.ARTISTS && selectedArtist != null) ||
+        (selectedLibraryTab == LibraryCategoryTab.ALBUMS && selectedAlbum != null) ||
+        (selectedLibraryTab == LibraryCategoryTab.GENRES && selectedGenre != null)
+    )
+
     // Back button inside a specific folder returns to the folder list
-    BackHandler(enabled = !isSelectionMode && selectedFolder != null) {
-        selectedFolder = null
+    BackHandler(enabled = !isSelectionMode && (selectedFolder != null || hasLibraryDrillDown)) {
+        when {
+            view == ActiveView.LIBRARY && selectedLibraryTab == LibraryCategoryTab.PLAYLISTS && selectedPlaylistId != null -> selectedPlaylistId = null
+            view == ActiveView.LIBRARY && selectedLibraryTab == LibraryCategoryTab.ARTISTS && selectedArtist != null -> selectedArtist = null
+            view == ActiveView.LIBRARY && selectedLibraryTab == LibraryCategoryTab.ALBUMS && selectedAlbum != null -> selectedAlbum = null
+            view == ActiveView.LIBRARY && selectedLibraryTab == LibraryCategoryTab.GENRES && selectedGenre != null -> selectedGenre = null
+            else -> selectedFolder = null
+        }
+        tabBarOffsetPx = 0f
     }
 
-    // Folder view logic (computed only when in Folder view to avoid main-thread File allocations during search)
-    val folderGroups = remember(tracks, view) {
-        if (view != ActiveView.FOLDER) emptyMap()
-        else {
-            val map = mutableMapOf<String, MutableList<Track>>()
-            tracks.asSequence()
-                .filter { MusicFilter.isMusicTrack(it) }
-                .distinctBy { it.id }
-                .forEach { t ->
-                    val f = if (t.folder.isNotBlank()) File(t.folder).name.ifEmpty { t.folder } else "Phone Storage"
-                    map.getOrPut(f) { mutableListOf() }.add(t)
-                }
-            map
+    val musicTracksClean = remember(tracks) {
+        tracks.filter { MusicFilter.isMusicTrack(it) }.distinctBy { it.id }
+    }
+
+    // Folder view logic (computed only when needed to avoid main-thread File allocations during search)
+    val folderGroups = remember(musicTracksClean, view, selectedLibraryTab) {
+        if (view != ActiveView.FOLDER && !(view == ActiveView.LIBRARY && selectedLibraryTab == LibraryCategoryTab.FOLDERS)) {
+            emptyMap()
+        } else {
+            val map = linkedMapOf<String, MutableList<Track>>()
+            musicTracksClean.forEach { t ->
+                val f = if (t.folder.isNotBlank()) File(t.folder).name.ifEmpty { t.folder } else "Phone Storage"
+                map.getOrPut(f) { mutableListOf() }.add(t)
+            }
+            map.toSortedMap(String.CASE_INSENSITIVE_ORDER)
         }
     }
 
-    val displayTracks = remember(tracks, view, selectedFolder, sortBy) {
-        val filtered = tracks.filter { MusicFilter.isMusicTrack(it) }.distinctBy { it.id }
-        val base = if (view == ActiveView.FOLDER && selectedFolder != null) {
-            filtered.filter {
-                val f = if (it.folder.isNotBlank()) File(it.folder).name.ifEmpty { it.folder } else "Phone Storage"
-                f == selectedFolder
+    val artistGroups = remember(musicTracksClean, view, selectedLibraryTab) {
+        if (view != ActiveView.LIBRARY || selectedLibraryTab != LibraryCategoryTab.ARTISTS) emptyList()
+        else {
+            musicTracksClean
+                .groupBy { t -> t.artist.trim().takeIf { it.isNotEmpty() && it != "<unknown>" } ?: "Unknown Artist" }
+                .entries
+                .sortedBy { it.key.lowercase() }
+                .map { (artistName, list) ->
+                    val albumCount = list.map { it.album.trim().ifEmpty { "Unknown Album" } }.distinct().size
+                    val cover = list.firstOrNull { it.coverArt.isNotBlank() }?.coverArt.orEmpty()
+                    LibraryGroupItem(
+                        key = artistName,
+                        title = artistName,
+                        subtitle = "${list.size} ${if (list.size == 1) "song" else "songs"} • $albumCount ${if (albumCount == 1) "album" else "albums"}",
+                        coverArt = cover
+                    )
+                }
+        }
+    }
+
+    val albumGroups = remember(musicTracksClean, view, selectedLibraryTab) {
+        if (view != ActiveView.LIBRARY || selectedLibraryTab != LibraryCategoryTab.ALBUMS) emptyList()
+        else {
+            musicTracksClean
+                .groupBy { t -> t.album.trim().takeIf { it.isNotEmpty() && it != "<unknown>" } ?: "Unknown Album" }
+                .entries
+                .sortedBy { it.key.lowercase() }
+                .map { (albumName, list) ->
+                    val firstArtist = list.firstOrNull { it.artist.isNotBlank() && it.artist != "<unknown>" }?.artist ?: "Unknown Artist"
+                    val cover = list.firstOrNull { it.coverArt.isNotBlank() }?.coverArt.orEmpty()
+                    LibraryGroupItem(
+                        key = albumName,
+                        title = albumName,
+                        subtitle = "$firstArtist • ${list.size} ${if (list.size == 1) "song" else "songs"}",
+                        coverArt = cover
+                    )
+                }
+        }
+    }
+
+    val genreGroups = remember(musicTracksClean, view, selectedLibraryTab) {
+        if (view != ActiveView.LIBRARY || selectedLibraryTab != LibraryCategoryTab.GENRES) emptyList()
+        else {
+            musicTracksClean
+                .groupBy { t -> t.genre.trim().takeIf { it.isNotEmpty() && it != "<unknown>" } ?: "Unknown Genre" }
+                .entries
+                .sortedWith(compareBy<Map.Entry<String, List<Track>>> { it.key == "Unknown Genre" }.thenBy { it.key.lowercase() })
+                .map { (genreName, list) ->
+                    LibraryGroupItem(
+                        key = genreName,
+                        title = genreName,
+                        subtitle = "${list.size} ${if (list.size == 1) "song" else "songs"}"
+                    )
+                }
+        }
+    }
+
+    val displayTracks = remember(
+        musicTracksClean,
+        view,
+        selectedLibraryTab,
+        selectedFolder,
+        selectedPlaylistId,
+        selectedArtist,
+        selectedAlbum,
+        selectedGenre,
+        allPlaylists,
+        sortBy
+    ) {
+        val base = when {
+            view == ActiveView.FOLDER && selectedFolder != null -> {
+                musicTracksClean.filter {
+                    val f = if (it.folder.isNotBlank()) File(it.folder).name.ifEmpty { it.folder } else "Phone Storage"
+                    f == selectedFolder
+                }
             }
-        } else {
-            filtered
+            view == ActiveView.LIBRARY && selectedLibraryTab == LibraryCategoryTab.PLAYLISTS && selectedPlaylistId != null -> {
+                val pl = allPlaylists.find { it.id == selectedPlaylistId }
+                if (pl != null) {
+                    val ids = pl.trackIds.toSet()
+                    musicTracksClean.filter { it.id in ids }
+                } else emptyList()
+            }
+            view == ActiveView.LIBRARY && selectedLibraryTab == LibraryCategoryTab.FOLDERS && selectedFolder != null -> {
+                musicTracksClean.filter {
+                    val f = if (it.folder.isNotBlank()) File(it.folder).name.ifEmpty { it.folder } else "Phone Storage"
+                    f == selectedFolder
+                }
+            }
+            view == ActiveView.LIBRARY && selectedLibraryTab == LibraryCategoryTab.ARTISTS && selectedArtist != null -> {
+                musicTracksClean.filter { t ->
+                    val a = t.artist.trim().takeIf { it.isNotEmpty() && it != "<unknown>" } ?: "Unknown Artist"
+                    a == selectedArtist
+                }
+            }
+            view == ActiveView.LIBRARY && selectedLibraryTab == LibraryCategoryTab.ALBUMS && selectedAlbum != null -> {
+                musicTracksClean.filter { t ->
+                    val al = t.album.trim().takeIf { it.isNotEmpty() && it != "<unknown>" } ?: "Unknown Album"
+                    al == selectedAlbum
+                }
+            }
+            view == ActiveView.LIBRARY && selectedLibraryTab == LibraryCategoryTab.GENRES && selectedGenre != null -> {
+                musicTracksClean.filter { t ->
+                    val g = t.genre.trim().takeIf { it.isNotEmpty() && it != "<unknown>" } ?: "Unknown Genre"
+                    g == selectedGenre
+                }
+            }
+            else -> musicTracksClean
         }
 
         if (view == ActiveView.MOST_PLAY) {
@@ -216,13 +356,73 @@ fun TrackListScreen(
         }
     }
 
+    // Collapse the 6-tab bar smoothly on scroll-down and reveal it IMMEDIATELY on any scroll-up
+    val tabBarScrollConnection = remember(tabBarHeightPx, view, isSelectionMode) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (view != ActiveView.LIBRARY || isSelectionMode || tabBarHeightPx <= 0f) return Offset.Zero
+                val dy = available.y
+                if (dy < 0f && tabBarOffsetPx > -tabBarHeightPx) {
+                    val prev = tabBarOffsetPx
+                    val next = (prev + dy).coerceIn(-tabBarHeightPx, 0f)
+                    tabBarOffsetPx = next
+                    return Offset(0f, next - prev)
+                }
+                if (dy > 0f && tabBarOffsetPx < 0f) {
+                    val prev = tabBarOffsetPx
+                    val next = (prev + dy).coerceIn(-tabBarHeightPx, 0f)
+                    tabBarOffsetPx = next
+                    return Offset(0f, next - prev)
+                }
+                return Offset.Zero
+            }
+        }
+    }
+
+    val showLibraryCategoryTabs = view == ActiveView.LIBRARY && !isSelectionMode
+
     Box(
         modifier = Modifier
             .fillMaxSize()
+            .then(if (showLibraryCategoryTabs) Modifier.nestedScroll(tabBarScrollConnection) else Modifier)
     ) {
         Column(
             modifier = Modifier.fillMaxSize()
         ) {
+            if (showLibraryCategoryTabs) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clipToBounds()
+                        .layout { measurable, constraints ->
+                            val placeable = measurable.measure(constraints)
+                            val offset = tabBarOffsetPx.roundToInt().coerceIn(-placeable.height, 0)
+                            val visibleHeight = (placeable.height + offset).coerceIn(0, placeable.height)
+                            layout(placeable.width, visibleHeight) {
+                                placeable.placeRelative(0, offset)
+                            }
+                        }
+                        .graphicsLayer {
+                            val progress = if (tabBarHeightPx > 0f) (1f + tabBarOffsetPx / tabBarHeightPx).coerceIn(0f, 1f) else 1f
+                            alpha = progress
+                        }
+                ) {
+                    LibraryCategoryTabBar(
+                        selectedTab = selectedLibraryTab,
+                        onSelectTab = { newTab ->
+                            selectedLibraryTab = newTab
+                            selectedFolder = null
+                            selectedPlaylistId = null
+                            selectedArtist = null
+                            selectedAlbum = null
+                            selectedGenre = null
+                            tabBarOffsetPx = 0f
+                        },
+                        theme = theme
+                    )
+                }
+            }
+
             if (isSelectionMode) {
                 // Multi-Selection Top Header & Search Bar (Screenshot_20260921-102237.jpg)
                 Column(
@@ -324,92 +524,149 @@ fun TrackListScreen(
                     )
                 }
             } else {
-                // Folder breadcrumb if navigating inside a specific folder
-                if (view == ActiveView.FOLDER && selectedFolder != null) {
+                // Drill-down breadcrumb when inside a specific folder, playlist, artist, album, or genre
+                val breadcrumbPair: Pair<String, () -> Unit>? = when {
+                    (view == ActiveView.FOLDER || (view == ActiveView.LIBRARY && selectedLibraryTab == LibraryCategoryTab.FOLDERS)) && selectedFolder != null ->
+                        "All Folders" to { selectedFolder = null; tabBarOffsetPx = 0f }
+                    view == ActiveView.LIBRARY && selectedLibraryTab == LibraryCategoryTab.PLAYLISTS && selectedPlaylistId != null ->
+                        "All Playlists" to { selectedPlaylistId = null; tabBarOffsetPx = 0f }
+                    view == ActiveView.LIBRARY && selectedLibraryTab == LibraryCategoryTab.ARTISTS && selectedArtist != null ->
+                        "All Artists" to { selectedArtist = null; tabBarOffsetPx = 0f }
+                    view == ActiveView.LIBRARY && selectedLibraryTab == LibraryCategoryTab.ALBUMS && selectedAlbum != null ->
+                        "All Albums" to { selectedAlbum = null; tabBarOffsetPx = 0f }
+                    view == ActiveView.LIBRARY && selectedLibraryTab == LibraryCategoryTab.GENRES && selectedGenre != null ->
+                        "All Genres" to { selectedGenre = null; tabBarOffsetPx = 0f }
+                    else -> null
+                }
+                val breadcrumbCurrentName: String? = when {
+                    selectedFolder != null -> selectedFolder
+                    selectedPlaylistId != null -> allPlaylists.find { it.id == selectedPlaylistId }?.name ?: "Playlist"
+                    selectedArtist != null -> selectedArtist
+                    selectedAlbum != null -> selectedAlbum
+                    selectedGenre != null -> selectedGenre
+                    else -> null
+                }
+                if (breadcrumbPair != null && breadcrumbCurrentName != null) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                            .padding(horizontal = 14.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "‹ All Folders",
+                            text = "‹ ${breadcrumbPair.first}",
                             color = theme.accentColor,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier
-                                .clickable { selectedFolder = null }
-                                .padding(vertical = 4.dp)
+                                .heightIn(min = 36.dp)
+                                .clickable(onClick = breadcrumbPair.second)
+                                .padding(vertical = 6.dp, horizontal = 2.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "/ $selectedFolder",
+                            text = "/ $breadcrumbCurrentName",
                             color = theme.textPrimary,
                             fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
             }
 
             Box(modifier = Modifier.weight(1f)) {
-                // Folder list if viewing folder mode and no folder selected
-                if (view == ActiveView.FOLDER && selectedFolder == null) {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 14.dp)
-                    ) {
-                        items(
-                            folderGroups.keys.toList(),
-                            key = { folderName -> folderName },
-                            contentType = { "folder_row" }
-                        ) { folderName ->
-                            val count = folderGroups[folderName]?.size ?: 0
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(theme.headerBg)
-                                    .clickable { selectedFolder = folderName }
-                                    .padding(horizontal = 14.dp, vertical = 12.dp)
-                                    .padding(bottom = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Default.Folder,
-                                        contentDescription = null,
-                                        tint = theme.accentColor,
-                                        modifier = Modifier.size(28.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(14.dp))
-                                    Column {
-                                        Text(
-                                            text = folderName,
-                                            color = theme.textPrimary,
-                                            fontSize = 14.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                        Text(
-                                            text = "$count tracks",
-                                            color = theme.textSecondary,
-                                            fontSize = 12.sp
-                                        )
-                                    }
-                                }
+                val songsListState = rememberLazyListState()
+                val playlistsListState = rememberLazyListState()
+                val foldersListState = rememberLazyListState()
+                val artistsListState = rememberLazyListState()
+                val albumsListState = rememberLazyListState()
+                val genresListState = rememberLazyListState()
 
-                                Icon(
-                                    imageVector = Icons.Default.ChevronRight,
-                                    contentDescription = null,
-                                    tint = theme.textSecondary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.height(8.dp))
+                val isShowingPlaylistsTab = view == ActiveView.LIBRARY && selectedLibraryTab == LibraryCategoryTab.PLAYLISTS && selectedPlaylistId == null && !isSelectionMode
+                val isShowingFoldersTab = ((view == ActiveView.FOLDER) || (view == ActiveView.LIBRARY && selectedLibraryTab == LibraryCategoryTab.FOLDERS)) && selectedFolder == null && !isSelectionMode
+                val isShowingArtistsTab = view == ActiveView.LIBRARY && selectedLibraryTab == LibraryCategoryTab.ARTISTS && selectedArtist == null && !isSelectionMode
+                val isShowingAlbumsTab = view == ActiveView.LIBRARY && selectedLibraryTab == LibraryCategoryTab.ALBUMS && selectedAlbum == null && !isSelectionMode
+                val isShowingGenresTab = view == ActiveView.LIBRARY && selectedLibraryTab == LibraryCategoryTab.GENRES && selectedGenre == null && !isSelectionMode
+
+                if (isShowingPlaylistsTab) {
+                    LibraryPlaylistsList(
+                        playlists = allPlaylists,
+                        allTracks = musicTracksClean,
+                        listState = playlistsListState,
+                        theme = theme,
+                        onCreatePlaylist = { onOpenCreatePlaylist?.invoke() },
+                        onSelectPlaylist = { pl ->
+                            selectedPlaylistId = pl.id
+                            tabBarOffsetPx = 0f
+                        }
+                    )
+                } else if (isShowingFoldersTab) {
+                    val folderItems = remember(folderGroups) {
+                        folderGroups.entries.map { (name, list) ->
+                            LibraryGroupItem(
+                                key = name,
+                                title = name,
+                                subtitle = "${list.size} ${if (list.size == 1) "song" else "songs"}"
+                            )
                         }
                     }
+                    LibraryGroupsList(
+                        groups = folderItems,
+                        listState = foldersListState,
+                        fallbackIcon = libraryTabIcon(LibraryCategoryTab.FOLDERS),
+                        emptyMessage = "No folders found",
+                        emptySubMessage = "Music folders on your device will appear here.",
+                        theme = theme,
+                        rowTagPrefix = "library_folder",
+                        onSelectGroup = { item ->
+                            selectedFolder = item.key
+                            tabBarOffsetPx = 0f
+                        }
+                    )
+                } else if (isShowingArtistsTab) {
+                    LibraryGroupsList(
+                        groups = artistGroups,
+                        listState = artistsListState,
+                        fallbackIcon = libraryTabIcon(LibraryCategoryTab.ARTISTS),
+                        emptyMessage = "No artists found",
+                        emptySubMessage = "Artists from your music library will appear here.",
+                        theme = theme,
+                        rowTagPrefix = "library_artist",
+                        onSelectGroup = { item ->
+                            selectedArtist = item.key
+                            tabBarOffsetPx = 0f
+                        }
+                    )
+                } else if (isShowingAlbumsTab) {
+                    LibraryGroupsList(
+                        groups = albumGroups,
+                        listState = albumsListState,
+                        fallbackIcon = libraryTabIcon(LibraryCategoryTab.ALBUMS),
+                        emptyMessage = "No albums found",
+                        emptySubMessage = "Albums from your music library will appear here.",
+                        theme = theme,
+                        rowTagPrefix = "library_album",
+                        onSelectGroup = { item ->
+                            selectedAlbum = item.key
+                            tabBarOffsetPx = 0f
+                        }
+                    )
+                } else if (isShowingGenresTab) {
+                    LibraryGroupsList(
+                        groups = genreGroups,
+                        listState = genresListState,
+                        fallbackIcon = libraryTabIcon(LibraryCategoryTab.GENRES),
+                        emptyMessage = "No genres found",
+                        emptySubMessage = "Genres from your song tags will appear here.",
+                        theme = theme,
+                        rowTagPrefix = "library_genre",
+                        onSelectGroup = { item ->
+                            selectedGenre = item.key
+                            tabBarOffsetPx = 0f
+                        }
+                    )
                 } else {
                     // Song list
                     if (finalTracks.isEmpty()) {
@@ -503,7 +760,7 @@ fun TrackListScreen(
                             }
                         }
                     } else {
-                        val listState = rememberLazyListState()
+                        val listState = songsListState
                         val coroutineScope = rememberCoroutineScope()
                         val showAlphabetScroller = finalTracks.size >= 4 &&
                             !isSelectionMode &&

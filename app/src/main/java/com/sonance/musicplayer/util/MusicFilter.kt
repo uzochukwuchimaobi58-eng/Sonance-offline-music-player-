@@ -296,4 +296,148 @@ object MusicFilter {
 
         return true
     }
+
+    enum class VoiceRecordCategory(val label: String) {
+        WHATSAPP("WhatsApp"),
+        CALL("Call Record"),
+        VOICE("Voice Record"),
+        OTHER("Other Record")
+    }
+
+    private val WHATSAPP_RECORD_KEYWORDS = listOf(
+        "whatsapp voice notes",
+        "whatsapp business voice notes",
+        "whatsapp voice",
+        "whatsapp audio",
+        "whatsapp business audio",
+        "com.whatsapp/whatsapp/media/whatsapp voice",
+        "com.whatsapp.w4b/whatsapp business/media/whatsapp business voice"
+    )
+
+    private val CALL_RECORD_KEYWORDS = listOf(
+        "call recording",
+        "call_recording",
+        "call recordings",
+        "call_recordings",
+        "callrecorder",
+        "call record",
+        "call_rec",
+        "phone recorder",
+        "recordings/call",
+        "record/call",
+        "sounds/callrecord",
+        "callrecord"
+    )
+
+    private val VOICE_RECORD_KEYWORDS = listOf(
+        "voice recorder",
+        "voicerecorder",
+        "sound recorder",
+        "sound_recorder",
+        "soundrecorder",
+        "voice memos",
+        "voicememo",
+        "voicememos",
+        "voice notes",
+        "voicenote",
+        "voicenotes",
+        "audiorecorder",
+        "audio recorder",
+        "smart recorder",
+        "easy voice recorder",
+        "recordings/voice",
+        "miui/sound_recorder",
+        "voicerecords",
+        "/recordings/",
+        "/record/",
+        "/sounds/"
+    )
+
+    /**
+     * Strictly classifies whether an audio file is a user/app recording (WhatsApp voice/audio note,
+     * phone call recording, voice/sound recorder file, or OS-flagged recording) rather than regular music.
+     * Returns null for regular music tracks, ringtones, alarms, notifications, and app caches.
+     */
+    fun classifyRecording(
+        relativePath: String? = null,
+        dataPath: String? = null,
+        displayName: String? = null,
+        title: String? = null,
+        isRecordingFlag: Int = 0,
+        isRingtone: Int = 0,
+        isAlarm: Int = 0,
+        isNotification: Int = 0
+    ): VoiceRecordCategory? {
+        if (isRingtone != 0 || isAlarm != 0 || isNotification != 0) return null
+
+        val relNorm = (relativePath ?: "").lowercase(Locale.ROOT)
+        val dataNorm = (dataPath ?: "").lowercase(Locale.ROOT)
+        val combinedPath = "$relNorm $dataNorm"
+        val fileName = (displayName?.takeIf { it.isNotBlank() } ?: File(dataPath ?: "").name).lowercase(Locale.ROOT)
+        val titleNorm = (title ?: "").lowercase(Locale.ROOT)
+        val ext = when {
+            fileName.contains(".") -> fileName.substringAfterLast(".", "")
+            dataNorm.contains(".") -> dataNorm.substringAfterLast(".", "")
+            else -> ""
+        }
+
+        // Ignore non-recording system folders
+        for (sysFolder in SYSTEM_SOUND_FOLDERS) {
+            if (combinedPath.contains(sysFolder)) return null
+        }
+
+        // 1. WhatsApp voice notes & WhatsApp audio records
+        if (WHATSAPP_RECORD_KEYWORDS.any { combinedPath.contains(it) } ||
+            fileName.startsWith("ptt-") || titleNorm.startsWith("ptt-") ||
+            ((fileName.startsWith("aud-") || titleNorm.startsWith("aud-")) && fileName.contains("-wa"))
+        ) {
+            return VoiceRecordCategory.WHATSAPP
+        }
+
+        // 2. Phone / Call recordings
+        if (CALL_RECORD_KEYWORDS.any { combinedPath.contains(it) } ||
+            fileName.startsWith("call@") ||
+            fileName.startsWith("call_") ||
+            fileName.startsWith("call-") ||
+            fileName.startsWith("callrec") ||
+            fileName.startsWith("callrecording") ||
+            titleNorm.startsWith("call@") ||
+            titleNorm.startsWith("call_") ||
+            titleNorm.startsWith("callrec") ||
+            titleNorm.startsWith("call recording")
+        ) {
+            return VoiceRecordCategory.CALL
+        }
+
+        // 3. Phone Voice Recorder / Sound Recorder / Voice Memos
+        if (VOICE_RECORD_KEYWORDS.any { combinedPath.contains(it) } ||
+            fileName.startsWith("recording_") ||
+            fileName.startsWith("recording-") ||
+            fileName.startsWith("recording ") ||
+            fileName.startsWith("voice_") ||
+            fileName.startsWith("voice-") ||
+            fileName.startsWith("voice ") ||
+            fileName.startsWith("sound_recorder") ||
+            fileName.startsWith("voicememo") ||
+            fileName.startsWith("memo_") ||
+            fileName.startsWith("rec_") ||
+            fileName.startsWith("record_") ||
+            titleNorm.startsWith("recording_") ||
+            titleNorm.startsWith("voice_") ||
+            titleNorm.startsWith("sound_recorder")
+        ) {
+            return VoiceRecordCategory.VOICE
+        }
+
+        // 4. OS-flagged recording (Android 12+ IS_RECORDING == 1) or typical recorder formats
+        if (isRecordingFlag == 1) {
+            return VoiceRecordCategory.VOICE
+        }
+        if (ext == "amr" || ext == "3gp" || ext == "3gpp") {
+            return VoiceRecordCategory.OTHER
+        }
+
+        return null
+    }
 }
+

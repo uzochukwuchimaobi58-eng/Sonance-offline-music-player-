@@ -90,7 +90,8 @@ fun HomeScreen(
     onRescanMusic: (() -> Unit)? = null,
     onPickAudioFile: (() -> Unit)? = null,
     onOpenPlayerThemes: (() -> Unit)? = null,
-    onOpenWallpapers: (() -> Unit)? = null
+    onOpenWallpapers: (() -> Unit)? = null,
+    onOpenVoiceRecords: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var isAnnouncementDismissed by remember { mutableStateOf(false) }
@@ -282,74 +283,66 @@ fun HomeScreen(
             Spacer(modifier = Modifier.height(16.dp))
 
             // ==========================================
-            // STUDIO TOOLS SECTION
+            // VOICE RECORD SECTION (replaces STUDIO TOOLS)
             // ==========================================
-            val isBassActive = musicBassSettings.enabled || musicBassSettings.virtualizerEnabled || musicBassSettings.soundBalanceEnabled
-            val isEqActive = eqSettings.enabled
-            val isEffectActive = activeAudioEffect != TrendingAudioEffect.OFF
-            val activeToolsCount = listOf(isKaraokeActive, isBassActive, isEqActive, isEffectActive).count { it }
-
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 2.dp, bottom = 12.dp),
+                    .padding(start = 2.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
+                Surface(
+                    onClick = onOpenVoiceRecords,
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.Black.copy(alpha = 0.28f),
+                    border = BorderStroke(1.dp, Color(0xFFF87171).copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .heightIn(min = 48.dp)
+                        .testTag("btn_home_voice_records")
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(4.dp, 16.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(Color(0xFF22C55E))
-                    )
-                    Text(
-                        text = "STUDIO TOOLS",
-                        color = Color.White,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 1.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFEF4444).copy(alpha = 0.22f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Mic,
+                                contentDescription = "Voice Record",
+                                tint = Color(0xFFF87171),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Text(
+                            text = "VOICE RECORD",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 0.9.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Icon(
+                            imageVector = Icons.Default.ChevronRight,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.72f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (activeToolsCount > 0) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0xFF22C55E).copy(alpha = 0.18f))
-                                .border(1.dp, Color(0xFF22C55E).copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-                                .padding(horizontal = 9.dp, vertical = 3.dp)
-                                .testTag("studio_tools_active_summary")
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(6.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0xFF22C55E))
-                            )
-                            Text(
-                                text = "$activeToolsCount ON",
-                                color = Color(0xFF86EFAC),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 0.6.sp,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
 
                     // Exclusive Circled Placement #1 & #2 on Home: Player Theme Logo + Wallpaper Logo
                     ThemeLogoIcon(
@@ -424,8 +417,212 @@ fun HomeScreen(
                 }
             }
 
+            Spacer(modifier = Modifier.height(18.dp))
+
+            // ==========================================
+            // PLAYLISTS SECTION (moved from side menu)
+            // ==========================================
+            val trackMapById = remember(tracks) { tracks.associateBy { it.id } }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 2.dp, bottom = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(4.dp, 16.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(theme.accentColor)
+                    )
+                    Text(
+                        text = "PLAYLISTS",
+                        color = Color.White,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        letterSpacing = 1.sp
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(theme.accentColor.copy(alpha = 0.22f))
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "${playlists.size}",
+                            color = theme.accentColor,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = onOpenCreatePlaylist,
+                    shape = RoundedCornerShape(18.dp),
+                    color = theme.accentColor.copy(alpha = 0.18f),
+                    border = BorderStroke(1.dp, theme.accentColor.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("btn_home_create_playlist")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "Create playlist",
+                            tint = theme.accentColor,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "New",
+                            color = Color.White,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            if (playlists.isEmpty()) {
+                Surface(
+                    onClick = onOpenCreatePlaylist,
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.Black.copy(alpha = 0.24f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("card_home_empty_playlists")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(theme.accentColor.copy(alpha = 0.18f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.QueueMusic,
+                                contentDescription = null,
+                                tint = theme.accentColor,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "No playlists yet",
+                                color = Color.White,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = "Tap to create your first playlist",
+                                color = Color.White.copy(alpha = 0.68f),
+                                fontSize = 11.5.sp
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.Default.AddCircleOutline,
+                            contentDescription = null,
+                            tint = theme.accentColor,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    playlists.forEach { pl ->
+                        val count = pl.trackIds.count { trackMapById.containsKey(it) }
+                        val coverArt = pl.trackIds.firstNotNullOfOrNull { id ->
+                            trackMapById[id]?.coverArt?.takeIf { it.isNotBlank() }
+                        }
+                        Surface(
+                            onClick = { onSelectPlaylist(pl.id) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = Color.Black.copy(alpha = 0.24f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 56.dp)
+                                .testTag("home_playlist_${pl.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(theme.accentColor.copy(alpha = 0.18f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (!coverArt.isNullOrBlank()) {
+                                        coil.compose.AsyncImage(
+                                            model = coverArt,
+                                            contentDescription = pl.name,
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Default.QueueMusic,
+                                            contentDescription = null,
+                                            tint = theme.accentColor,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = pl.name,
+                                        color = Color.White,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "$count ${if (count == 1) "song" else "songs"}",
+                                        color = Color.White.copy(alpha = 0.68f),
+                                        fontSize = 11.5.sp
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Default.ChevronRight,
+                                    contentDescription = null,
+                                    tint = Color.White.copy(alpha = 0.7f),
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
             // Bottom clearance for Floating Action Button and bottom mini player button
-            Spacer(modifier = Modifier.height(100.dp))
+            Spacer(modifier = Modifier.height(104.dp))
         }
 
         // Vibrant Green Shuffle All Floating Action Button (Matching the picture)

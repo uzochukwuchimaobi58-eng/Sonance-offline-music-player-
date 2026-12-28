@@ -140,6 +140,7 @@ data class Track(
     val title: String,
     val artist: String,
     val album: String = "Music",
+    val genre: String = "",
     val duration: Long = 0L, // in seconds
     val url: String = "",
     val coverArt: String = "",

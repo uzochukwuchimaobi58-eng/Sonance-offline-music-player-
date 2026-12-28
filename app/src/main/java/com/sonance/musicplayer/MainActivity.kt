@@ -249,6 +249,7 @@ class MainActivity : ComponentActivity() {
             var isVideoSearchOpen by remember { mutableStateOf(false) }
             var isVideoMoreSheetOpen by remember { mutableStateOf(false) }
             var isScreenSaverOpen by remember { mutableStateOf(false) }
+            var isVoiceRecordingsOpen by remember { mutableStateOf(false) }
 
             LaunchedEffect(activeView) {
                 if (activeView != ActiveView.VIDEOS) {
@@ -295,6 +296,7 @@ class MainActivity : ComponentActivity() {
                     isCreatePlaylistOpen -> isCreatePlaylistOpen = false
                     isDriveModeOpen -> isDriveModeOpen = false
                     isLyricsModeOpen -> isLyricsModeOpen = false
+                    isVoiceRecordingsOpen -> isVoiceRecordingsOpen = false
                     isQueueOpen -> isQueueOpen = false
                     isFullPlayerOpen -> isFullPlayerOpen = false
                     isSidebarOpen -> isSidebarOpen = false
@@ -912,6 +914,23 @@ class MainActivity : ComponentActivity() {
                             }
                         }
                     )
+                } else if (isVoiceRecordingsOpen) {
+                    VoiceRecordingsScreen(
+                        theme = theme,
+                        currentTrackId = currentTrack?.id,
+                        isPlaying = isPlaying,
+                        hasAudioPermission = hasAudioPermission,
+                        onRequestAudioPermission = { requestAudioAccessOrOpenSettings() },
+                        onPlayRecording = { recTrack, recList ->
+                            if (currentTrack?.id == recTrack.id) {
+                                playbackManager.togglePlayPause()
+                            } else {
+                                val idx = recList.indexOfFirst { it.id == recTrack.id }.coerceAtLeast(0)
+                                playbackManager.setQueue(recList, idx)
+                            }
+                        },
+                        onBack = { isVoiceRecordingsOpen = false }
+                    )
                 } else {
                     Box(modifier = Modifier.fillMaxSize().background(theme.bgCanvas)) {
                         // Live Wallpaper Background: Custom User Photo OR Template Picture
@@ -1157,7 +1176,8 @@ class MainActivity : ComponentActivity() {
                                         audioFilePickerLauncher.launch(arrayOf("audio/*"))
                                     },
                                     onOpenPlayerThemes = { isPlayerThemePickerOpen = true },
-                                    onOpenWallpapers = { isThemePickerOpen = true }
+                                    onOpenWallpapers = { isThemePickerOpen = true },
+                                    onOpenVoiceRecords = { isVoiceRecordingsOpen = true }
                                 )
                             } else if (activeView == ActiveView.VIDEOS) {
                                 VideoPlayerScreen(
@@ -1297,7 +1317,8 @@ class MainActivity : ComponentActivity() {
                                     onRequestAudioPermission = { requestAudioAccessOrOpenSettings() },
                                     onPickAudioFile = {
                                         audioFilePickerLauncher.launch(arrayOf("audio/*"))
-                                    }
+                                    },
+                                    onOpenCreatePlaylist = { isCreatePlaylistOpen = true }
                                 )
                             }
 
@@ -1361,6 +1382,8 @@ class MainActivity : ComponentActivity() {
                     },
                     onToggleRepeat = { playbackManager.cycleRepeatMode() },
                     onOpenThemes = { isThemePickerOpen = true },
+                    onOpenPlayerThemes = { isPlayerThemePickerOpen = true },
+                    playerThemeName = playerTheme.displayName,
                     onOpenSleepTimer = { isSleepTimerOpen = true },
                     onEnterDriveMode = {
                         enterMusicSectionWithOnceRewarded { isDriveModeOpen = true }

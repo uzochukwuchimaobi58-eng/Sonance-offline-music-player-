@@ -45,6 +45,8 @@ fun SidebarDrawer(
     onOpenEqualizer: () -> Unit,
     onToggleRepeat: () -> Unit,
     onOpenThemes: () -> Unit,
+    onOpenPlayerThemes: () -> Unit = {},
+    playerThemeName: String? = null,
     onOpenSleepTimer: () -> Unit,
     onEnterDriveMode: () -> Unit,
     onEnterLyricsMode: () -> Unit,
@@ -84,11 +86,6 @@ fun SidebarDrawer(
                 val iconSize = if (isCompactHeight) 19.dp else 21.dp
                 val itemFontSp = if (isCompactHeight) 13.sp else 13.5.sp
                 val proCardPadV = if (isCompactHeight) 8.dp else 10.dp
-
-                // Keep playlists expanded automatically only when tall enough to still show every menu item at once
-                var isPlaylistsExpanded by remember(screenHeight >= 820.dp && playlists.size <= 3) {
-                    mutableStateOf(screenHeight >= 820.dp && playlists.size <= 3)
-                }
 
                 ModalDrawerSheet(
                     drawerContainerColor = Color.Transparent,
@@ -279,136 +276,6 @@ fun SidebarDrawer(
                                     fontSizeSp = itemFontSp.value
                                 )
 
-                                // Playlists Section (compact collapsible header so rest of menu fits on first screen)
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 2.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .clickable { isPlaylistsExpanded = !isPlaylistsExpanded }
-                                                .padding(horizontal = 4.dp, vertical = 4.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.QueueMusic,
-                                                contentDescription = null,
-                                                tint = theme.accentColor,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = "PLAYLISTS (${playlists.size})",
-                                                color = theme.accentColor,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Icon(
-                                                imageVector = if (isPlaylistsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                                contentDescription = if (isPlaylistsExpanded) "Collapse playlists" else "Expand playlists",
-                                                tint = theme.accentColor,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-
-                                        IconButton(
-                                            onClick = { onClose(); onOpenCreatePlaylist() },
-                                            modifier = Modifier
-                                                .size(32.dp)
-                                                .testTag("btn_sidebar_create_playlist")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Add,
-                                                contentDescription = "Create Playlist",
-                                                tint = theme.accentColor,
-                                                modifier = Modifier.size(19.dp)
-                                            )
-                                        }
-                                    }
-
-                                    AnimatedVisibility(visible = isPlaylistsExpanded) {
-                                        Column(modifier = Modifier.fillMaxWidth()) {
-                                            if (playlists.isEmpty()) {
-                                                Text(
-                                                    text = "+ Create your first playlist",
-                                                    color = theme.textSecondary,
-                                                    fontSize = 12.sp,
-                                                    modifier = Modifier
-                                                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                                                        .clickable { onClose(); onOpenCreatePlaylist() }
-                                                )
-                                            } else {
-                                                playlists.forEach { pl ->
-                                                    Row(
-                                                        modifier = Modifier
-                                                            .fillMaxWidth()
-                                                            .clip(RoundedCornerShape(8.dp))
-                                                            .clickable {
-                                                                onClose()
-                                                                onSelectPlaylist(pl.id)
-                                                            }
-                                                            .padding(horizontal = 12.dp, vertical = 7.dp)
-                                                            .testTag("menu_playlist_${pl.id}"),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.SpaceBetween
-                                                    ) {
-                                                        Row(
-                                                            verticalAlignment = Alignment.CenterVertically,
-                                                            modifier = Modifier.weight(1f)
-                                                        ) {
-                                                            Box(
-                                                                modifier = Modifier
-                                                                    .size(20.dp)
-                                                                    .clip(CircleShape)
-                                                                    .background(theme.accentColor.copy(alpha = 0.2f)),
-                                                                contentAlignment = Alignment.Center
-                                                            ) {
-                                                                Icon(
-                                                                    imageVector = Icons.Default.MusicNote,
-                                                                    contentDescription = null,
-                                                                    tint = theme.accentColor,
-                                                                    modifier = Modifier.size(12.dp)
-                                                                )
-                                                            }
-                                                            Spacer(modifier = Modifier.width(10.dp))
-                                                            Text(
-                                                                text = pl.name,
-                                                                color = theme.textPrimary,
-                                                                fontSize = 12.5.sp,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                        }
-                                                        Text(
-                                                            text = "${pl.trackIds.size}",
-                                                            color = theme.textSecondary,
-                                                            fontSize = 11.sp
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-
-                                HorizontalDivider(
-                                    color = theme.headerBorder.copy(alpha = 0.5f),
-                                    modifier = Modifier.padding(vertical = 2.dp)
-                                )
-
                                 // Equalizer
                                 SidebarItem(
                                     icon = Icons.Default.Tune,
@@ -447,10 +314,23 @@ fun SidebarDrawer(
                                     fontSizeSp = itemFontSp.value
                                 )
 
-                                // Themes / App Wallpapers
+                                // Themes (Now Playing Player Themes with circled T-shirt icon)
                                 SidebarItem(
-                                    icon = Icons.Default.ColorLens,
+                                    icon = Icons.Default.Style,
                                     iconRes = R.drawable.ic_theme_shirt,
+                                    title = "Themes",
+                                    badge = playerThemeName,
+                                    onClick = { onClose(); onOpenPlayerThemes() },
+                                    tag = "menu_player_themes",
+                                    theme = theme,
+                                    verticalPadding = itemPadV,
+                                    iconSize = iconSize,
+                                    fontSizeSp = itemFontSp.value
+                                )
+
+                                // App Wallpapers
+                                SidebarItem(
+                                    icon = Icons.Default.Wallpaper,
                                     title = "App Wallpapers",
                                     badge = theme.theme.displayName,
                                     onClick = { onClose(); onOpenThemes() },
