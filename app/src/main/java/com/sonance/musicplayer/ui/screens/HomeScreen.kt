@@ -417,75 +417,76 @@ fun HomeScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(12.dp))
 
             // ==========================================
-            // PLAYLISTS SECTION (moved from side menu)
+            // PLAYLISTS SECTION (compact for small Android screens)
             // ==========================================
             val trackMapById = remember(tracks) { tracks.associateBy { it.id } }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 2.dp, bottom = 10.dp),
+                    .padding(start = 2.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(4.dp, 16.dp)
+                            .size(3.5.dp, 13.dp)
                             .clip(RoundedCornerShape(2.dp))
                             .background(theme.accentColor)
                     )
                     Text(
                         text = "PLAYLISTS",
                         color = Color.White,
-                        fontSize = 13.5.sp,
+                        fontSize = 11.5.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 1.sp
+                        letterSpacing = 0.8.sp
                     )
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(8.dp))
                             .background(theme.accentColor.copy(alpha = 0.22f))
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                            .padding(horizontal = 6.dp, vertical = 1.dp)
                     ) {
                         Text(
                             text = "${playlists.size}",
                             color = theme.accentColor,
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
                     }
                 }
 
-                Surface(
-                    onClick = onOpenCreatePlaylist,
-                    shape = RoundedCornerShape(18.dp),
-                    color = theme.accentColor.copy(alpha = 0.18f),
-                    border = BorderStroke(1.dp, theme.accentColor.copy(alpha = 0.55f)),
+                Box(
                     modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("btn_home_create_playlist")
+                        .minimumInteractiveComponentSize()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(theme.accentColor.copy(alpha = 0.18f))
+                        .border(1.dp, theme.accentColor.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                        .clickable(onClick = onOpenCreatePlaylist)
+                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                        .testTag("btn_home_create_playlist"),
+                    contentAlignment = Alignment.Center
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Add,
                             contentDescription = "Create playlist",
                             tint = theme.accentColor,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(13.dp)
                         )
                         Text(
                             text = "New",
                             color = Color.White,
-                            fontSize = 12.sp,
+                            fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
@@ -495,23 +496,24 @@ fun HomeScreen(
             if (playlists.isEmpty()) {
                 Surface(
                     onClick = onOpenCreatePlaylist,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     color = Color.Black.copy(alpha = 0.24f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(min = 48.dp)
                         .testTag("card_home_empty_playlists")
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 14.dp),
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(10.dp))
+                                .size(30.dp)
+                                .clip(RoundedCornerShape(8.dp))
                                 .background(theme.accentColor.copy(alpha = 0.18f)),
                             contentAlignment = Alignment.Center
                         ) {
@@ -519,35 +521,39 @@ fun HomeScreen(
                                 imageVector = Icons.Default.QueueMusic,
                                 contentDescription = null,
                                 tint = theme.accentColor,
-                                modifier = Modifier.size(21.dp)
+                                modifier = Modifier.size(17.dp)
                             )
                         }
-                        Spacer(modifier = Modifier.width(12.dp))
+                        Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "No playlists yet",
                                 color = Color.White,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.SemiBold
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = "Tap to create your first playlist",
                                 color = Color.White.copy(alpha = 0.68f),
-                                fontSize = 11.5.sp
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Icon(
                             imageVector = Icons.Default.AddCircleOutline,
                             contentDescription = null,
                             tint = theme.accentColor,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }
             } else {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     playlists.forEach { pl ->
                         val count = pl.trackIds.count { trackMapById.containsKey(it) }
@@ -556,24 +562,24 @@ fun HomeScreen(
                         }
                         Surface(
                             onClick = { onSelectPlaylist(pl.id) },
-                            shape = RoundedCornerShape(14.dp),
+                            shape = RoundedCornerShape(12.dp),
                             color = Color.Black.copy(alpha = 0.24f),
-                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f)),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .heightIn(min = 56.dp)
+                                .heightIn(min = 48.dp)
                                 .testTag("home_playlist_${pl.id}")
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    .padding(horizontal = 10.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(40.dp)
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .size(32.dp)
+                                        .clip(RoundedCornerShape(8.dp))
                                         .background(theme.accentColor.copy(alpha = 0.18f)),
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -589,16 +595,16 @@ fun HomeScreen(
                                             imageVector = Icons.Default.QueueMusic,
                                             contentDescription = null,
                                             tint = theme.accentColor,
-                                            modifier = Modifier.size(20.dp)
+                                            modifier = Modifier.size(17.dp)
                                         )
                                     }
                                 }
-                                Spacer(modifier = Modifier.width(12.dp))
+                                Spacer(modifier = Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = pl.name,
                                         color = Color.White,
-                                        fontSize = 14.sp,
+                                        fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -606,14 +612,16 @@ fun HomeScreen(
                                     Text(
                                         text = "$count ${if (count == 1) "song" else "songs"}",
                                         color = Color.White.copy(alpha = 0.68f),
-                                        fontSize = 11.5.sp
+                                        fontSize = 10.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 Icon(
                                     imageVector = Icons.Default.ChevronRight,
                                     contentDescription = null,
                                     tint = Color.White.copy(alpha = 0.7f),
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
@@ -622,7 +630,7 @@ fun HomeScreen(
             }
 
             // Bottom clearance for Floating Action Button and bottom mini player button
-            Spacer(modifier = Modifier.height(104.dp))
+            Spacer(modifier = Modifier.height(92.dp))
         }
 
         // Vibrant Green Shuffle All Floating Action Button (Matching the picture)

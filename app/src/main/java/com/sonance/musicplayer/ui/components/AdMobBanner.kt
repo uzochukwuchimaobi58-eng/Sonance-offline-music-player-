@@ -37,7 +37,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.testTag
@@ -605,68 +608,94 @@ fun AdMobBanner(
         }
     }
 
-    // Never construct or show the WebView banner host while offline, failed, or backgrounded before an ad is loaded
-    val canMountHost = isOnline && !adFailed && (isForeground || (PersistentBannerManager.hasCachedAdView() && isAdLoaded))
-    val hideBanner = !canMountHost
+    // Only allow loading while online, foreground, and not failed
+    val canMountHost = isOnline && !adFailed && isForeground
+    // Only occupy layout space and shift the music player ONCE the banner ad is genuinely loaded & ready
+    val showBannerSpace = isOnline && isAdLoaded && !adFailed && isForeground
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .height(if (hideBanner) 0.dp else (bannerHeightDp + 4.dp)),
+            .clipToBounds()
+            .layout { measurable, constraints ->
+                val placeable = measurable.measure(
+                    constraints.copy(minHeight = 0)
+                )
+                val reportedHeight = if (showBannerSpace) placeable.height else 0
+                layout(placeable.width, reportedHeight) {
+                    if (showBannerSpace) {
+                        placeable.placeRelative(0, 0)
+                    } else {
+                        // Place invisibly with zero reported height so AdMob can finish loading without shifting UI
+                        placeable.placeRelative(0, 0)
+                    }
+                }
+            },
         contentAlignment = Alignment.Center
     ) {
         val safeMaxWidth = if (maxWidth > 1.dp) maxWidth else 320.dp
         val clampedBannerWidth = bannerWidthDp.coerceAtMost(safeMaxWidth)
-        if (!hideBanner) {
-            Surface(
+        if (canMountHost) {
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 2.dp)
-                    .height(bannerHeightDp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .border(0.8.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(8.dp))
-                    .testTag("admob_banner_container"),
-                color = if (isAdLoaded) Color(0xFF141416) else Color(0xFF101216).copy(alpha = 0.72f),
-                tonalElevation = 2.dp
-            ) {}
-        }
-
-        if (isTopSlot && isAdsReady && !hideBanner) {
-            AndroidView(
-                modifier = Modifier
-                    .width(clampedBannerWidth)
-                    .height(bannerHeightDp),
-                factory = { ctx ->
-                    FrameLayout(ctx).apply {
-                        post {
-                            if (isAttachedToWindow) {
-                                PersistentBannerManager.attachToHost(
-                                    host = this,
-                                    unitId = effectiveUnitId,
-                                    context = context,
-                                    isAdsReady = isAdsReady,
-                                    isOnline = isOnline
-                                )
-                            }
-                        }
-                    }
-                },
-                update = { host ->
-                    host.post {
-                        if (host.isAttachedToWindow) {
-                            PersistentBannerManager.attachToHost(
-                                host = host,
-                                unitId = effectiveUnitId,
-                                context = context,
-                                isAdsReady = isAdsReady,
-                                isOnline = isOnline
-                            )
-                        }
-                    }
-                },
-                onRelease = { host ->
-                    PersistentBannerManager.detachHost(host)
+                    .height(bannerHeightDp + 4.dp)
+                    .graphicsLayer { alpha = if (showBannerSpace) 1f else 0f },
+                contentAlignment = Alignment.Center
+            ) {
+                if (showBannerSpace) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                            .height(bannerHeightDp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .border(0.8.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(8.dp))
+                            .testTag("admob_banner_container"),
+                        color = Color(0xFF141416),
+                        tonalElevation = 2.dp
+                    ) {}
                 }
-            )
+
+                if (isTopSlot && isAdsReady) {
+                    AndroidView(
+                        modifier = Modifier
+                            .width(clampedBannerWidth)
+                            .height(bannerHeightDp),
+                        factory = { ctx ->
+                            FrameLayout(ctx).apply {
+                                post {
+                                    if (isAttachedToWindow) {
+                                        PersistentBannerManager.attachToHost(
+                                            host = this,
+                                            unitId = effectiveUnitId,
+                                            context = context,
+                                            isAdsReady = isAdsReady,
+                                            isOnline = isOnline
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                        update = { host ->
+                            host.post {
+                                if (host.isAttachedToWindow) {
+                                    PersistentBannerManager.attachToHost(
+                                        host = host,
+                                        unitId = effectiveUnitId,
+                                        context = context,
+                                        isAdsReady = isAdsReady,
+                                        isOnline = isOnline
+                                    )
+                                }
+                            }
+                        },
+                        onRelease = { host ->
+                            PersistentBannerManager.detachHost(host)
+                        }
+                    )
+                }
+            }
         }
     }
 }
