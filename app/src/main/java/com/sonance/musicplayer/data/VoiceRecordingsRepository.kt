@@ -1,7 +1,10 @@
 package com.sonance.musicplayer.data
 
+import android.app.RecoverableSecurityException
 import android.content.ContentUris
 import android.content.Context
+import android.content.IntentSender
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -9,9 +12,11 @@ import android.util.Log
 import com.sonance.musicplayer.model.Track
 import com.sonance.musicplayer.util.MusicFilter
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import kotlin.coroutines.resume
 
 data class VoiceRecordingItem(
     val id: String,
@@ -256,22 +261,229 @@ object VoiceRecordingsRepository {
         results.values.sortedByDescending { it.dateModifiedMs }
     }
 
-    fun deleteRecording(context: Context, item: VoiceRecordingItem): Boolean {
-        return try {
-            var deleted = false
-            if (item.uri.startsWith("content://")) {
-                deleted = context.contentResolver.delete(Uri.parse(item.uri), null, null) > 0
+    sealed class DeleteRecordingsResult {
+        data class Deleted(val deletedIds: Set<String>) : DeleteRecordingsResult()
+        data class NeedsConfirmation(
+            val intentSender: IntentSender,
+            val requestedIds: Set<String>,
+            val alreadyDeletedIds: Set<String> = emptySet(),
+            val isSystemAutoDelete: Boolean = false
+        ) : DeleteRecordingsResult()
+        data class Failed(
+            val alreadyDeletedIds: Set<String> = emptySet(),
+            val message: String = "Unable to delete this recording"
+        ) : DeleteRecordingsResult()
+    }
+
+    suspend fun deleteRecordings(
+        context: Context,
+        items: List<VoiceRecordingItem>
+    ): DeleteRecordingsResult = withContext(Dispatchers.IO) {
+        if (items.isEmpty()) return@withContext DeleteRecordingsResult.Deleted(emptySet())
+
+        val cr = context.contentResolver
+        val deletedIds = linkedSetOf<String>()
+        val needsConsentUris = linkedMapOf<String, Uri>()
+
+        for (item in items) {
+            try {
+                // Fast path: direct File delete for accessible / legacy files
+                if (item.uri.startsWith("file://") && item.path.isNotBlank()) {
+                    val file = File(item.path)
+                    if (!file.exists()) {
+                        deletedIds.add(item.id)
+                        continue
+                    }
+                    if (file.delete() || !file.exists()) {
+                        removeMediaStoreEntryByPath(context, item.path)
+                        deletedIds.add(item.id)
+                        continue
+                    }
+                }
+
+                // Resolve a MediaStore content:// URI (supports WhatsApp .opus and other-app audio)
+                val contentUri = resolveContentUri(context, item)
+                if (contentUri == null) {
+                    if (item.path.isNotBlank()) {
+                        val file = File(item.path)
+                        if (!file.exists() || file.delete()) {
+                            deletedIds.add(item.id)
+                            continue
+                        }
+                    }
+                    continue
+                }
+
+                // On API 30+, batch-request user permission via MediaStore.createDeleteRequest for
+                // files we don't own directly; try deleting app-owned / already-permitted files first.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    try {
+                        val rows = cr.delete(contentUri, null, null)
+                        if (rows > 0) {
+                            deletedIds.add(item.id)
+                        } else if (item.path.isNotBlank() && !File(item.path).exists()) {
+                            deletedIds.add(item.id)
+                        } else {
+                            needsConsentUris[item.id] = contentUri
+                        }
+                    } catch (_: SecurityException) {
+                        needsConsentUris[item.id] = contentUri
+                    }
+                } else if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
+                    try {
+                        val rows = cr.delete(contentUri, null, null)
+                        if (rows > 0) {
+                            deletedIds.add(item.id)
+                        } else if (item.path.isNotBlank()) {
+                            val file = File(item.path)
+                            if (!file.exists() || file.delete()) {
+                                deletedIds.add(item.id)
+                            }
+                        }
+                    } catch (sec: RecoverableSecurityException) {
+                        // Android 10 prompts per file; launch consent now and continue queue on OK
+                        return@withContext DeleteRecordingsResult.NeedsConfirmation(
+                            intentSender = sec.userAction.actionIntent.intentSender,
+                            requestedIds = setOf(item.id),
+                            alreadyDeletedIds = deletedIds,
+                            isSystemAutoDelete = false
+                        )
+                    } catch (e: Throwable) {
+                        Log.w("VoiceRecordingsRepo", "API 29 delete failed for ${item.path}: ${e.message}")
+                    }
+                } else {
+                    // API 26–28
+                    val rows = try {
+                        cr.delete(contentUri, null, null)
+                    } catch (_: Throwable) {
+                        0
+                    }
+                    val fileDeleted = if (rows <= 0 && item.path.isNotBlank()) {
+                        val f = File(item.path)
+                        !f.exists() || f.delete()
+                    } else {
+                        false
+                    }
+                    if (rows > 0 || fileDeleted) {
+                        deletedIds.add(item.id)
+                    }
+                }
+            } catch (e: Throwable) {
+                Log.w("VoiceRecordingsRepo", "Delete recording error for ${item.id}: ${e.message}")
             }
-            if (!deleted && item.path.isNotBlank()) {
-                val file = File(item.path)
-                if (file.exists()) {
-                    deleted = file.delete()
+        }
+
+        if (needsConsentUris.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return@withContext try {
+                val pendingIntent = MediaStore.createDeleteRequest(cr, needsConsentUris.values.toList())
+                DeleteRecordingsResult.NeedsConfirmation(
+                    intentSender = pendingIntent.intentSender,
+                    requestedIds = needsConsentUris.keys.toSet(),
+                    alreadyDeletedIds = deletedIds,
+                    isSystemAutoDelete = true
+                )
+            } catch (e: Throwable) {
+                Log.w("VoiceRecordingsRepo", "createDeleteRequest failed: ${e.message}")
+                if (deletedIds.isNotEmpty()) {
+                    DeleteRecordingsResult.Deleted(deletedIds)
+                } else {
+                    DeleteRecordingsResult.Failed(message = "Unable to delete this recording")
                 }
             }
-            deleted
+        }
+
+        if (deletedIds.isNotEmpty()) {
+            DeleteRecordingsResult.Deleted(deletedIds)
+        } else {
+            DeleteRecordingsResult.Failed(message = "Unable to delete this recording")
+        }
+    }
+
+    suspend fun deleteSingleDirectAfterConsent(
+        context: Context,
+        item: VoiceRecordingItem
+    ): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val contentUri = resolveContentUri(context, item) ?: return@withContext false
+            val rows = context.contentResolver.delete(contentUri, null, null)
+            if (rows > 0) return@withContext true
+            if (item.path.isNotBlank()) {
+                val file = File(item.path)
+                return@withContext !file.exists() || file.delete()
+            }
+            false
         } catch (e: Throwable) {
-            Log.w("VoiceRecordingsRepo", "Delete recording error: ${e.message}")
+            Log.w("VoiceRecordingsRepo", "Post-consent delete failed: ${e.message}")
             false
         }
     }
+
+    private suspend fun resolveContentUri(context: Context, item: VoiceRecordingItem): Uri? {
+        if (item.uri.startsWith("content://")) {
+            return Uri.parse(item.uri)
+        }
+        if (item.path.isBlank()) return null
+
+        // Look up existing MediaStore entry in Audio table, then Files table (for .opus / WA voice notes)
+        queryMediaStoreUriByPath(context, MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, item.path)?.let {
+            return it
+        }
+        queryMediaStoreUriByPath(context, MediaStore.Files.getContentUri("external"), item.path)?.let {
+            return it
+        }
+
+        // Index the file via MediaScanner so Android 11+ can issue a Scoped Storage delete request
+        val file = File(item.path)
+        if (!file.exists()) return null
+        return scanFileForUri(context, file.absolutePath)
+    }
+
+    private fun queryMediaStoreUriByPath(context: Context, tableUri: Uri, path: String): Uri? {
+        return try {
+            context.contentResolver.query(
+                tableUri,
+                arrayOf(MediaStore.MediaColumns._ID),
+                "${MediaStore.MediaColumns.DATA} = ?",
+                arrayOf(path),
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val id = cursor.getLong(0)
+                    ContentUris.withAppendedId(tableUri, id)
+                } else {
+                    null
+                }
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun removeMediaStoreEntryByPath(context: Context, path: String) {
+        try {
+            context.contentResolver.delete(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                "${MediaStore.MediaColumns.DATA} = ?",
+                arrayOf(path)
+            )
+        } catch (_: Throwable) {
+        }
+    }
+
+    private suspend fun scanFileForUri(context: Context, path: String): Uri? =
+        suspendCancellableCoroutine { cont ->
+            try {
+                MediaScannerConnection.scanFile(
+                    context.applicationContext,
+                    arrayOf(path),
+                    null
+                ) { _, scannedUri ->
+                    if (cont.isActive) {
+                        cont.resume(scannedUri)
+                    }
+                }
+            } catch (_: Throwable) {
+                if (cont.isActive) cont.resume(null)
+            }
+        }
 }

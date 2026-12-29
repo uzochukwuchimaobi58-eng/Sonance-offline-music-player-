@@ -23,7 +23,8 @@ class KaralyrProvider {
 
     suspend fun fetchLyrics(
         title: String,
-        artist: String
+        artist: String,
+        durationSec: Long? = null
     ): LyricsProviderResult? = withContext(Dispatchers.IO) {
         try {
             val q = LyricsQueryCleaner.cleanQuery(title, artist)
@@ -31,22 +32,25 @@ class KaralyrProvider {
             val primaryArtist = q.usablePrimaryArtist
             if (coreTitle.isBlank()) return@withContext null
 
-            // 1. Try Lyrist public JSON lyrics API (fast, clean REST fallback)
+            // 1. Try Karalyr direct get endpoint (LRCLIB-compatible, supports synced word/line timings)
+            if (primaryArtist.isNotBlank()) {
+                if (durationSec != null && durationSec > 0) {
+                    fetchAndParse("${BASE_URL}api/get?track_name=${enc(coreTitle)}&artist_name=${enc(primaryArtist)}&duration=$durationSec")
+                        ?.let { return@withContext it }
+                }
+                fetchAndParse("${BASE_URL}api/get?track_name=${enc(coreTitle)}&artist_name=${enc(primaryArtist)}")
+                    ?.let { return@withContext it }
+            }
+
+            // 2. Try Karalyr search endpoint
+            val query = if (primaryArtist.isNotBlank()) "$primaryArtist $coreTitle" else coreTitle
+            fetchAndParseSearch("${BASE_URL}api/search?q=${enc(query)}")?.let { return@withContext it }
+
+            // 3. Fallback to Lyrist public JSON lyrics API
             if (primaryArtist.isNotBlank()) {
                 fetchLyrist("${LYRIST_BASE_URL}${encPath(coreTitle)}/${encPath(primaryArtist)}")?.let { return@withContext it }
             }
             fetchLyrist("${LYRIST_BASE_URL}${encPath(coreTitle)}")?.let { return@withContext it }
-
-            // 2. Try Karalyr direct get endpoint
-            if (primaryArtist.isNotBlank()) {
-                val getUrl = "${BASE_URL}api/get?track_name=${enc(coreTitle)}&artist_name=${enc(primaryArtist)}"
-                fetchAndParse(getUrl)?.let { return@withContext it }
-            }
-
-            // 3. Try Karalyr search endpoint
-            val query = if (primaryArtist.isNotBlank()) "$primaryArtist $coreTitle" else coreTitle
-            val searchUrl = "${BASE_URL}api/search?q=${enc(query)}"
-            fetchAndParseSearch(searchUrl)?.let { return@withContext it }
 
             null
         } catch (ce: CancellationException) {

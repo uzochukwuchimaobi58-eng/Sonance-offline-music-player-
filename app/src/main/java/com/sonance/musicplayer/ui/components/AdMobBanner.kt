@@ -64,7 +64,7 @@ private const val TAG = "AdMobBanner"
 const val PRODUCTION_BANNER_UNIT_ID = "ca-app-pub-6322953088287505/5517813262"
 const val TEST_BANNER_UNIT_ID = "ca-app-pub-3940256099942544/6300978111"
 private const val RELOAD_COOLDOWN_MS = 60_000L
-private const val NETWORK_SETTLE_DELAY_MS = 1_500L
+private const val NETWORK_SETTLE_DELAY_MS = 2_500L
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this

@@ -114,6 +114,9 @@ class MusicRepository(private val context: Context) {
     private val deletedPrefs: SharedPreferences by lazy {
         appContext.getSharedPreferences("sonance_deleted_tracks", Context.MODE_PRIVATE)
     }
+    private val playbackPrefs: SharedPreferences by lazy {
+        appContext.getSharedPreferences("sonance_playback_state", Context.MODE_PRIVATE)
+    }
 
     fun getNormTrackKey(title: String, artist: String): String {
         val t = title.trim().lowercase()
@@ -1517,31 +1520,66 @@ class MusicRepository(private val context: Context) {
 
     fun saveLastPlaybackState(trackId: String, positionMs: Long, queueIds: List<String>, queueIndex: Int) {
         try {
-            prefs.edit()
+            // Keep stored queue snapshot compact so SharedPreferences stays fast on slow devices.
+            val cappedIds = if (queueIds.size > 400) {
+                val start = (queueIndex - 100).coerceAtLeast(0)
+                val end = (start + 400).coerceAtMost(queueIds.size)
+                queueIds.subList(start, end)
+            } else {
+                queueIds
+            }
+            playbackPrefs.edit()
                 .putString("last_played_track_id", trackId)
                 .putLong("last_played_position_ms", positionMs)
-                .putString("last_queue_ids", queueIds.joinToString(","))
+                .putString("last_queue_ids", cappedIds.joinToString(","))
+                .putInt("last_queue_index", if (queueIds.size > 400) (queueIndex - (queueIndex - 100).coerceAtLeast(0)).coerceAtLeast(0) else queueIndex)
+                .apply()
+        } catch (_: Exception) {}
+    }
+
+    fun saveLastPlaybackPositionOnly(trackId: String, positionMs: Long, queueIndex: Int) {
+        try {
+            playbackPrefs.edit()
+                .putString("last_played_track_id", trackId)
+                .putLong("last_played_position_ms", positionMs)
                 .putInt("last_queue_index", queueIndex)
                 .apply()
         } catch (_: Exception) {}
     }
 
-    fun getLastPlaybackTrackId(): String? = prefs.getString("last_played_track_id", null)
-    fun getLastPlaybackPositionMs(): Long = prefs.getLong("last_played_position_ms", 0L)
+    fun getLastPlaybackTrackId(): String? =
+        playbackPrefs.getString("last_played_track_id", null)
+            ?: prefs.getString("last_played_track_id", null)
+
+    fun getLastPlaybackPositionMs(): Long =
+        if (playbackPrefs.contains("last_played_position_ms")) {
+            playbackPrefs.getLong("last_played_position_ms", 0L)
+        } else {
+            prefs.getLong("last_played_position_ms", 0L)
+        }
+
     fun getLastQueueIds(): List<String> {
-        val str = prefs.getString("last_queue_ids", null) ?: return emptyList()
+        val str = playbackPrefs.getString("last_queue_ids", null)
+            ?: prefs.getString("last_queue_ids", null)
+            ?: return emptyList()
         return str.split(",").filter { it.isNotBlank() }
     }
-    fun getLastQueueIndex(): Int = prefs.getInt("last_queue_index", 0)
+
+    fun getLastQueueIndex(): Int =
+        if (playbackPrefs.contains("last_queue_index")) {
+            playbackPrefs.getInt("last_queue_index", 0)
+        } else {
+            prefs.getInt("last_queue_index", 0)
+        }
 
     fun updateLyrics(trackId: String, lyrics: String) {
-        var latestList: List<Track> = emptyList()
+        // Lyrics are already persisted individually under filesDir/lyrics by LyricsRepository;
+        // updating only in-memory _tracks prevents multi-MB SharedPreferences rewrites when data turns on.
         _tracks.update { current ->
             current.map {
                 if (it.id == trackId) it.copy(lyrics = lyrics) else it
-            }.distinctBy { it.id }.also { latestList = it }
+            }.distinctBy { it.id }
         }
-        persistTracks(latestList)
     }
 
     fun addTrack(track: Track) {

@@ -83,6 +83,8 @@ class PlaybackNotificationManager(private val context: Context) {
                 .setContentText("Music Player")
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
+                .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .build()
         }
@@ -381,6 +383,8 @@ class PlaybackNotificationManager(private val context: Context) {
             .setDeleteIntent(closePendingIntent)
             .setOngoing(isPlaying)
             .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .apply {
                 if (safeArt != null && !safeArt.isRecycled) {

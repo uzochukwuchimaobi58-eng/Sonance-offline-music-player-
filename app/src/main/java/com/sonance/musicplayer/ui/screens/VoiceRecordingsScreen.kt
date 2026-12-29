@@ -1,12 +1,25 @@
 package com.sonance.musicplayer.ui.screens
 
+import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -18,14 +31,17 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Chat
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.VoiceChat
 import androidx.compose.material3.*
@@ -34,7 +50,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -61,6 +80,13 @@ private enum class RecordingFilterTab(val label: String, val category: MusicFilt
     OTHER("Other", MusicFilter.VoiceRecordCategory.OTHER)
 }
 
+private data class PendingConsentDelete(
+    val requestedIds: Set<String>,
+    val remainingQueue: List<VoiceRecordingItem>,
+    val isSystemAutoDelete: Boolean
+)
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun VoiceRecordingsScreen(
     theme: ThemeConfig,
@@ -69,23 +95,156 @@ fun VoiceRecordingsScreen(
     hasAudioPermission: Boolean,
     onRequestAudioPermission: () -> Unit,
     onPlayRecording: (Track, List<Track>) -> Unit,
+    onDeletedRecordingIds: (Set<String>) -> Unit = {},
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
+
     var recordings by remember { mutableStateOf<List<VoiceRecordingItem>>(emptyList()) }
     var isLoading by remember { mutableStateOf(true) }
+    var isDeleting by remember { mutableStateOf(false) }
     var selectedFilter by remember { mutableStateOf(RecordingFilterTab.ALL) }
     var isSearchOpen by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
-    var pendingDelete by remember { mutableStateOf<VoiceRecordingItem?>(null) }
+
+    // Long-press multi-selection state
+    var selectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val isSelectionMode = selectedIds.isNotEmpty()
+
+    // In-app delete confirmation (used on API < 30; API 30+ uses native system delete dialog directly)
+    var confirmDeleteItems by remember { mutableStateOf<List<VoiceRecordingItem>?>(null) }
+
+    // Pending Scoped Storage consent flow (API 29 / API 30+)
+    var pendingConsent by remember { mutableStateOf<PendingConsentDelete?>(null) }
+
+    fun applyDeletedIds(ids: Set<String>, showToast: Boolean = true) {
+        if (ids.isEmpty()) return
+        recordings = recordings.filterNot { it.id in ids }
+        selectedIds = selectedIds - ids
+        onDeletedRecordingIds(ids)
+        if (showToast) {
+            val count = ids.size
+            val msg = if (count == 1) "Recording deleted" else "Deleted $count recordings"
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    lateinit var runDeleteFlow: (List<VoiceRecordingItem>) -> Unit
+
+    val deleteConsentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        val pending = pendingConsent
+        pendingConsent = null
+        if (pending == null) {
+            isDeleting = false
+            return@rememberLauncherForActivityResult
+        }
+
+        if (result.resultCode == Activity.RESULT_OK) {
+            if (pending.isSystemAutoDelete) {
+                // API 30+ MediaStore.createDeleteRequest already deleted the files natively
+                applyDeletedIds(pending.requestedIds, showToast = true)
+                isDeleting = false
+            } else {
+                // API 29 RecoverableSecurityException grants temporary permission; perform delete now
+                scope.launch {
+                    val itemMap = recordings.associateBy { it.id }
+                    val deletedNow = linkedSetOf<String>()
+                    for (id in pending.requestedIds) {
+                        val item = itemMap[id] ?: continue
+                        if (VoiceRecordingsRepository.deleteSingleDirectAfterConsent(context, item)) {
+                            deletedNow.add(id)
+                        }
+                    }
+                    if (deletedNow.isNotEmpty()) {
+                        applyDeletedIds(deletedNow, showToast = pending.remainingQueue.isEmpty())
+                    }
+                    if (pending.remainingQueue.isNotEmpty()) {
+                        runDeleteFlow(pending.remainingQueue)
+                    } else {
+                        isDeleting = false
+                        if (deletedNow.isEmpty()) {
+                            Toast.makeText(context, "Unable to delete this recording", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
+        } else {
+            isDeleting = false
+            Toast.makeText(context, "Delete cancelled", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    runDeleteFlow = { itemsToDelete ->
+        if (itemsToDelete.isEmpty()) {
+            isDeleting = false
+        } else {
+            isDeleting = true
+            scope.launch {
+                when (val outcome = VoiceRecordingsRepository.deleteRecordings(context, itemsToDelete)) {
+                    is VoiceRecordingsRepository.DeleteRecordingsResult.Deleted -> {
+                        applyDeletedIds(outcome.deletedIds, showToast = true)
+                        isDeleting = false
+                    }
+                    is VoiceRecordingsRepository.DeleteRecordingsResult.NeedsConfirmation -> {
+                        if (outcome.alreadyDeletedIds.isNotEmpty()) {
+                            applyDeletedIds(outcome.alreadyDeletedIds, showToast = false)
+                        }
+                        val handled = outcome.alreadyDeletedIds + outcome.requestedIds
+                        val remaining = if (outcome.isSystemAutoDelete) {
+                            emptyList()
+                        } else {
+                            itemsToDelete.filterNot { it.id in handled }
+                        }
+                        pendingConsent = PendingConsentDelete(
+                            requestedIds = outcome.requestedIds,
+                            remainingQueue = remaining,
+                            isSystemAutoDelete = outcome.isSystemAutoDelete
+                        )
+                        try {
+                            deleteConsentLauncher.launch(
+                                IntentSenderRequest.Builder(outcome.intentSender).build()
+                            )
+                        } catch (_: Throwable) {
+                            pendingConsent = null
+                            isDeleting = false
+                            Toast.makeText(context, "Unable to open delete confirmation", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    is VoiceRecordingsRepository.DeleteRecordingsResult.Failed -> {
+                        if (outcome.alreadyDeletedIds.isNotEmpty()) {
+                            applyDeletedIds(outcome.alreadyDeletedIds, showToast = true)
+                        } else {
+                            Toast.makeText(context, outcome.message, Toast.LENGTH_SHORT).show()
+                        }
+                        isDeleting = false
+                    }
+                }
+            }
+        }
+    }
+
+    fun requestDelete(itemsToDelete: List<VoiceRecordingItem>) {
+        if (itemsToDelete.isEmpty() || isDeleting) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // Android 11+ shows the native system confirmation sheet directly — avoid double prompt
+            runDeleteFlow(itemsToDelete)
+        } else {
+            confirmDeleteItems = itemsToDelete
+        }
+    }
 
     BackHandler {
-        if (isSearchOpen) {
-            isSearchOpen = false
-            searchQuery = ""
-        } else {
-            onBack()
+        when {
+            isSelectionMode -> selectedIds = emptySet()
+            isSearchOpen -> {
+                isSearchOpen = false
+                searchQuery = ""
+            }
+            else -> onBack()
         }
     }
 
@@ -93,11 +252,15 @@ fun VoiceRecordingsScreen(
         if (!hasAudioPermission) {
             isLoading = false
             recordings = emptyList()
+            selectedIds = emptySet()
             return
         }
         isLoading = true
         scope.launch {
-            recordings = VoiceRecordingsRepository.scanRecordings(context)
+            val scanned = VoiceRecordingsRepository.scanRecordings(context)
+            recordings = scanned
+            val validIds = scanned.mapTo(HashSet()) { it.id }
+            selectedIds = selectedIds.intersect(validIds)
             isLoading = false
         }
     }
@@ -128,6 +291,11 @@ fun VoiceRecordingsScreen(
         }
     }
 
+    val allVisibleSelected = filtered.isNotEmpty() && filtered.all { it.id in selectedIds }
+    val selectedItems = remember(recordings, selectedIds) {
+        recordings.filter { it.id in selectedIds }
+    }
+
     val dateFormatter = remember { SimpleDateFormat("MMM d, yyyy • h:mm a", Locale.getDefault()) }
 
     Box(
@@ -139,74 +307,29 @@ fun VoiceRecordingsScreen(
             .testTag("voice_recordings_screen")
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(theme.headerBg)
-                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = {
-                        if (isSearchOpen) {
-                            isSearchOpen = false
-                            searchQuery = ""
-                        } else {
-                            onBack()
-                        }
-                    },
-                    modifier = Modifier.testTag("btn_recordings_back")
+            // Top bar (switches to multi-select header when user long-presses a recording)
+            if (isSelectionMode) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(theme.headerBg)
+                        .padding(horizontal = 6.dp, vertical = 6.dp)
+                        .testTag("recordings_selection_topbar"),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        tint = theme.textPrimary
-                    )
-                }
-
-                if (isSearchOpen) {
-                    OutlinedTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        placeholder = { Text("Search recordings", color = theme.textSecondary, fontSize = 14.sp) },
-                        singleLine = true,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("input_search_recordings"),
-                        trailingIcon = {
-                            if (searchQuery.isNotEmpty()) {
-                                IconButton(onClick = { searchQuery = "" }) {
-                                    Icon(Icons.Default.Close, contentDescription = "Clear", tint = theme.textSecondary)
-                                }
-                            }
-                        },
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedTextColor = theme.textPrimary,
-                            unfocusedTextColor = theme.textPrimary,
-                            focusedBorderColor = theme.accentColor,
-                            unfocusedBorderColor = theme.headerBorder
-                        )
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(Color(0xFFEF4444).copy(alpha = 0.2f)),
-                        contentAlignment = Alignment.Center
+                    IconButton(
+                        onClick = { selectedIds = emptySet() },
+                        modifier = Modifier.testTag("btn_recordings_exit_select")
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Mic,
-                            contentDescription = null,
-                            tint = Color(0xFFF87171),
-                            modifier = Modifier.size(19.dp)
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Exit selection",
+                            tint = theme.textPrimary
                         )
                     }
-                    Spacer(modifier = Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Voice Record",
+                            text = "${selectedIds.size} selected",
                             color = theme.textPrimary,
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
@@ -214,22 +337,141 @@ fun VoiceRecordingsScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${recordings.size} ${if (recordings.size == 1) "recording" else "recordings"} only",
+                            text = "of ${filtered.size} shown",
                             color = theme.textSecondary,
                             fontSize = 11.5.sp
                         )
                     }
-                    IconButton(
-                        onClick = { isSearchOpen = true },
-                        modifier = Modifier.testTag("btn_recordings_search")
+                    Surface(
+                        onClick = {
+                            selectedIds = if (allVisibleSelected) {
+                                selectedIds - filtered.mapTo(HashSet()) { it.id }
+                            } else {
+                                selectedIds + filtered.mapTo(HashSet()) { it.id }
+                            }
+                        },
+                        shape = RoundedCornerShape(18.dp),
+                        color = theme.accentColor.copy(alpha = 0.2f),
+                        border = BorderStroke(1.dp, theme.accentColor.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .padding(end = 6.dp)
+                            .heightIn(min = 48.dp)
+                            .testTag("btn_recordings_mark_all")
                     ) {
-                        Icon(Icons.Default.Search, contentDescription = "Search recordings", tint = theme.textPrimary)
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (allVisibleSelected) Icons.Default.DoneAll else Icons.Default.SelectAll,
+                                contentDescription = if (allVisibleSelected) "Unmark all" else "Mark all",
+                                tint = theme.accentColor,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (allVisibleSelected) "Unmark" else "Mark All",
+                                color = theme.textPrimary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(theme.headerBg)
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     IconButton(
-                        onClick = { loadRecordings() },
-                        modifier = Modifier.testTag("btn_recordings_refresh")
+                        onClick = {
+                            if (isSearchOpen) {
+                                isSearchOpen = false
+                                searchQuery = ""
+                            } else {
+                                onBack()
+                            }
+                        },
+                        modifier = Modifier.testTag("btn_recordings_back")
                     ) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Rescan recordings", tint = theme.textPrimary)
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = theme.textPrimary
+                        )
+                    }
+
+                    if (isSearchOpen) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("Search recordings", color = theme.textSecondary, fontSize = 14.sp) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("input_search_recordings"),
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(onClick = { searchQuery = "" }) {
+                                        Icon(Icons.Default.Close, contentDescription = "Clear", tint = theme.textSecondary)
+                                    }
+                                }
+                            },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = theme.textPrimary,
+                                unfocusedTextColor = theme.textPrimary,
+                                focusedBorderColor = theme.accentColor,
+                                unfocusedBorderColor = theme.headerBorder
+                            )
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFEF4444).copy(alpha = 0.2f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Mic,
+                                contentDescription = null,
+                                tint = Color(0xFFF87171),
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Voice Record",
+                                color = theme.textPrimary,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${recordings.size} ${if (recordings.size == 1) "recording" else "recordings"} only • Hold to select",
+                                color = theme.textSecondary,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(
+                            onClick = { isSearchOpen = true },
+                            modifier = Modifier.testTag("btn_recordings_search")
+                        ) {
+                            Icon(Icons.Default.Search, contentDescription = "Search recordings", tint = theme.textPrimary)
+                        }
+                        IconButton(
+                            onClick = { loadRecordings() },
+                            modifier = Modifier.testTag("btn_recordings_refresh")
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Rescan recordings", tint = theme.textPrimary)
+                        }
                     }
                 }
             }
@@ -321,7 +563,7 @@ fun VoiceRecordingsScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .padding(horizontal = 12.dp),
-                            contentPadding = PaddingValues(bottom = 24.dp),
+                            contentPadding = PaddingValues(bottom = if (isSelectionMode) 96.dp else 24.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(
@@ -330,6 +572,7 @@ fun VoiceRecordingsScreen(
                                 contentType = { "recording_row" }
                             ) { item ->
                                 val isCurrent = item.id == currentTrackId
+                                val isMarked = item.id in selectedIds
                                 val accent = categoryAccentColor(item.category, theme.accentColor)
                                 val icon = when (item.category) {
                                     MusicFilter.VoiceRecordCategory.WHATSAPP -> Icons.Default.Chat
@@ -337,39 +580,83 @@ fun VoiceRecordingsScreen(
                                     MusicFilter.VoiceRecordCategory.VOICE -> Icons.Default.Mic
                                     MusicFilter.VoiceRecordCategory.OTHER -> Icons.Default.VoiceChat
                                 }
+                                val borderColor = when {
+                                    isMarked -> theme.accentColor
+                                    isCurrent -> accent.copy(alpha = 0.7f)
+                                    else -> Color.White.copy(alpha = 0.08f)
+                                }
+                                val bgColor = when {
+                                    isMarked -> theme.accentColor.copy(alpha = 0.22f)
+                                    isCurrent -> accent.copy(alpha = 0.16f)
+                                    else -> theme.headerBg.copy(alpha = 0.72f)
+                                }
                                 Surface(
-                                    onClick = {
-                                        onPlayRecording(item.toTrack(), tracksList)
-                                    },
                                     shape = RoundedCornerShape(12.dp),
-                                    color = if (isCurrent) accent.copy(alpha = 0.16f) else theme.headerBg.copy(alpha = 0.72f),
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (isCurrent) accent.copy(alpha = 0.7f) else Color.White.copy(alpha = 0.08f)
-                                    ),
+                                    color = bgColor,
+                                    border = BorderStroke(if (isMarked) 1.5.dp else 1.dp, borderColor),
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .combinedClickable(
+                                            onClick = {
+                                                if (isSelectionMode) {
+                                                    selectedIds = if (isMarked) selectedIds - item.id else selectedIds + item.id
+                                                } else {
+                                                    onPlayRecording(item.toTrack(), tracksList)
+                                                }
+                                            },
+                                            onLongClick = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                selectedIds = if (isMarked) selectedIds - item.id else selectedIds + item.id
+                                            }
+                                        )
                                         .testTag("recording_item_${item.id}")
                                 ) {
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+                                            .padding(start = 12.dp, end = if (isSelectionMode) 12.dp else 4.dp, top = 10.dp, bottom = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(42.dp)
-                                                .clip(CircleShape)
-                                                .background(accent.copy(alpha = 0.2f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = if (isCurrent && isPlaying) Icons.Default.Equalizer else icon,
-                                                contentDescription = item.category.label,
-                                                tint = accent,
-                                                modifier = Modifier.size(21.dp)
-                                            )
+                                        if (isSelectionMode) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(42.dp)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        if (isMarked) theme.accentColor else Color.White.copy(alpha = 0.08f)
+                                                    )
+                                                    .border(
+                                                        1.5.dp,
+                                                        if (isMarked) theme.accentColor else Color.White.copy(alpha = 0.45f),
+                                                        CircleShape
+                                                    ),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                if (isMarked) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Check,
+                                                        contentDescription = "Selected",
+                                                        tint = Color.Black,
+                                                        modifier = Modifier.size(22.dp)
+                                                    )
+                                                }
+                                            }
+                                        } else {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(42.dp)
+                                                    .clip(CircleShape)
+                                                    .background(accent.copy(alpha = 0.2f)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isCurrent && isPlaying) Icons.Default.Equalizer else icon,
+                                                    contentDescription = item.category.label,
+                                                    tint = accent,
+                                                    modifier = Modifier.size(21.dp)
+                                                )
+                                            }
                                         }
 
                                         Spacer(modifier = Modifier.width(12.dp))
@@ -419,79 +706,236 @@ fun VoiceRecordingsScreen(
                                             )
                                         }
 
-                                        IconButton(
-                                            onClick = { shareRecording(context, item) }
-                                        ) {
+                                        if (!isSelectionMode) {
+                                            IconButton(
+                                                onClick = { shareRecordings(context, listOf(item)) }
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Share,
+                                                    contentDescription = "Share recording",
+                                                    tint = theme.textSecondary,
+                                                    modifier = Modifier.size(19.dp)
+                                                )
+                                            }
+
+                                            IconButton(
+                                                onClick = { requestDelete(listOf(item)) },
+                                                enabled = !isDeleting
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.DeleteOutline,
+                                                    contentDescription = "Delete recording",
+                                                    tint = Color(0xFFF87171),
+                                                    modifier = Modifier.size(19.dp)
+                                                )
+                                            }
+
                                             Icon(
-                                                imageVector = Icons.Default.Share,
-                                                contentDescription = "Share recording",
-                                                tint = theme.textSecondary,
-                                                modifier = Modifier.size(19.dp)
+                                                imageVector = if (isCurrent && isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                                contentDescription = null,
+                                                tint = if (isCurrent) accent else theme.textSecondary,
+                                                modifier = Modifier
+                                                    .padding(end = 6.dp)
+                                                    .size(20.dp)
                                             )
                                         }
-
-                                        IconButton(
-                                            onClick = { pendingDelete = item }
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.DeleteOutline,
-                                                contentDescription = "Delete recording",
-                                                tint = Color(0xFFF87171),
-                                                modifier = Modifier.size(19.dp)
-                                            )
-                                        }
-
-                                        Icon(
-                                            imageVector = if (isCurrent && isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                            contentDescription = null,
-                                            tint = if (isCurrent) accent else theme.textSecondary,
-                                            modifier = Modifier
-                                                .padding(end = 6.dp)
-                                                .size(20.dp)
-                                        )
                                     }
                                 }
                             }
                         }
                     }
                 }
+
+                // Bottom Multi-Select Action Bar
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = isSelectionMode,
+                    enter = slideInVertically { it } + fadeIn(),
+                    exit = slideOutVertically { it } + fadeOut(),
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                ) {
+                    Surface(
+                        color = theme.sidebarBg,
+                        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f)),
+                        shadowElevation = 10.dp,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("recordings_selection_action_bar")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceEvenly,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            SelectionActionButton(
+                                icon = Icons.Default.PlayArrow,
+                                label = "Play",
+                                tint = theme.accentColor,
+                                textColor = theme.textPrimary,
+                                tag = "btn_selected_play",
+                                onClick = {
+                                    val tracks = selectedItems.map { it.toTrack() }
+                                    if (tracks.isNotEmpty()) {
+                                        onPlayRecording(tracks.first(), tracks)
+                                        selectedIds = emptySet()
+                                    }
+                                }
+                            )
+                            SelectionActionButton(
+                                icon = Icons.Default.Share,
+                                label = "Share",
+                                tint = Color(0xFF38BDF8),
+                                textColor = theme.textPrimary,
+                                tag = "btn_selected_share",
+                                onClick = {
+                                    if (selectedItems.isNotEmpty()) {
+                                        shareRecordings(context, selectedItems)
+                                    }
+                                }
+                            )
+                            SelectionActionButton(
+                                icon = if (allVisibleSelected) Icons.Default.DoneAll else Icons.Default.SelectAll,
+                                label = if (allVisibleSelected) "Clear" else "Mark All",
+                                tint = Color(0xFFC084FC),
+                                textColor = theme.textPrimary,
+                                tag = "btn_selected_mark_all_bottom",
+                                onClick = {
+                                    selectedIds = if (allVisibleSelected) {
+                                        selectedIds - filtered.mapTo(HashSet()) { it.id }
+                                    } else {
+                                        selectedIds + filtered.mapTo(HashSet()) { it.id }
+                                    }
+                                }
+                            )
+                            SelectionActionButton(
+                                icon = Icons.Default.DeleteOutline,
+                                label = "Delete",
+                                tint = Color(0xFFF87171),
+                                textColor = Color(0xFFF87171),
+                                tag = "btn_selected_delete",
+                                enabled = !isDeleting,
+                                onClick = {
+                                    if (selectedItems.isNotEmpty()) {
+                                        requestDelete(selectedItems)
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+
+                // Lightweight busy overlay while resolving deletion URIs
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = isDeleting && pendingConsent == null,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier.align(Alignment.Center)
+                ) {
+                    Surface(
+                        color = theme.sidebarBg.copy(alpha = 0.94f),
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = theme.accentColor,
+                                strokeWidth = 2.5.dp,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "Deleting...",
+                                color = theme.textPrimary,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
             }
         }
 
-        pendingDelete?.let { item ->
+        // Fallback confirmation dialog for Android 7–10 (Android 11+ uses system delete dialog directly)
+        confirmDeleteItems?.let { itemsToDelete ->
+            val count = itemsToDelete.size
             AlertDialog(
-                onDismissRequest = { pendingDelete = null },
+                onDismissRequest = { confirmDeleteItems = null },
                 containerColor = theme.sidebarBg,
-                title = { Text("Delete recording?", color = theme.textPrimary, fontWeight = FontWeight.Bold) },
+                title = {
+                    Text(
+                        text = if (count == 1) "Delete recording?" else "Delete $count recordings?",
+                        color = theme.textPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                },
                 text = {
                     Text(
-                        "Remove \"${item.title}\" permanently from your device?",
+                        text = if (count == 1) {
+                            "Remove \"${itemsToDelete.first().title}\" permanently from your device?"
+                        } else {
+                            "Remove $count selected recordings permanently from your device?"
+                        },
                         color = theme.textSecondary
                     )
                 },
                 confirmButton = {
                     TextButton(
                         onClick = {
-                            val ok = VoiceRecordingsRepository.deleteRecording(context, item)
-                            if (ok) {
-                                recordings = recordings.filterNot { it.id == item.id }
-                                Toast.makeText(context, "Recording deleted", Toast.LENGTH_SHORT).show()
-                            } else {
-                                Toast.makeText(context, "Unable to delete this recording", Toast.LENGTH_SHORT).show()
-                            }
-                            pendingDelete = null
+                            confirmDeleteItems = null
+                            runDeleteFlow(itemsToDelete)
                         }
                     ) {
                         Text("Delete", color = Color(0xFFF87171), fontWeight = FontWeight.Bold)
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { pendingDelete = null }) {
+                    TextButton(onClick = { confirmDeleteItems = null }) {
                         Text("Cancel", color = theme.textSecondary)
                     }
                 }
             )
         }
+    }
+}
+
+@Composable
+private fun SelectionActionButton(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    textColor: Color,
+    tag: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .testTag(tag),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = if (enabled) tint else tint.copy(alpha = 0.4f),
+            modifier = Modifier.size(22.dp)
+        )
+        Text(
+            text = label,
+            color = if (enabled) textColor else textColor.copy(alpha = 0.4f),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
     }
 }
 
@@ -563,24 +1007,49 @@ private fun formatRecordingDuration(seconds: Long): String {
     }
 }
 
-private fun shareRecording(context: Context, item: VoiceRecordingItem) {
-    try {
-        val shareUri: Uri = when {
+private fun resolveShareUri(context: Context, item: VoiceRecordingItem): Uri? {
+    return try {
+        when {
             item.uri.startsWith("content://") -> Uri.parse(item.uri)
             item.path.isNotBlank() -> {
                 val f = File(item.path)
                 if (f.exists()) FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
-                else Uri.parse(item.uri)
+                else null
             }
             else -> Uri.parse(item.uri)
         }
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "audio/*"
-            putExtra(Intent.EXTRA_STREAM, shareUri)
-            putExtra(Intent.EXTRA_SUBJECT, item.title)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    } catch (_: Throwable) {
+        null
+    }
+}
+
+private fun shareRecordings(context: Context, items: List<VoiceRecordingItem>) {
+    try {
+        val uris = items.mapNotNull { resolveShareUri(context, it) }
+        if (uris.isEmpty()) {
+            Toast.makeText(context, "Unable to share recording", Toast.LENGTH_SHORT).show()
+            return
         }
-        context.startActivity(Intent.createChooser(intent, "Share recording"))
+        val intent = if (uris.size == 1) {
+            Intent(Intent.ACTION_SEND).apply {
+                type = "audio/*"
+                putExtra(Intent.EXTRA_STREAM, uris.first())
+                putExtra(Intent.EXTRA_SUBJECT, items.first().title)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        } else {
+            Intent(Intent.ACTION_SEND_MULTIPLE).apply {
+                type = "audio/*"
+                putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
+        context.startActivity(
+            Intent.createChooser(
+                intent,
+                if (uris.size == 1) "Share recording" else "Share ${uris.size} recordings"
+            )
+        )
     } catch (_: Throwable) {
         Toast.makeText(context, "Unable to share recording", Toast.LENGTH_SHORT).show()
     }

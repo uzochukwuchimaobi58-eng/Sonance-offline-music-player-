@@ -13,15 +13,19 @@ import com.sonance.musicplayer.lyrics.LyricsQueryCleaner
 import com.sonance.musicplayer.model.Track
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
@@ -91,6 +95,7 @@ class LyricsRepository(private val ctx: Context) {
         }
     }
 
+    private val repoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val inMemoryCache = ConcurrentHashMap<String, LyricsState>()
     private val inFlightLoads = ConcurrentHashMap<String, Deferred<LyricsState>>()
     private val _lyricsUpdates = MutableStateFlow<Pair<String, LyricsState>?>(null)
@@ -287,13 +292,17 @@ class LyricsRepository(private val ctx: Context) {
         }
     }
 
-    suspend fun load(track: Track, forceNetworkRefresh: Boolean = false): LyricsState = withContext(Dispatchers.IO) {
+    suspend fun load(track: Track, forceNetworkRefresh: Boolean = false): LyricsState {
         if (!forceNetworkRefresh) {
             val saved = loadSavedFromInternalStorage(track)
-            if (saved != null) return@withContext saved
+            if (saved != null) return saved
 
             inFlightLoads[track.id]?.let { existingJob ->
-                return@withContext existingJob.await()
+                return try {
+                    existingJob.await()
+                } catch (_: CancellationException) {
+                    LyricsState.NotFound(isOffline = !isNetworkAvailable())
+                }
             }
         }
 
@@ -301,71 +310,129 @@ class LyricsRepository(private val ctx: Context) {
         if (!forceNetworkRefresh) {
             val raced = inFlightLoads.putIfAbsent(track.id, deferred)
             if (raced != null) {
-                return@withContext raced.await()
+                return try {
+                    raced.await()
+                } catch (_: CancellationException) {
+                    LyricsState.NotFound(isOffline = !isNetworkAvailable())
+                }
             }
         }
 
-        try {
-            if (!forceNetworkRefresh) {
-                val doubleCheckSaved = loadSavedFromInternalStorage(track)
-                if (doubleCheckSaved != null) {
-                    deferred.complete(doubleCheckSaved)
-                    return@withContext doubleCheckSaved
+        // Launch the actual network lookup on repoScope so cancelling a background prefetch job
+        // on track skip never cancels an open Lyrics UI request.
+        repoScope.launch {
+            try {
+                if (!forceNetworkRefresh) {
+                    val doubleCheckSaved = loadSavedFromInternalStorage(track)
+                    if (doubleCheckSaved != null) {
+                        deferred.complete(doubleCheckSaved)
+                        return@launch
+                    }
+                }
+
+                val online = isNetworkAvailable()
+                if (!online) {
+                    val offlineState = LyricsState.NotFound(isOffline = true)
+                    publishState(track.id, offlineState)
+                    deferred.complete(offlineState)
+                    return@launch
+                }
+
+                val durationSec = if (track.duration > 0) track.duration else (track.durationMs / 1000L)
+                val bestResult = fetchFromAllThreeWebsitesParallel(track.title, track.artist, durationSec)
+
+                if (bestResult != null && bestResult.lines.isNotEmpty()) {
+                    saveToInternalStorage(track, bestResult)
+                    val found = LyricsState.Found(bestResult.lines, bestResult.isSynced, bestResult.source)
+                    publishState(track.id, found)
+                    deferred.complete(found)
+                } else {
+                    val notFound = LyricsState.NotFound(isOffline = !isNetworkAvailable())
+                    publishState(track.id, notFound)
+                    deferred.complete(notFound)
+                }
+            } catch (t: Throwable) {
+                Log.e(TAG, "Failed loading lyrics for ${track.title}", t)
+                val fallbackNotFound = LyricsState.NotFound(isOffline = !isNetworkAvailable())
+                publishState(track.id, fallbackNotFound)
+                deferred.complete(fallbackNotFound)
+            } finally {
+                inFlightLoads.remove(track.id, deferred)
+            }
+        }
+
+        return deferred.await()
+    }
+
+    /**
+     * Queries all 3 websites (LRCLIB, Lyrics.ovh, Karalyr/Lyrist) concurrently.
+     * Immediately returns the first synced result. If a plain result arrives first, waits briefly
+     * (up to 2.5s) for a synced result to finish before returning the plain lyrics.
+     */
+    private suspend fun fetchFromAllThreeWebsitesParallel(
+        title: String,
+        artist: String,
+        durationSec: Long?
+    ): LyricsProviderResult? = withTimeoutOrNull(18_000L) {
+        coroutineScope {
+            val channel = Channel<LyricsProviderResult?>(capacity = 3)
+            val jobs = listOf(
+                launch {
+                    val res = try {
+                        lrclibProvider.fetchLyrics(title, artist, durationSec)
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    channel.trySend(res)
+                },
+                launch {
+                    val res = try {
+                        lyricsOvhProvider.fetchLyrics(title, artist)
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    channel.trySend(res)
+                },
+                launch {
+                    val res = try {
+                        karalyrProvider.fetchLyrics(title, artist, durationSec)
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    channel.trySend(res)
+                }
+            )
+
+            var received = 0
+            var bestPlain: LyricsProviderResult? = null
+            var chosen: LyricsProviderResult? = null
+
+            while (received < jobs.size) {
+                val next = if (bestPlain != null) {
+                    withTimeoutOrNull(2_500L) { channel.receive() }
+                } else {
+                    channel.receive()
+                }
+
+                if (next == null && bestPlain != null) {
+                    // Grace window expired with no synced hit arriving — use best plain lyrics now
+                    chosen = bestPlain
+                    break
+                }
+
+                received++
+                if (next != null && next.lines.isNotEmpty()) {
+                    if (next.isSynced) {
+                        chosen = next
+                        break
+                    } else if (bestPlain == null) {
+                        bestPlain = next
+                    }
                 }
             }
 
-            val online = isNetworkAvailable()
-            if (!online) {
-                val offlineState = LyricsState.NotFound(isOffline = true)
-                publishState(track.id, offlineState)
-                deferred.complete(offlineState)
-                return@withContext offlineState
-            }
-
-            // Online 3-website lookup chain (LRCLIB first for synced, then Lyrics.ovh & Karalyr/Lyrist concurrently)
-            val durationSec = if (track.duration > 0) track.duration else (track.durationMs / 1000L)
-            val lrclibResult = withTimeoutOrNull(10_000L) {
-                lrclibProvider.fetchLyrics(track.title, track.artist, durationSec)
-            }
-            if (lrclibResult != null && lrclibResult.lines.isNotEmpty()) {
-                saveToInternalStorage(track, lrclibResult)
-                val found = LyricsState.Found(lrclibResult.lines, lrclibResult.isSynced, lrclibResult.source)
-                publishState(track.id, found)
-                deferred.complete(found)
-                return@withContext found
-            }
-
-            val fallbackResult = withTimeoutOrNull(10_000L) {
-                coroutineScope {
-                    val ovhDeferred = async { lyricsOvhProvider.fetchLyrics(track.title, track.artist) }
-                    val karalyrDeferred = async { karalyrProvider.fetchLyrics(track.title, track.artist) }
-                    ovhDeferred.await()?.takeIf { it.lines.isNotEmpty() }
-                        ?: karalyrDeferred.await()?.takeIf { it.lines.isNotEmpty() }
-                }
-            }
-            if (fallbackResult != null) {
-                saveToInternalStorage(track, fallbackResult)
-                val found = LyricsState.Found(fallbackResult.lines, fallbackResult.isSynced, fallbackResult.source)
-                publishState(track.id, found)
-                deferred.complete(found)
-                return@withContext found
-            }
-
-            val notFound = LyricsState.NotFound(isOffline = !isNetworkAvailable())
-            publishState(track.id, notFound)
-            deferred.complete(notFound)
-            notFound
-        } catch (ce: CancellationException) {
-            deferred.cancel(ce)
-            throw ce
-        } catch (t: Throwable) {
-            Log.e(TAG, "Failed loading lyrics for ${track.title}", t)
-            val fallbackNotFound = LyricsState.NotFound(isOffline = !isNetworkAvailable())
-            publishState(track.id, fallbackNotFound)
-            deferred.complete(fallbackNotFound)
-            fallbackNotFound
-        } finally {
-            inFlightLoads.remove(track.id, deferred)
+            jobs.forEach { it.cancel() }
+            chosen ?: bestPlain
         }
     }
 

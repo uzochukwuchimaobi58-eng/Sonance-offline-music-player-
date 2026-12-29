@@ -119,7 +119,7 @@ fun HomeScreen(
                 .widthIn(max = 700.dp)
                 .align(Alignment.TopCenter)
                 .verticalScroll(scrollState)
-                .padding(horizontal = if (isCompactScreen) 10.dp else 14.dp, vertical = 6.dp)
+                .padding(horizontal = if (isCompactScreen) 10.dp else 14.dp, vertical = 4.dp)
         ) {
             // Cloud Broadcast Announcement (if active)
             if (remoteSettings != null && remoteSettings.announcementEnabled && !isAnnouncementDismissed) {
@@ -191,11 +191,11 @@ fun HomeScreen(
             // ==========================================
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 // 1. LIBRARY (Royal Sapphire Gem)
                 BeveledGemCard(
-                    title = "LIBRARY",
+                    title = "MUSIC LIBRARY",
                     count = musicCount,
                     icon = Icons.Default.MusicNote,
                     primaryColor = Color(0xFF2555B4),
@@ -234,11 +234,11 @@ fun HomeScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 // 4. FOLDER (Jade Emerald Gem)
                 BeveledGemCard(
@@ -280,7 +280,7 @@ fun HomeScreen(
                 )
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             // ==========================================
             // VOICE RECORD SECTION (replaces STUDIO TOOLS)
@@ -288,7 +288,7 @@ fun HomeScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 2.dp, bottom = 10.dp),
+                    .padding(start = 2.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -367,13 +367,13 @@ fun HomeScreen(
             // Studio Tools Grid - Fixed card height eliminates double IntrinsicSize.Max measurement passes during scroll
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 // Top Row: Music Trim & Karaoke Mode with spacing
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(114.dp),
+                        .height(94.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
@@ -397,7 +397,7 @@ fun HomeScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(114.dp),
+                        .height(94.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
@@ -417,20 +417,19 @@ fun HomeScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             // ==========================================
             // PLAYLISTS SECTION (compact for small Android screens)
             // ==========================================
             val trackMapById = remember(tracks) { tracks.associateBy { it.id } }
-            Row(
+            Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 2.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .padding(start = 2.dp, bottom = 4.dp)
             ) {
                 Row(
+                    modifier = Modifier.align(Alignment.CenterStart),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
@@ -464,24 +463,25 @@ fun HomeScreen(
 
                 Box(
                     modifier = Modifier
+                        .align(Alignment.Center)
                         .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(14.dp))
-                        .background(theme.accentColor.copy(alpha = 0.18f))
-                        .border(1.dp, theme.accentColor.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                        .background(theme.accentColor.copy(alpha = 0.22f))
+                        .border(1.dp, theme.accentColor.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
                         .clickable(onClick = onOpenCreatePlaylist)
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
                         .testTag("btn_home_create_playlist"),
                     contentAlignment = Alignment.Center
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Add,
                             contentDescription = "Create playlist",
                             tint = theme.accentColor,
-                            modifier = Modifier.size(13.dp)
+                            modifier = Modifier.size(14.dp)
                         )
                         Text(
                             text = "New",
@@ -630,7 +630,7 @@ fun HomeScreen(
             }
 
             // Bottom clearance for Floating Action Button and bottom mini player button
-            Spacer(modifier = Modifier.height(92.dp))
+            Spacer(modifier = Modifier.height(84.dp))
         }
 
         // Vibrant Green Shuffle All Floating Action Button (Matching the picture)
@@ -642,15 +642,15 @@ fun HomeScreen(
                 shape = CircleShape,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(bottom = 20.dp, end = 20.dp)
-                    .size(56.dp)
+                    .padding(bottom = 14.dp, end = 14.dp)
+                    .size(52.dp)
                     .testTag("btn_fab_shuffle_all")
             ) {
                 Icon(
                     imageVector = Icons.Default.Shuffle,
                     contentDescription = "Shuffle playback",
                     tint = Color.White,
-                    modifier = Modifier.size(26.dp)
+                    modifier = Modifier.size(24.dp)
                 )
             }
         }
@@ -674,7 +674,7 @@ private fun BeveledGemCard(
 ) {
     Surface(
         modifier = modifier
-            .heightIn(min = 86.dp)
+            .heightIn(min = 72.dp)
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .testTag(tag),
@@ -720,7 +720,7 @@ private fun BeveledGemCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.Center)
-                    .padding(start = 6.dp, end = 6.dp, top = 22.dp, bottom = 10.dp),
+                    .padding(start = 5.dp, end = 5.dp, top = 14.dp, bottom = 6.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
@@ -728,15 +728,15 @@ private fun BeveledGemCard(
                     imageVector = icon,
                     contentDescription = title,
                     tint = Color.White,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(20.dp)
                 )
-                Spacer(modifier = Modifier.height(5.dp))
+                Spacer(modifier = Modifier.height(3.dp))
                 Text(
                     text = title,
                     color = Color.White,
-                    fontSize = 10.sp,
+                    fontSize = if (title.length > 11) 9.sp else 10.sp,
                     fontWeight = FontWeight.ExtraBold,
-                    letterSpacing = 0.3.sp,
+                    letterSpacing = if (title.length > 11) 0.1.sp else 0.3.sp,
                     textAlign = TextAlign.Center,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -806,7 +806,7 @@ private fun StudioMusicTrimModule(
         modifier = Modifier
             .fillMaxWidth()
             .fillMaxHeight()
-            .heightIn(min = 104.dp)
+            .heightIn(min = 88.dp)
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .border(
@@ -981,7 +981,7 @@ private fun StudioKaraokeModule(
         modifier = Modifier
             .fillMaxWidth()
             .fillMaxHeight()
-            .heightIn(min = 104.dp)
+            .heightIn(min = 88.dp)
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .border(
@@ -1176,7 +1176,7 @@ private fun StudioMusicBassModule(
         modifier = Modifier
             .fillMaxWidth()
             .fillMaxHeight()
-            .heightIn(min = 104.dp)
+            .heightIn(min = 88.dp)
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .border(
@@ -1381,7 +1381,7 @@ private fun StudioSoundEqualizerModule(
         modifier = Modifier
             .fillMaxWidth()
             .fillMaxHeight()
-            .heightIn(min = 104.dp)
+            .heightIn(min = 88.dp)
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .border(

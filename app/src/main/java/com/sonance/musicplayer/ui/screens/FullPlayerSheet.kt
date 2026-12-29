@@ -147,8 +147,19 @@ fun FullPlayerSheet(
         applyCustomLyrics(importedContent, sourceLabel = "Imported")
     }
 
+    val isOnline by com.sonance.musicplayer.ui.components.PersistentBannerManager.isOnlineState
+
     LaunchedEffect(track.id) {
         fetchLyricsForCurrentTrack(forceRefresh = false)
+    }
+
+    LaunchedEffect(isOnline, isLyricsTabSelected, track.id) {
+        val current = lyricsState
+        val shouldAutoRetry = (isOnline && current is LyricsState.NotFound && current.isOffline) ||
+            (isLyricsTabSelected && (current is LyricsState.None || (isOnline && current is LyricsState.NotFound && current.isOffline)))
+        if (shouldAutoRetry) {
+            fetchLyricsForCurrentTrack(forceRefresh = isOnline)
+        }
     }
 
     val activeLineIndex = remember(currentPosMs, lyricsState) {

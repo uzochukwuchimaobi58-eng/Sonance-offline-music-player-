@@ -102,8 +102,17 @@ fun LyricsModeScreen(
         applyCustomLyrics(importedContent, sourceLabel = "Imported")
     }
 
+    val isOnline by com.sonance.musicplayer.ui.components.PersistentBannerManager.isOnlineState
+
     LaunchedEffect(track?.id) {
         loadLyricsForTrack(track, forceRefresh = false)
+    }
+
+    LaunchedEffect(isOnline, track?.id) {
+        val current = lyricsState
+        if (isOnline && track != null && current is LyricsState.NotFound && current.isOffline) {
+            loadLyricsForTrack(track, forceRefresh = true)
+        }
     }
 
     val activeIndex = remember(currentPosMs, lyricsState) {

@@ -732,7 +732,7 @@ class MainActivity : ComponentActivity() {
                 val activeViewTitle: String = remember(activeView, activePlaylistId, playlists) {
                     when (activeView) {
                         ActiveView.HOME -> "Music Player"
-                        ActiveView.LIBRARY -> "LIBRARY"
+                        ActiveView.LIBRARY -> "MUSIC LIBRARY"
                         ActiveView.FOLDER -> "Folder View"
                         ActiveView.FAVORITE -> "Favorite Tracks"
                         ActiveView.RECENT_PLAY -> "Recent Play"
@@ -928,6 +928,9 @@ class MainActivity : ComponentActivity() {
                                 val idx = recList.indexOfFirst { it.id == recTrack.id }.coerceAtLeast(0)
                                 playbackManager.setQueue(recList, idx)
                             }
+                        },
+                        onDeletedRecordingIds = { deletedIds ->
+                            playbackManager.removeTracksFromQueue(deletedIds)
                         },
                         onBack = { isVoiceRecordingsOpen = false }
                     )

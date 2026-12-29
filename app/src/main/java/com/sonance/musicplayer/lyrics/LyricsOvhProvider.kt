@@ -38,11 +38,11 @@ class LyricsOvhProvider {
             }
 
             // 2. Use lyrics.ovh suggest endpoint to resolve exact canonical artist & song title
+            // (works even when the track has no usable artist tag)
             val suggestQuery = listOf(primaryArtist, coreTitle).filter { it.isNotBlank() }.joinToString(" ")
             if (suggestQuery.isNotBlank()) {
-                val resolved = suggestArtistAndTitle(suggestQuery)
-                if (resolved != null) {
-                    fetchDirect(resolved.first, resolved.second)?.let { return@withContext it }
+                for (candidate in suggestCandidates(suggestQuery)) {
+                    fetchDirect(candidate.first, candidate.second)?.let { return@withContext it }
                 }
             }
 
@@ -83,28 +83,35 @@ class LyricsOvhProvider {
         }
     }
 
-    private fun suggestArtistAndTitle(query: String): Pair<String, String>? {
+    private fun suggestCandidates(query: String): List<Pair<String, String>> {
         return try {
             val url = "${BASE_URL}suggest/${encPath(query)}"
             val request = Request.Builder().url(url).build()
             client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return null
-                val body = response.body?.string() ?: return null
+                if (!response.isSuccessful) return emptyList()
+                val body = response.body?.string() ?: return emptyList()
                 val root = JSONObject(body)
-                val data: JSONArray = root.optJSONArray("data") ?: return null
-                if (data.length() == 0) return null
-                val first = data.optJSONObject(0) ?: return null
-                val songTitle = first.optString("title").trim()
-                val artistName = first.optJSONObject("artist")?.optString("name")?.trim().orEmpty()
-                if (songTitle.isNotBlank() && artistName.isNotBlank()) {
-                    Pair(artistName, songTitle)
-                } else {
-                    null
+                val data: JSONArray = root.optJSONArray("data") ?: return emptyList()
+                val candidates = mutableListOf<Pair<String, String>>()
+                val seen = HashSet<String>()
+                val limit = minOf(data.length(), 4)
+                for (i in 0 until limit) {
+                    val item = data.optJSONObject(i) ?: continue
+                    val songTitle = item.optString("title").trim()
+                    val artistName = item.optJSONObject("artist")?.optString("name")?.trim().orEmpty()
+                    if (songTitle.isNotBlank() && artistName.isNotBlank()) {
+                        val key = "${artistName.lowercase()}|${songTitle.lowercase()}"
+                        if (seen.add(key)) {
+                            candidates.add(Pair(artistName, songTitle))
+                        }
+                    }
+                    if (candidates.size >= 3) break
                 }
+                candidates
             }
         } catch (t: Throwable) {
             Log.d(TAG, "Lyrics.ovh suggest failed for '$query': ${t.message}")
-            null
+            emptyList()
         }
     }
 

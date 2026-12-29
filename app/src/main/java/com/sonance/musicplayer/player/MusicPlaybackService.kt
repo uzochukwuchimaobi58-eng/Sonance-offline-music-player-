@@ -8,12 +8,14 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.content.ContextCompat
 
 class MusicPlaybackService : Service() {
 
     private var screenOffReceiver: BroadcastReceiver? = null
+    private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -105,9 +107,11 @@ class MusicPlaybackService : Service() {
                 startForeground(PlaybackNotificationManager.NOTIFICATION_ID, notification)
             }
             isForegroundRunning = true
+            acquireWakeLockSafely()
             true
         } catch (t: Throwable) {
             isForegroundRunning = false
+            releaseWakeLockSafely()
             Log.w(TAG, "Foreground promotion aborted cleanly: ${t.message}")
             try {
                 stopSelf()
@@ -116,8 +120,36 @@ class MusicPlaybackService : Service() {
         }
     }
 
+    private fun acquireWakeLockSafely() {
+        try {
+            val wl = wakeLock ?: run {
+                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+                pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG).apply {
+                    setReferenceCounted(false)
+                }.also { wakeLock = it }
+            }
+            if (!wl.isHeld) {
+                wl.acquire(WAKE_LOCK_TIMEOUT_MS)
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "WakeLock acquire skipped safely: ${t.message}")
+        }
+    }
+
+    private fun releaseWakeLockSafely() {
+        try {
+            val wl = wakeLock
+            if (wl != null && wl.isHeld) {
+                wl.release()
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "WakeLock release skipped safely: ${t.message}")
+        }
+    }
+
     private fun stopForegroundSafely() {
         isForegroundRunning = false
+        releaseWakeLockSafely()
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -143,6 +175,8 @@ class MusicPlaybackService : Service() {
 
     override fun onDestroy() {
         isForegroundRunning = false
+        releaseWakeLockSafely()
+        wakeLock = null
         try {
             screenOffReceiver?.let { unregisterReceiver(it) }
         } catch (_: Throwable) {}
@@ -153,6 +187,8 @@ class MusicPlaybackService : Service() {
 
     companion object {
         private const val TAG = "MusicPlaybackService"
+        private const val WAKE_LOCK_TAG = "SonanceMusicPlayer::PlaybackWakeLock"
+        private const val WAKE_LOCK_TIMEOUT_MS = 6L * 60L * 60L * 1000L
         const val ACTION_START_SERVICE = "com.sonance.musicplayer.ACTION_START_SERVICE"
         const val ACTION_STOP_SERVICE = "com.sonance.musicplayer.ACTION_STOP_SERVICE"
 

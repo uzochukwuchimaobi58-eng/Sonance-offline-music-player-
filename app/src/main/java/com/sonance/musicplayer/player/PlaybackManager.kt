@@ -21,6 +21,7 @@ import android.media.audiofx.Visualizer
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.sonance.musicplayer.model.EqualizerSettings
@@ -182,9 +183,13 @@ class PlaybackManager(
     private var audioFocusRequest: AudioFocusRequest? = null
     @Volatile private var pausedDueToTransientLoss = false
     @Volatile private var pausedDueToCall = false
+    @Volatile private var isDuckedByTransientFocus = false
     @Volatile private var wasCallActiveObserved = false
     @Volatile private var lastPausedByFocusLossTimeMs = 0L
     @Volatile private var lastCallBlockedToastMs = 0L
+    @Volatile private var lastSavedQueueIdentity: Int = 0
+    @Volatile private var lastSavedQueueSize: Int = -1
+    @Volatile private var consecutiveStallTicks: Int = 0
     private var pendingCallResumeJob: Job? = null
     private var callMonitorJob: Job? = null
     private var audioPlaybackCallback: AudioManager.AudioPlaybackCallback? = null
@@ -273,7 +278,6 @@ class PlaybackManager(
             audioManager.activePlaybackConfigurations.any { cfg ->
                 val usage = cfg.audioAttributes?.usage
                 usage == AudioAttributes.USAGE_VOICE_COMMUNICATION ||
-                    usage == AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING ||
                     usage == AudioAttributes.USAGE_NOTIFICATION_RINGTONE
             }
         } catch (_: Throwable) {
@@ -316,7 +320,6 @@ class PlaybackManager(
                         val callConfigActive = configs?.any { cfg ->
                             val usage = cfg.audioAttributes?.usage
                             usage == AudioAttributes.USAGE_VOICE_COMMUNICATION ||
-                                usage == AudioAttributes.USAGE_VOICE_COMMUNICATION_SIGNALLING ||
                                 usage == AudioAttributes.USAGE_NOTIFICATION_RINGTONE
                         } == true
                         if (callConfigActive || wasCallActiveObserved || pausedDueToCall) {
@@ -332,12 +335,18 @@ class PlaybackManager(
         }
 
         callMonitorJob?.cancel()
-        callMonitorJob = playerScope.launch {
+        // Run periodic call check on Dispatchers.IO (not serialized playerDispatcher) at a calm cadence
+        // so slow OEM binder calls never stall mp.start()/prepare() when the device is busy.
+        callMonitorJob = scope.launch(Dispatchers.IO) {
             while (isActive) {
                 if (mediaPlayer != null || _isPlaying.value || pausedDueToCall || pausedDueToTransientLoss || lastPausedByFocusLossTimeMs > 0L) {
-                    checkCallStateAndSyncPlayback()
+                    try {
+                        checkCallStateAndSyncPlayback()
+                    } catch (t: Throwable) {
+                        Log.w(tag, "Safe catch in callMonitorJob: ${t.message}")
+                    }
                 }
-                delay(350L)
+                delay(1000L)
             }
         }
     }
@@ -414,14 +423,14 @@ class PlaybackManager(
         } catch (_: Throwable) {
             false
         }
-        // Protect against WebView/AdMob AudioFocus pings right after a banner load starts,
+        // Protect against delayed WebView/AdMob AudioFocus pings on slow phones after mobile data turns on,
         // even if the user briefly pulled down Quick Settings / notification shade.
-        if (bannerActivelyLoading || (now - lastInternalAdActivityMs) <= 3500L) {
+        if (bannerActivelyLoading || (now - lastInternalAdActivityMs) <= 12_000L) {
             return true
         }
         if (!isAppInForeground) return false
         if (isAnyStudioModalOpen || bannerActiveInForeground) return true
-        return (now - lastInternalAdActivityMs) <= 15_000L || (now - lastStudioModalOpenMs) <= 8_000L
+        return (now - lastInternalAdActivityMs) <= 30_000L || (now - lastStudioModalOpenMs) <= 10_000L
     }
 
     private fun reclaimPlaybackDuringMutedAd() {
@@ -449,8 +458,28 @@ class PlaybackManager(
 
     private fun handleAudioFocusChange(focusChange: Int) {
         when (focusChange) {
-            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                val callNow = isCallInProgress()
+                if (!callNow && isInternalAdOrModalFocusHijack() && _isPlaying.value) {
+                    reclaimPlaybackDuringMutedAd()
+                    Log.i(tag, "Ignored duck focus ping during in-app ad/studio modal load.")
+                    return
+                }
+                // Duck smoothly instead of pausing/stopping music on notification pings when data turns on.
+                if (_isPlaying.value && !callNow) {
+                    isDuckedByTransientFocus = true
+                    playerScope.launch {
+                        mediaPlayer?.let { applyVolumeInternal(it, (_volume.value * 0.25f).coerceIn(0.05f, 0.35f), force = true) }
+                    }
+                    Log.i(tag, "Audio focus ducked briefly for notification sound; keeping music playing.")
+                } else if (callNow && (_isPlaying.value || playJob?.isActive == true)) {
+                    pausedDueToTransientLoss = true
+                    pausedDueToCall = true
+                    wasCallActiveObserved = true
+                    pause(fromTransientLoss = true, fromCall = true)
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
                 val callNow = isCallInProgress()
                 if (!callNow && isInternalAdOrModalFocusHijack() && _isPlaying.value) {
                     reclaimPlaybackDuringMutedAd()
@@ -473,6 +502,12 @@ class PlaybackManager(
                 if (isCallInProgress()) {
                     wasCallActiveObserved = true
                     return
+                }
+                if (isDuckedByTransientFocus) {
+                    isDuckedByTransientFocus = false
+                    playerScope.launch {
+                        mediaPlayer?.let { applyVolumeInternal(it, _volume.value, force = true) }
+                    }
                 }
                 if (pausedDueToCall) {
                     scheduleResumeAfterCallEnds(delayMs = 350L)
@@ -874,6 +909,11 @@ class PlaybackManager(
             try {
                 val mp = MediaPlayer()
                 createdPlayer = mp
+                try {
+                    mp.setWakeMode(context.applicationContext, PowerManager.PARTIAL_WAKE_LOCK)
+                } catch (t: Throwable) {
+                    Log.w(tag, "WakeMode setup notice: ${t.message}")
+                }
                 mp.setAudioAttributes(
                     AudioAttributes.Builder()
                         .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
@@ -2057,42 +2097,90 @@ class PlaybackManager(
 
     private var lastSaveTime = 0L
 
+    private fun savePlaybackStateThrottled(trackId: String, posMs: Long, forceQueueSave: Boolean = false) {
+        val currentQueue = _queue.value
+        val identity = System.identityHashCode(currentQueue)
+        val size = currentQueue.size
+        val queueChanged = forceQueueSave || identity != lastSavedQueueIdentity || size != lastSavedQueueSize
+        if (queueChanged) {
+            lastSavedQueueIdentity = identity
+            lastSavedQueueSize = size
+            repository?.saveLastPlaybackState(
+                trackId,
+                posMs,
+                currentQueue.map { it.id },
+                _queueIndex.value
+            )
+        } else {
+            repository?.saveLastPlaybackPositionOnly(
+                trackId,
+                posMs,
+                _queueIndex.value
+            )
+        }
+    }
+
     private fun startProgressTracker() {
         progressJob?.cancel()
-        progressJob = playerScope.launch {
+        // Run on Dispatchers.IO so polling never contends with single-threaded playerDispatcher audio commands.
+        progressJob = scope.launch(Dispatchers.IO) {
             while (isActive) {
                 try {
                     val mp = mediaPlayer
                     if (mp != null && _isPlaying.value) {
-                        val isPlaying = try { mp.isPlaying } catch (_: Throwable) { false }
-                        if (isPlaying) {
-                            val pos = try { mp.currentPosition.toLong() } catch (_: Throwable) { 0L }
-                            _currentPositionMs.value = pos
+                        val isActuallyPlaying = try { mp.isPlaying } catch (_: Throwable) { false }
+                        if (isActuallyPlaying) {
+                            consecutiveStallTicks = 0
+                            val pos = try { mp.currentPosition.toLong() } catch (_: Throwable) { _currentPositionMs.value }
+                            if (pos >= 0L) {
+                                _currentPositionMs.value = pos
+                            }
                             val dur = try { mp.duration.toLong() } catch (_: Throwable) { 0L }
                             if ((_durationMs.value <= 0L || _durationMs.value < pos) && dur > 0) {
                                 _durationMs.value = dur
                             }
                             val now = System.currentTimeMillis()
-                            if (now - lastSaveTime > 2000L) {
+                            if (now - lastSaveTime > 5000L) {
                                 lastSaveTime = now
                                 _currentTrack.value?.let { track ->
-                                    repository?.saveLastPlaybackState(
-                                        track.id,
-                                        pos,
-                                        _queue.value.map { it.id },
-                                        _queueIndex.value
-                                    )
+                                    savePlaybackStateThrottled(track.id, pos)
                                 }
                                 if (com.sonance.musicplayer.widget.SonanceMusicWidgetProvider.hasAnyPinnedWidgets(context)) {
                                     com.sonance.musicplayer.widget.SonanceMusicWidgetProvider.updateFromPlaybackManager(context, this@PlaybackManager)
                                 }
                             }
+                        } else if (!pausedDueToCall && !pausedDueToTransientLoss && !isCallInProgress() && playJob?.isActive != true) {
+                            // Stall auto-recovery: if OEM audio service paused MediaPlayer silently while device hung,
+                            // restart playback automatically after 2 consecutive ticks (~1s).
+                            consecutiveStallTicks++
+                            if (consecutiveStallTicks >= 2) {
+                                consecutiveStallTicks = 0
+                                Log.w(tag, "Detected stalled playback while active; auto-recovering at ${_currentPositionMs.value}ms")
+                                playerScope.launch {
+                                    val activeMp = mediaPlayer ?: return@launch
+                                    if (!_isPlaying.value || pausedDueToCall || pausedDueToTransientLoss || isCallInProgress()) return@launch
+                                    val playingNow = try { activeMp.isPlaying } catch (_: Throwable) { false }
+                                    if (!playingNow) {
+                                        val res = requestAudioFocusWithResult()
+                                        if (res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
+                                            try {
+                                                applyVolumeInternal(activeMp, _volume.value, force = true)
+                                                activeMp.start()
+                                            } catch (_: Throwable) {
+                                                _currentTrack.value?.let { tr -> loadAndPlay(tr, _currentPositionMs.value) }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
+                    } else {
+                        consecutiveStallTicks = 0
                     }
                 } catch (t: Throwable) {
                     Log.w(tag, "Progress tracker safe catch: ${t.message}")
                 }
-                delay(250L)
+                delay(500L)
             }
         }
     }

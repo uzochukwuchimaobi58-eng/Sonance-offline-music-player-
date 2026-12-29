@@ -13,15 +13,20 @@ import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 
 internal object LyricsHttpClient {
+    private const val CLIENT_ID = "MusicPlayer/${BuildConfig.VERSION_NAME} (https://play.google.com/store/apps/details?id=com.sonance.musicplayer)"
     val shared: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(6, TimeUnit.SECONDS)
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .retryOnConnectionFailure(true)
             .followRedirects(true)
             .followSslRedirects(true)
             .addInterceptor { chain ->
                 val request = chain.request().newBuilder()
-                    .header("User-Agent", "MusicPlayer/${BuildConfig.VERSION_NAME} (Android)")
+                    .header("User-Agent", CLIENT_ID)
+                    .header("X-User-Agent", CLIENT_ID)
+                    .header("Lrclib-Client", CLIENT_ID)
                     .header("Accept", "application/json")
                     .build()
                 chain.proceed(request)
